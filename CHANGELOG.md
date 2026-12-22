@@ -7,6 +7,23 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Holds: authorize, capture once (full or partial, as a separate posted transaction), release and
+  scheduled expiry, with the hold lifecycle and its agreement with the authorization and capture
+  transactions enforced in the database (migration V11).
+- Reversals (exact mirror of a posted transaction, at most once, never of a reversal) and
+  adjustments with a required reason, as new linked transactions (migration V9).
+- Accounting periods: half-open UTC periods, non-overlapping per ledger, opened with each ledger
+  for the current and next month; every new transaction needs an open covering period; closing in
+  order records closing balances, without admitting postings after the close (migration V10).
+- Account creation endpoint `POST /v1/ledgers/{ledgerId}/accounts`.
+- One idempotency protocol for posting, reversal and hold operations, replaying the `Location`
+  header (migration V12).
+- Verifier checks for hold consistency, reversal mirrors, postings into closed periods and closing
+  balances.
+- Session defaults for `lock_timeout`, `statement_timeout` and
+  `idle_in_transaction_session_timeout` on application connections; JUnit and Gradle test
+  timeouts.
+- Architecture decision records 0013 to 0015.
 - Versioned REST API under `/v1` for ledgers, accounts, balances (current and historical),
   keyset-paginated entries, transactions, trial balance and verification runs, with RFC 9457
   problem-details errors, strict JSON handling, decimal-string money and request size limits.
@@ -26,6 +43,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- FR-04 requires idempotency keys on every endpoint that creates a financial effect or is retried
+  by an external client; ledger creation and verification runs need none.
+- INV-13 is restated to cover FX rate, unrounded result, rounding mode and residual.
+- Balance versions also count discarded pending entries.
 - The runtime role may update only the sum and version columns of `account_balances`
   (migration V5); `normal_balance` and `allow_negative` stay bound to the account.
 - `/actuator/health` no longer lists probe groups; `/actuator/info` requires an API key.

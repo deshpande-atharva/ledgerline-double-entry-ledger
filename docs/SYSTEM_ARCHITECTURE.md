@@ -59,6 +59,13 @@ Module boundaries of the implemented modules are enforced with ArchUnit tests
 (`ModuleBoundaryTest`). Modules communicate through explicit Java interfaces in-process; no module reads another
 module's tables directly.
 
+Holds and accounting periods are implemented inside the ledger module (`com.ledgerline.ledger`)
+rather than as separate `holds` and `periods` modules: a hold is a pair of ledger transactions plus
+a row whose consistency with them is checked by database triggers, and the period rule is enforced
+by a trigger on ledger transactions, so both share the ledger's tables and transaction boundaries.
+They can be split out once they have behaviour of their own that does not need the ledger's
+tables.
+
 | Module | Responsibility |
 |---|---|
 | `posting` | Accounts, chart of accounts, balanced transaction posting, balance materialization, idempotency for posting. |
@@ -136,7 +143,10 @@ modules, and there are no package cycles.
 
 All tables live in schema `ledger`. The ledger tables below are created by migrations V2 to V4;
 V5 narrows the runtime role's update privilege on balances; V6 to V8 add attribution, API keys,
-idempotency keys and verification runs (see [API and security tables](#api-and-security-tables)).
+idempotency keys and verification runs (see [API and security tables](#api-and-security-tables));
+V9 adds transaction kinds, reversal and adjustment links; V10 accounting periods and closing
+balances; V11 holds; V12 generalizes idempotency keys to every idempotent operation (see
+[Holds, reversals and periods](#holds-reversals-and-periods)).
 
 ```mermaid
 erDiagram
@@ -174,6 +184,10 @@ erDiagram
         uuid id PK
         uuid ledger_id FK
         text status "PENDING POSTED ARCHIVED"
+        text kind "STANDARD HOLD_AUTHORIZATION HOLD_CAPTURE REVERSAL ADJUSTMENT FX_CONVERSION"
+        uuid reverses_transaction_id FK "unique when set"
+        uuid adjusts_transaction_id FK
+        text reason "required for ADJUSTMENT"
         text description
         timestamptz effective_at
         timestamptz created_at
@@ -221,8 +235,8 @@ Key constraints:
   one entry.
 - `account_balances` sums are non-negative, and `account_balances_available_non_negative` rejects
   a negative available balance on an account that does not allow it.
-- Status columns include `PENDING`, `DISCARDED` and `ARCHIVED` for holds. Only `POSTED` is written
-  by the application today.
+- `PENDING` transactions and entries are written only for hold authorizations; they move to
+  `ARCHIVED` and `DISCARDED` when the hold closes. Every other transaction is written `POSTED`.
 
 ### Indexes
 
@@ -291,8 +305,10 @@ erDiagram
   `00000000-0000-0000-0000-000000000000` (revoked, unmatchable hash).
 - `ledger_transactions_external_reference_idx (ledger_id, external_reference)`, partial on
   non-null references, serves reconciliation lookups.
-- `idempotency_keys`: the four completion columns are all null (claimed) or all set (completed);
-  `transaction_id` is unique, so a transaction is the result of at most one key.
+- `idempotency_keys`: the completion columns are all null (claimed) or all set (completed), except
+  that a hold release has no transaction; `transaction_id` is unique, so a transaction is the result
+  of at most one key; `operation` names the idempotent operation and `response_location` the
+  `Location` header to replay.
 - `verification_runs`: `status` must agree with `violation_count`, and `finished_at >= started_at`.
 
 ### Database enforcement
@@ -315,6 +331,25 @@ constraints rather than privileges.
 | The flags that check reads equal the account's | Foreign key `account_balances_account_fk (account_id, normal_balance, allow_negative)`; `NO ACTION` blocks changing them on the account | `23503` |
 | A claimed idempotency key is completed before commit | Deferred constraint trigger `idempotency_keys_completed_at_commit` | `LL030` |
 | An idempotency key is completed once and never changed or deleted | Trigger `idempotency_keys_immutable`; truncation rejected | `LL031`, `LL012` |
+| A reversal's target is POSTED, not a reversal, not effective later | Deferred constraint trigger `ledger_transactions_reversal_mirrors_target` | `LL040` |
+| A reversal's entries mirror the target's posted entries exactly | Same check, also fired by `entries_linked_transaction_consistent` | `LL041` |
+| A transaction is reversed at most once | Unique partial index `ledger_transactions_reverses_key` | `23505` |
+| `REVERSAL` has a target; `ADJUSTMENT` has a reason; links stay in the ledger | Check constraints; composite foreign keys `(…_transaction_id, ledger_id)` | `23514`, `23503` |
+| Kind and links never change | Trigger `ledger_transactions_immutable` (all columns but status) | `LL020` |
+| A hold is created `AUTHORIZED` and moves once to a terminal state; identity columns fixed | Trigger `holds_lifecycle` | `LL060` |
+| Holds are never deleted or truncated | Trigger `holds_lifecycle`; statement trigger | `LL061`, `LL012` |
+| Hold state, closing columns and captured amount agree | Check `holds_state_consistent` | `23514` |
+| A hold agrees with its authorization and capture transactions | Deferred constraint trigger `holds_consistent_with_transactions` | `LL062` |
+| No hold transaction exists without its hold | Deferred constraint triggers `ledger_transactions_hold_linked`, `entries_linked_transaction_consistent` | `LL063` |
+| Only a pending hold authorization can be archived | Function `archive_hold_authorization` | `LL064` |
+| A new transaction is effective in an existing period | Trigger `ledger_transactions_require_open_period` | `LL070` |
+| ... and that period is open | Same trigger, after the period gate and `FOR SHARE` | `LL071` |
+| Periods of a ledger never overlap | Exclusion constraint `accounting_periods_no_overlap` (`btree_gist`) | `23P01` |
+| Periods are created open and only move `OPEN -> CLOSED`; range fixed | Triggers `accounting_periods_guard_insert`, `accounting_periods_guard_update` | `LL072` |
+| Periods close in order | Trigger `accounting_periods_guard_update` | `LL073` |
+| No period is opened before a closed one | Trigger `accounting_periods_guard_insert` | `LL074` |
+| Periods and closing balances are never deleted; closing balances never change | Triggers; statement triggers | `LL075`, `LL076`, `LL012` |
+| Closing balances exist only for closed periods | Trigger `period_closing_balances_guard` | `LL076` |
 
 The schema owner could still drop or disable these triggers; the owner role is used only by
 migrations, and the runtime role cannot do either.
@@ -329,8 +364,19 @@ Each migration revokes everything from the runtime role and grants exactly what 
 | `ledgers`, `accounts`, `ledger_transactions`, `entries` | `SELECT, INSERT` |
 | `account_balances` | `SELECT, INSERT`; `UPDATE` on `posted_debits`, `posted_credits`, `pending_debits`, `pending_credits`, `version`, `updated_at` only |
 | `api_keys`, `verification_runs` | `SELECT, INSERT` |
-| `idempotency_keys` | `SELECT, INSERT`; `UPDATE` on `transaction_id`, `response_status`, `response_body`, `completed_at` only |
+| `idempotency_keys` | `SELECT, INSERT`; `UPDATE` on `transaction_id`, `response_status`, `response_body`, `completed_at`, `resource_type`, `resource_id`, `response_location` only |
+| `holds` | `SELECT, INSERT`; `UPDATE` on `state`, `captured_amount_minor`, `capture_transaction_id`, `closed_by_api_key_id`, `closed_at` only |
+| `accounting_periods` | `SELECT, INSERT`; `UPDATE` on `status`, `closed_at`, `closed_by_api_key_id` only (also what `FOR SHARE` needs) |
+| `period_closing_balances` | `SELECT, INSERT` |
 | `flyway_schema_history` | `SELECT` |
+
+The runtime role still has no `UPDATE` on `entries` or `ledger_transactions`. Archiving a hold
+authorization goes through `archive_hold_authorization(uuid)`, a `SECURITY DEFINER` function owned
+by the schema owner with a fixed `search_path`, which can only move a pending `HOLD_AUTHORIZATION`
+to `ARCHIVED` and its entries to `DISCARDED`. The runtime role may execute exactly that function,
+`lock_period_administration(uuid)`, `lock_period_gate(uuid, boolean)` and the read-only checks its
+own triggers call (`check_reversal`, `check_hold`, `check_hold_transaction`); `LedgerPrivilegesIT`
+asserts the list.
 
 ## Posting sequence
 
@@ -354,6 +400,105 @@ Each migration revokes everything from the runtime role and grants exactly what 
 Known database rejections (`LL001` to `LL003`, the no-negative check, duplicate account codes)
 are translated to ledger error codes; anything else propagates unchanged.
 
+## Holds, reversals and periods
+
+```mermaid
+erDiagram
+    ledgers ||--o{ holds : "contains"
+    ledgers ||--o{ accounting_periods : "contains"
+    ledger_transactions ||--o| holds : "authorization_transaction_id"
+    ledger_transactions ||--o| holds : "capture_transaction_id"
+    ledger_transactions ||--o| ledger_transactions : "reverses_transaction_id"
+    accounting_periods ||--o{ period_closing_balances : "closing balances"
+    accounts ||--o{ period_closing_balances : "per account"
+
+    holds {
+        uuid id PK
+        uuid ledger_id FK
+        uuid authorization_transaction_id FK "unique"
+        uuid source_account_id FK
+        uuid destination_account_id FK
+        char3 currency
+        bigint authorized_amount_minor
+        text state "AUTHORIZED CAPTURED RELEASED EXPIRED"
+        bigint captured_amount_minor
+        uuid capture_transaction_id FK "unique"
+        timestamptz expires_at
+        uuid created_by_api_key_id FK
+        uuid closed_by_api_key_id FK
+        timestamptz created_at
+        timestamptz closed_at
+    }
+    accounting_periods {
+        uuid id PK
+        uuid ledger_id FK
+        timestamptz starts_at "inclusive"
+        timestamptz ends_at "exclusive"
+        text status "OPEN CLOSED"
+        timestamptz closed_at
+        uuid closed_by_api_key_id FK
+    }
+    period_closing_balances {
+        uuid period_id PK
+        uuid account_id PK
+        char3 currency
+        bigint posted_debits
+        bigint posted_credits
+    }
+```
+
+### Hold state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> AUTHORIZED: authorize (PENDING HOLD_AUTHORIZATION)
+    AUTHORIZED --> CAPTURED: capture once, amount <= authorized (archive + POSTED HOLD_CAPTURE)
+    AUTHORIZED --> RELEASED: release (archive)
+    AUTHORIZED --> EXPIRED: expiry job at or after expires_at (archive, system principal)
+    CAPTURED --> [*]
+    RELEASED --> [*]
+    EXPIRED --> [*]
+```
+
+Archiving moves the authorization `PENDING -> ARCHIVED` and its entries `PENDING -> DISCARDED`,
+and removes the discarded amounts from the pending sums of both accounts, incrementing each
+account's balance version once per discarded entry. Capture is a separate transaction effective at
+capture time ([ADR-0013](adr/0013-capture-as-separate-transaction.md)). The expiry job
+(`ledgerline.holds.expiry.*`; by default every minute after a 30 s initial delay, up to 50
+batches of 100 per run) selects due holds
+with `FOR UPDATE SKIP LOCKED`, so it never waits for, or conflicts with, a capture or release in
+progress, and concurrent runs on several instances skip each other's holds.
+
+### Period enforcement
+
+Every insert into `ledger_transactions` passes `ledger_transactions_require_open_period`, which
+finds the covering period, takes its gate in shared mode, then reads the period row `FOR SHARE`
+and requires `OPEN`. Closing (`PeriodService.close`) takes the ledger's period administration
+lock, then the period's gate exclusively, then the row `FOR UPDATE`, sets `CLOSED` with
+`closed_at = clock_timestamp()`, and writes the closing balances from the entries in the same
+transaction ([ADR-0014](adr/0014-period-enforcement.md)). At Read Committed a posting that waited
+for the close re-reads the updated row and sees `CLOSED`; the close waits for postings already
+inside the period, so its closing balances include them and their `created_at` precedes
+`closed_at`. The gate is a transaction-scoped advisory lock: PostgreSQL queues lock requests
+fairly, so postings arriving after a waiting close queue behind it rather than starving it, which
+the row lock alone did not ensure.
+
+### Global lock order
+
+Every operation that takes more than one of these locks takes them in this order, and never in
+the reverse:
+
+1. idempotency key (the claim on `idempotency_keys`);
+2. reversal target (advisory lock, reversals only);
+3. period administration (advisory, opening and closing periods only), then the accounting period
+   (gate, then row: shared and `FOR SHARE` for postings, exclusive and `FOR UPDATE` for close);
+4. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
+5. `account_balances` rows, in ascending `account_id`, in one statement.
+
+The period close locks the period and then reads entries; it never locks balance rows. Release
+and expiry take no period lock because discarding writes no transaction. The expiry job locks
+all due holds of a batch first, then all their balance rows in one ascending lock.
+
 ## HTTP API
 
 Versioned under `/v1`; the contract is [docs/api/openapi.yaml](api/openapi.yaml), generated by
@@ -366,8 +511,18 @@ springdoc and checked against the running application by `OpenApiSpecIT`.
 | `GET /v1/accounts/{accountId}` | `ledger:read` | One account |
 | `GET /v1/accounts/{accountId}/balance` | `ledger:read` | Current balance, or as of `asOfVersion` or `asOfEffective` (not both) |
 | `GET /v1/accounts/{accountId}/entries` | `ledger:read` | Entries by ascending account version; keyset pagination with `limit` (at most 500) and an opaque `cursor` |
-| `POST /v1/ledgers/{ledgerId}/transactions` | `ledger:post` | Post a balanced transaction; `Idempotency-Key` required |
-| `GET /v1/transactions/{transactionId}` | `ledger:read` | One transaction with its entries |
+| `POST /v1/ledgers/{ledgerId}/accounts` | `ledger:admin` | Create an account and its balance row; a duplicate code is 409 `DUPLICATE_ACCOUNT_CODE` |
+| `POST /v1/ledgers/{ledgerId}/transactions` | `ledger:post` | Post a balanced `STANDARD` or `ADJUSTMENT` transaction; `Idempotency-Key` required |
+| `GET /v1/transactions/{transactionId}` | `ledger:read` | One transaction with its entries, kind and links |
+| `POST /v1/transactions/{transactionId}/reversal` | `ledger:post` | Reverse a posted transaction; `Idempotency-Key` required |
+| `POST /v1/ledgers/{ledgerId}/holds` | `ledger:post` | Authorize a hold; `Idempotency-Key` required |
+| `GET /v1/holds/{holdId}` | `ledger:read` | One hold |
+| `POST /v1/holds/{holdId}/capture` | `ledger:post` | Capture up to the authorized amount, once; `Idempotency-Key` required |
+| `POST /v1/holds/{holdId}/release` | `ledger:post` | Release an authorized hold; `Idempotency-Key` required |
+| `POST /v1/ledgers/{ledgerId}/periods` | `ledger:admin` | Open an accounting period |
+| `GET /v1/ledgers/{ledgerId}/periods` | `ledger:read` | List periods |
+| `GET /v1/periods/{periodId}` | `ledger:read` | One period, with closing balances once closed |
+| `POST /v1/periods/{periodId}/close` | `ledger:admin` | Close a period and record closing balances |
 | `GET /v1/ledgers/{ledgerId}/trial-balance` | `ledger:read` | Posted net per currency |
 | `POST /v1/ledgers/{ledgerId}/verification-runs` | `ledger:admin` | Run the invariant verifier now |
 | `GET /v1/verification-runs/{runId}` | `ledger:admin` | A recorded verification run |
@@ -379,6 +534,9 @@ springdoc and checked against the running application by `OpenApiSpecIT`.
   characters, metadata a JSON object of at most 4 KiB.
 - Errors are RFC 9457 `application/problem+json` with a stable `code`: 400 malformed or invalid,
   401 unauthenticated or invalid key, 403 missing scope, 404 not found or outside the key's ledger,
+  409 a conflict with the resource's current state (`DUPLICATE_ACCOUNT_CODE`, `PERIOD_OVERLAP`,
+  `PERIOD_BEFORE_CLOSED_PERIOD`, `PERIOD_ALREADY_CLOSED`, `PERIOD_CLOSE_OUT_OF_ORDER`,
+  `PERIOD_NOT_ENDED`, `HOLD_NOT_AUTHORIZED`, `HOLD_EXPIRED`, `TRANSACTION_ALREADY_REVERSED`),
   413 body too large, 422 ledger rule violations (including `IDEMPOTENCY_KEY_REUSED`), 503 when
   transient lock failures persist after retries.
 - Entry pagination keys on `account_version`, which is safe for keyset paging: versions are
@@ -394,15 +552,21 @@ constant time with the stored hash, and rejects revoked keys. Route rules grant 
 another ledger. `/actuator/health` is public and returns only the overall status;
 `/actuator/prometheus` needs `ledger:admin`; every other path needs a valid key.
 
-## Idempotent posting
+## Idempotent operations
+
+Posting, reversal and the three hold operations share one protocol (`IdempotentExecutor`, retried
+by `IdempotentSubmissions`) and one table. The sequence below shows posting; the others differ only
+in the operation run between the claim and the completion. The fingerprint covers method and path,
+so a key used for one operation is rejected for any other (`IDEMPOTENCY_KEY_REUSED`), and a replay
+returns the stored status, body and `Location` header.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant A as TransactionController
-    participant R as TransactionSubmissionService
-    participant I as IdempotentPostingService
+    participant R as IdempotentSubmissions
+    participant I as IdempotentExecutor
     participant DB as PostgreSQL
     C->>A: POST /v1/ledgers/{id}/transactions, Idempotency-Key K
     A->>A: validate body, fingerprint = SHA-256(method, path, canonical JSON)
@@ -445,14 +609,20 @@ transaction, so all checks see the same snapshot even while postings commit
 | Check | Invariant |
 |---|---|
 | Posted and pending trial balance per currency is zero | INV-06 |
-| Each balance row equals its entry totals (posted and pending sums), and its version equals both the entry count and the highest entry version | INV-03 |
+| Each balance row equals its entry totals (posted and pending sums); its version equals the number of entries plus the number of discarded entries, and is at least the highest entry version | INV-03 |
 | No no-negative account has a negative available balance | INV-04 |
 | Each transaction has at least two entries, a debit and a credit, and nets to zero per currency and status | INV-01 |
 | Each idempotency key is completed and references an existing transaction in the same ledger, posted by the same API key | INV-05 |
 | Each posted transaction has a principal | INV-15 |
+| Each hold agrees with its authorization (status, kind, exact pending or discarded entries) and, once captured, with its capture transaction; captured never exceeds authorized | INV-07 |
+| Each reversal mirrors its target's posted entries, its target is posted and not a reversal, and no transaction is reversed twice | INV-08 |
+| No posted transaction is effective inside a closed period with `created_at` after `closed_at` | INV-12 |
+| Each closed period's closing balances equal the posted entry sums before its end | INV-12 |
 
 Runs are recorded in `verification_runs` with counts, the isolation level used and up to 100
-violations per check. They run on demand through the API and on a schedule
+violations per check. The verifier raises `statement_timeout` for its own transaction
+(`ledgerline.verification.statement-timeout`, default 5 minutes) above the 30 s connection
+default. They run on demand through the API and on a schedule
 (`ledgerline.verification.schedule.*`, default every 5 minutes after a 1 minute delay). The gauge
 `ledger_invariant_violations{ledger}` holds the violation count of each ledger's latest run.
 
@@ -463,7 +633,7 @@ for the verifier gauge, ledger ids; never account ids, keys or tokens.
 
 | Metric | Type | Tags |
 |---|---|---|
-| `ledger_posting_duration_seconds` | timer | `outcome`: posted, replayed, rejected, key_reused, retries_exhausted, error |
+| `ledger_posting_duration_seconds` | timer | `operation` (post_transaction, reverse_transaction, authorize_hold, capture_hold, release_hold); `outcome`: posted, replayed, rejected, key_reused, retries_exhausted, error |
 | `ledger_posting_lock_wait_seconds` | timer | none |
 | `ledger_posting_attempts_total` | counter | none |
 | `ledger_posting_retries_total` | counter | `sqlstate` |
@@ -472,10 +642,15 @@ for the verifier gauge, ledger ids; never account ids, keys or tokens.
 | `ledger_verification_duration_seconds` | timer | `status` |
 | `ledger_verification_violations_total` | counter | none |
 | `ledger_invariant_violations` | gauge | `ledger` |
+| `ledger_holds_expired_total` | counter | none |
+
+The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
+only transaction posting; their names are kept for continuity.
 
 ## Current state
 
-Implemented: the ledger core, the `/v1` API, API-key security, idempotent posting with bounded
-retry, the invariant verifier, metrics, the startup check of the runtime database role, and the
-Actuator `health` (overall status only), `info` and `prometheus` endpoints. The other modules in
+Implemented: the ledger core, holds, reversals and adjustments, accounting periods, the `/v1`
+API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
+connection timeout defaults, the startup check of the runtime database role, and the Actuator
+`health` (overall status only), `info` and `prometheus` endpoints. The other modules in
 the module table contain no code yet.

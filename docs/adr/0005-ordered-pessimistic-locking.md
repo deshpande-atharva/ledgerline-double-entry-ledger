@@ -85,6 +85,43 @@ connections. They are not a basis for comparison with the alternatives.
 Status remains Proposed: correctness is established, but the comparison with Serializable with
 retry and optimistic versioning has not been run.
 
+## Lock order across holds, reversals and periods
+
+Holds, reversals and periods add locks before the balance rows. Every operation takes them in
+this order and never in reverse:
+
+1. idempotency key claim;
+2. reversal target (transaction-scoped advisory lock, reversals only);
+3. period administration (advisory, opening and closing periods only), then the accounting
+   period: gate (advisory) and row, shared and `FOR SHARE` for postings, exclusive and
+   `FOR UPDATE` for close (ADR-0014);
+4. hold row (`FOR UPDATE`; the expiry job uses `FOR UPDATE SKIP LOCKED`);
+5. `account_balances` in ascending `account_id`, in one statement.
+
+The period close reads entries but never locks balance rows; release and expiry take no period
+lock. The reversal lock was added after a test showed that, of two concurrent reversals of one
+transaction, the loser could fail with `INSUFFICIENT_AVAILABLE_BALANCE` (the winner had already
+drawn the wallet down) instead of `TRANSACTION_ALREADY_REVERSED`; serialising reversals of one
+target makes the loser see the committed reversal. The unique index on
+`reverses_transaction_id` remains the backstop.
+
+The concurrency study was rerun unchanged with these locks in place (single local run each,
+observations, not benchmarks):
+
+| Workload | Run | Committed | Rejected | Retries | Wall time | Postings/s | p50 / p95 / p99 |
+|---|---|---|---|---|---|---|---|
+| A: high contention | earlier | 16,000 | 0 | 0 | 100.4 s | 159.4 | 180.4 / 358.2 / 483.4 ms |
+| A: high contention | rerun | 16,000 | 0 | 0 | 65.3 s | 245.0 | 121.0 / 206.6 / 263.8 ms |
+| B: low contention | earlier | 16,000 | 0 | 0 | 58.7 s | 272.5 | 110.0 / 230.5 / 322.6 ms |
+| B: low contention | rerun | 16,000 | 0 | 0 | 42.5 s | 376.9 | 80.9 / 149.9 / 205.0 ms |
+| C: overdraft race | earlier | 14,211 | 1,789 | 0 | 94.4 s | 150.6 | 169.0 / 337.0 / 452.7 ms |
+| C: overdraft race | rerun | 14,484 | 1,516 | 0 | 68.5 s | 211.3 | 128.8 / 205.6 / 256.7 ms |
+
+Every rerun workload passed verification with zero violations and needed no retries. The rerun
+was faster on the same machine although each posting now also takes a period lock; with one run
+each, the difference is within what host load can explain and is not attributed to any change.
+Workload C's rejections depend on the random interleaving of credits and debits.
+
 ## Validation plan
 
 Concurrency tests against real PostgreSQL racing debits against a single no-negative account and

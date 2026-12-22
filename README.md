@@ -28,22 +28,30 @@ See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) for the full sc
 The ledger core and its posting API are implemented and tested. Implemented:
 
 - money and currency types with integer minor units and exponent-aware parsing;
+- holds: authorize, capture once (as a separate transaction at capture time), release, and
+  scheduled expiry, with the lifecycle enforced in the database;
+- reversals (at most once, never of a reversal) and adjustments with a mandatory reason, as new
+  linked transactions;
+- accounting periods: half-open UTC periods that never overlap, a race-free close that records
+  closing balances, and no posting into a closed period;
 - ledgers, accounts, transactions, entries and materialized balances in PostgreSQL;
 - database-enforced balancing, entry immutability, currency and ledger isolation, and a
   no-negative backstop, which hold even for raw SQL that bypasses the application;
 - a posting engine with deterministic row locking, atomic balance updates and bounded retry of
   transient lock failures;
 - a versioned REST API (`/v1`) with problem-details errors and an OpenAPI description;
-- idempotent transaction posting: one effect per idempotency key, byte-identical replays;
-- scoped API keys, optionally restricted to one ledger, with every transaction attributed to the
-  key that posted it;
+- idempotent posting, reversal and hold operations: one effect per idempotency key,
+  byte-identical replays with the original `Location`;
+- scoped API keys, optionally restricted to one ledger, with every transaction, hold and period
+  close attributed to the key that made it;
+- connection-level lock, statement and idle-in-transaction timeouts;
 - current and historical balance queries, trial balance, and an invariant verifier that checks a
   ledger on a consistent snapshot, on demand or on a schedule;
 - Prometheus metrics for posting, locking, idempotency, retries and verification;
 - a payments-platform chart of accounts.
 
-Not built yet: holds, reversals, accounting periods, FX, messaging, settlement, reconciliation and
-the UI. See [CHANGELOG.md](CHANGELOG.md) and
+Not built yet: FX conversion, maker-checker approval of adjustments, messaging, settlement,
+reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
@@ -135,6 +143,34 @@ curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/verification-runs \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+Holds, reversals and periods follow the same pattern. `$CASH` and `$WALLET` are the
+`BANK_CASH` and `CUSTOMER_WALLETS` accounts from the ledger response, `$HOLD` is the id returned by
+the authorization and `$TRANSACTION` the id of the card capture posted above. Customer wallets may
+not go negative, so the wallet is funded first:
+
+```sh
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/transactions \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: topup-1001' \
+  -d '{"description":"wallet top-up","entries":[
+        {"accountId":"'$CASH'","direction":"DEBIT","amount":{"amount":"50.00","currency":"USD"}},
+        {"accountId":"'$WALLET'","direction":"CREDIT","amount":{"amount":"50.00","currency":"USD"}}]}'
+EXPIRES_AT=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)   # GNU date
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/holds \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: auth-2001' \
+  -d '{"sourceAccountId":"'$WALLET'","destinationAccountId":"'$PAYABLE'",
+       "amount":{"amount":"20.00","currency":"USD"},"expiresAt":"'$EXPIRES_AT'"}'
+curl -s -X POST http://localhost:8080/v1/holds/$HOLD/capture \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: capture-2001' -d '{"amount":{"amount":"15.00","currency":"USD"}}'
+curl -s -X POST http://localhost:8080/v1/transactions/$TRANSACTION/reversal \
+  -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: refund-3001'
+curl -s http://localhost:8080/v1/ledgers/$LEDGER/periods -H "Authorization: Bearer $TOKEN"
+```
+
+A hold's `expiresAt` must be in the future and at most 30 days ahead (configurable).
+
 Amounts are decimal strings in major units; JSON numbers are rejected. Repeating the posting with
 the same `Idempotency-Key` returns the original response with `Idempotent-Replayed: true` and posts
 nothing. Errors are `application/problem+json` with a stable `code`. The full contract is in
@@ -146,6 +182,18 @@ it. PostgreSQL is bound to `127.0.0.1` only.
 
 `docker compose ... down -v` also deletes the data volume; the role initialisation script runs
 again on the next start.
+
+### Load smoke test
+
+`load/k6/posting-smoke.js` drives a constant arrival rate of postings with a share of replays.
+It runs in the pinned k6 image (k6 v2.4.0), so nothing needs to be installed:
+
+```sh
+TOKEN=ll_... docker run --rm -i -e TOKEN -e BASE_URL=http://host.docker.internal:8080 \
+  grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e run - < load/k6/posting-smoke.js
+```
+
+It is a smoke test, not a benchmark.
 
 ## Database roles
 

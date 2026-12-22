@@ -30,10 +30,10 @@ every difference is explained.
 | FR-01 | Ledgers and accounts with an account type, normal balance (debit or credit), ISO 4217 currency and an optional no-negative constraint; a seeded chart of accounts. | Core |
 | FR-02 | Post balanced multi-entry transactions: entries balance per currency, each entry's currency equals its account's currency, amounts are integer minor units. | Core |
 | FR-03 | Posted, pending and available balances: current, as of a given account version, and as of a given effective date. | Core |
-| FR-04 | Idempotency keys on all mutating APIs. | Core |
-| FR-05 | Holds: authorize, partial or full capture, release, void and expire. | Core |
-| FR-06 | Reversals and adjustments recorded as new transactions linked to the original. | Core |
-| FR-07 | Value dating and accounting periods, with period close. | Core |
+| FR-04 | Every endpoint that creates a financial effect or is retried by an external client requires an idempotency key: transaction posting (including adjustments), reversal, and hold authorization, capture and release. Administrative writes that have no financial effect (ledger, account and period creation, period close, verification runs) do not; account creation is protected by its natural key, the account code. | Core |
+| FR-05 | Holds: authorize (reserving funds as pending entries that reduce the source's available balance), capture once for up to the authorized amount (posting a separate transaction at capture time and releasing any remainder), release, and expire automatically after an expiry time of at most a configured maximum. Every hold ends in exactly one terminal state. Multiple partial captures per hold are a non-goal. | Core |
+| FR-06 | Reversals and adjustments recorded as new transactions linked to the original. A reversal mirrors every posted entry of its target, is effective no earlier than the target, and is allowed at most once per transaction and never for a reversal. An adjustment carries a mandatory reason and may reference the transaction it corrects. Maker-checker approval of manual adjustments is part of FR-15. | Core |
+| FR-07 | Value dating and accounting periods with close. Periods are half-open UTC intervals per ledger that never overlap; every new transaction must be effective inside an open period and not more than a configured tolerance in the future. Periods close in order, only after they end; closing records each account's cumulative posted sums and blocks further postings into the period. | Core |
 | FR-08 | Multi-currency support with FX position accounts, the applied rate recorded, and the rounding residual posted explicitly. | Extended |
 | FR-09 | Idempotent, reorder-tolerant consumption of simulated processor events from Kafka. | Extended |
 | FR-10 | Transactional outbox publishing posted-transaction and settlement events. | Extended |

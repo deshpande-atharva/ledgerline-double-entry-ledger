@@ -101,6 +101,59 @@ returns the unused amount.
 The invariant for holds is that captured plus released never exceeds authorized, and every hold
 ends in exactly one terminal state (INV-07).
 
+### Hold lifecycle in Ledgerline
+
+```
+AUTHORIZED --capture (once, amount <= authorized)--> CAPTURED
+AUTHORIZED --release---------------------------------> RELEASED
+AUTHORIZED --expiry job, at or after expires_at------> EXPIRED
+```
+
+- **Authorize** records a `HOLD_AUTHORIZATION` transaction in `PENDING` status with a pending
+  debit of the source (for example a customer wallet) and a pending credit of the destination
+  (for example merchant payable). The source's available balance drops at once
+  (`available = PC - (PD + pd)` for a credit-normal wallet); its posted balance is unchanged. A
+  no-negative source must cover the hold.
+- **Capture** archives the authorization (`PENDING -> ARCHIVED`, its entries
+  `PENDING -> DISCARDED`) and posts a separate `HOLD_CAPTURE` transaction, effective at capture
+  time, for the captured amount. Any uncaptured remainder is released by the archive. A hold is
+  captured at most once; multiple partial captures are a non-goal.
+- **Release** and **expiry** archive the authorization without posting anything. Expiry is done
+  by a scheduled job attributed to the system principal; capture is refused from the moment the
+  expiry time passes, even if the job has not run yet.
+
+Why capture is a separate transaction rather than flipping the pending entries to posted: an
+entry's effective time is pinned to its transaction's immutable effective time. Posting the
+authorization's entries in place would value-date the captured money at authorization time,
+possibly days earlier and possibly inside a period that has since closed. A separate capture
+transaction is effective when the capture happens, carries the captured amount rather than the
+authorized one, and leaves the authorization as an auditable record of what was reserved
+([ADR-0013](adr/0013-capture-as-separate-transaction.md)).
+
+Worked example (USD, cents): a wallet holds 10.00 posted. Authorizing 4.00 leaves posted 10.00,
+available 6.00, and merchant payable pending +4.00. Capturing 2.50 discards the 4.00 pending pair
+and posts 2.50 from wallet to merchant: the wallet ends with posted and available 7.50, the
+merchant with posted 2.50, and no pending amounts remain.
+
+Discarding a pending entry increments the account's balance version (the balance row changed)
+but creates no entry and consumes no entry version. The verifier therefore expects an account's
+version to equal its number of entries plus its number of discarded entries.
+
+## Reversals and adjustments
+
+Posted history is never edited (INV-02). Corrections are new transactions linked to the
+original (INV-08):
+
+- A **reversal** mirrors every posted entry of its target with the direction flipped, so the
+  pair nets to zero on every account. It is effective no earlier than its target (by default
+  now, in the current open period), is allowed at most once per transaction, and a reversal
+  cannot itself be reversed; a mistaken reversal is corrected by posting the original movement
+  again. A reversal is an ordinary posting for the no-negative rule: if the funds have been spent
+  it is rejected rather than forced.
+- An **adjustment** is a free-form balanced transaction with a mandatory reason and an optional
+  reference to the transaction it corrects, for example a write-off against suspense. Approval by
+  a second person (maker-checker) is a later requirement (FR-15).
+
 ## Chart of accounts and money flows
 
 Every ledger starts with this chart, in the ledger's currency:
@@ -166,6 +219,25 @@ The two orders differ. Ledgerline therefore supports balances as of an account v
 order) and as of an effective date (value order). Once an accounting period is closed, no entry
 may carry an effective date inside it (INV-12); late items are booked into the open period with
 a reference to the original date.
+
+## Accounting periods
+
+- A period is a half-open interval `[starts_at, ends_at)` of one ledger, in UTC: an instant
+  exactly at `starts_at` belongs to the period, one exactly at `ends_at` belongs to the next.
+  Periods of one ledger never overlap; gaps are allowed, and a posting into a gap is rejected
+  (`PERIOD_NOT_FOUND`). Ledger reporting time zones are out of scope.
+- Creating a ledger opens the current and the next UTC calendar month; further periods are opened
+  explicitly. A period cannot be opened before a period that is already closed.
+- Every new transaction, posted or pending, must be effective inside an open period and not more
+  than a small tolerance (default 5 minutes) in the future.
+- A period closes only after it has ended and only when no earlier period of the ledger is still
+  open. Closing records, for every account, the cumulative posted debits and credits of entries
+  effective before `ends_at`, and from then on no transaction can be effective inside it. A closed
+  period is never reopened; corrections go into the open period.
+- Discarding pending entries (capture, release or expiry of a hold whose authorization is
+  effective in a closed period) is allowed: it changes no posted amount, so closed-period
+  reporting, which uses posted sums only, is unaffected. The capture transaction itself is
+  effective at capture time, in the open period.
 
 ## Reconciliation and breaks
 

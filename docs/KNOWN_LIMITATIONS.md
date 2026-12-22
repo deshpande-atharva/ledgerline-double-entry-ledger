@@ -2,16 +2,28 @@
 
 ## Functional
 
-- Holds, reversals, accounting periods and FX conversion are not implemented. The schema already
-  has the status columns they need, but only `POSTED` transactions are written.
+- FX conversion is not implemented; the `FX_CONVERSION` transaction kind is reserved.
+- A hold is captured at most once. The uncaptured remainder is released by the capture; multiple
+  partial captures per hold are a non-goal.
+- Capture is rejected once a hold's expiry time has passed, even before the expiry job has run;
+  release is still accepted until the job expires the hold.
+- Forced reversals are out of scope: a reversal that would take a no-negative account below zero
+  is rejected with `INSUFFICIENT_AVAILABLE_BALANCE`, like any other posting.
+- Manual adjustments are posted directly by a key with `ledger:post`; maker-checker approval
+  (FR-15) is not built yet.
+- Accounting periods are UTC intervals. Ledger reporting time zones are out of scope; ledger
+  creation opens the current and next UTC calendar month and further periods are opened through
+  the API. A closed period cannot be reopened, and a period can close only after it ends.
+- Opening and closing periods are not attributed to a principal beyond `closed_by_api_key_id`;
+  account creation is not attributed.
 - Historical balance queries cover posted entries only.
 - Idempotency keys are retained indefinitely; there is no retention period or purge yet.
 - A request rejected with 4xx does not consume its idempotency key, so a later request with the
   same key and a different body is processed instead of rejected as a reuse (by design; see
   ADR-0010).
 - API keys have no expiry, rotation endpoint or rate limit; revocation is done in the database.
-  Attribution covers transactions, idempotency keys and verification runs; holds, breaks and
-  adjustments do not exist yet.
+  Attribution covers transactions (including reversals and adjustments), holds, period close,
+  idempotency keys and verification runs; breaks do not exist yet.
 - The verifier checks one ledger at a time and scans all of its entries on every run; its cost
   on large ledgers has not been measured.
 - The ledger id is a tag on the `ledger_invariant_violations` gauge, so the number of series grows
@@ -26,9 +38,12 @@
 ## Operational
 
 - `/actuator/health` shows only the overall status; component status is not exposed.
-- The application relies on its own `SET LOCAL lock_timeout` to bound lock waits; the database
-  role has no default `lock_timeout` or `statement_timeout`, so a code path that forgot to set
-  one could wait indefinitely.
+- Application connections start with `lock_timeout` 5s, `statement_timeout` 30s and
+  `idle_in_transaction_session_timeout` 60s (ADR-0015). Connections opened outside the
+  application datasource, such as Flyway's and operators' sessions, keep the server defaults.
+- The hold expiry job runs on every application instance; concurrent runs skip each other's
+  locked holds rather than coordinating. Its batch size and schedule are configuration, not
+  measured.
 - The Compose environment is for local development only: credentials come from a local `.env`
   file with development values, there is no TLS, and PostgreSQL is tuned with image defaults.
 - The role initialisation script runs only when the PostgreSQL data volume is first created.

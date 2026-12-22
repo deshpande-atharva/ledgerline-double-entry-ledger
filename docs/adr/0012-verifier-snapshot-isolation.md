@@ -60,6 +60,15 @@ correct because of the shared snapshot.
   measured.
 - Violations found are real at the snapshot's point in time, which makes them actionable.
 
+## Statement timeout
+
+Application connections default to a 30 s `statement_timeout` (ADR-0015), which a full scan of a
+large ledger could exceed. The verifier's transaction starts with
+`SET LOCAL statement_timeout` to `ledgerline.verification.statement-timeout` (default 5 minutes),
+which applies to every check in the snapshot and reverts when the transaction ends, so other work
+on the same pooled connection keeps the 30 s default. `DatabaseTimeoutsIT` shows `5min` inside the
+verifier's transaction and `30s` after it.
+
 ## Revisit when
 
 - Verification run time on large ledgers becomes long enough to matter for vacuum; incremental

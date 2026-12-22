@@ -23,6 +23,14 @@
 The integration suite is a separate source set so that slower Docker-heavy suites (for example
 Kafka) can run independently of fast unit tests.
 
+No test can hang the build. Every JUnit Jupiter test and lifecycle method has a default timeout
+(`junit.jupiter.execution.timeout.default`, 5 minutes, or 30 minutes for the `study` tag;
+override with `-PtestMethodTimeout=...` or `-PstudyMethodTimeout=...`), and the Gradle tasks
+have their own timeouts (`test` 15 minutes, `integrationTest` 45 minutes, `concurrencyStudy`
+120 minutes) that also cover jqwik properties, which run on their own engine. Application
+connections carry a 5 s `lock_timeout` and a 30 s `statement_timeout`, and HTTP clients in tests
+have connect and read timeouts.
+
 ## Layers
 
 | Layer | Purpose | Tools | Status |
@@ -53,7 +61,9 @@ tests are independent of order and of each other.
 `LedgerDatabaseInvariantsIT` connects as the schema owner, which has every table privilege, and
 uses raw SQL that bypasses the application. A violation must therefore be stopped by a trigger or
 constraint, and each test asserts the specific SQLSTATE and message. `LedgerPrivilegesIT` checks
-the runtime role's exact table privileges and that it cannot alter history or reference data.
+the runtime role's exact table privileges, column-level update grants and executable functions,
+and that it cannot alter history or reference data. `LedgerLifecycleDatabaseIT` does the same for
+transaction kinds, reversals, holds and accounting periods.
 
 ## Property tests
 
@@ -71,6 +81,12 @@ the runtime role's exact table privileges and that it cannot alter history or re
   when the database check constraint accepts the resulting balance row (written inside a
   savepoint that is rolled back).
 
+- `LifecyclePropertiesIT` (integration, 60 tries, up to 25 operations each after funding three
+  no-negative wallets): random fundings, spends, hold authorizations, captures, releases and
+  reversals through the services. After every step the posted, pending and available balances
+  must match a reference model of posted amounts plus open holds, including which operations are
+  rejected and with which error; the verifier must report nothing at the end.
+
 jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
 
 ## API, security and idempotency tests
@@ -84,7 +100,10 @@ restriction (404 for every resource of another ledger), attribution, Actuator ex
 bootstrap runner, and that no token or secret reaches the log output even with security and web
 logging at TRACE. Idempotency tests cover byte-identical replay, key reuse with a different body,
 50 concurrent identical requests, per-key namespaces, retry after a rejection, and a key held by an
-open transaction. The test HTTP client has a 90 second read timeout so a hung request fails the
+open transaction. `LedgerLifecycleApiIT` covers account creation, holds, reversals, adjustments and
+periods over HTTP, including replays with the original `Location`, a key reused for a different
+operation, scopes and ledger restriction. `OpenApiSpecIT` checks that every financially effective
+operation documents a required `Idempotency-Key` header and that administrative writes do not. The test HTTP client has a 90 second read timeout so a hung request fails the
 test instead of the build.
 
 ## Concurrency, retry and verifier tests
@@ -97,6 +116,18 @@ test instead of the build.
   transaction written with the triggers disabled (INV-01) and a cross-ledger idempotency key
   (INV-05); runs repeatedly during concurrent postings without false violations; and runs on its
   schedule.
+- Verifier tampering for holds, reversals and periods: a hold whose state disagrees with its
+  authorization, a capture transaction that no longer matches the captured amount, a reversal
+  that no longer mirrors its target, a posting created after its period closed, and a changed
+  closing balance are each reported (`VerificationLifecycleIT`).
+- Lifecycle races (`LedgerLifecycleConcurrencyIT`): capture, release and expiry racing on one
+  hold; concurrent captures of one hold; a period close racing eight posting threads and an
+  uncommitted raw-SQL posting; holds racing spends on a no-negative wallet; concurrent reversals
+  of one transaction. Losers must fail with one specific domain error; any other failure,
+  including a deadlock, fails the test.
+- Timeouts (`DatabaseTimeoutsIT`): the connection defaults are visible through `SHOW`, Flyway's
+  connections keep the server defaults, the verifier raises its statement timeout only inside
+  its own transaction, and a lock wait without a local timeout fails with 55P03 after about 5 s.
 - Concurrency study: see [ADR-0005](adr/0005-ordered-pessimistic-locking.md) for parameters and
   results.
 
@@ -105,8 +136,10 @@ test instead of the build.
 Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
 confirming the tests fail, for example removing the deferred balance trigger or the `ORDER BY` in
 the lock query, skipping the idempotency fingerprint comparison, claiming the idempotency key
-outside the posting transaction, or running the verifier at Read Committed. Mutations are applied
-temporarily and never committed.
+outside the posting transaction, running the verifier at Read Committed, removing the period
+locks, dropping the reversal unique index, skipping the hold row lock in capture, or allowing a
+capture above the authorized amount in Java. Mutations are applied temporarily and never
+committed.
 
 ## OpenAPI drift
 

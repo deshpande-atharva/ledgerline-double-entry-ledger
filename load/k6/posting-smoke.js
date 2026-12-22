@@ -5,6 +5,10 @@
 // Optional: BASE_URL (default http://localhost:8080), RATE (requests per second, default 50),
 // DURATION (default 60s), REPLAY_RATIO (default 0.1), VUS (pre-allocated, default 50),
 // MAX_VUS (default 200).
+//
+// Run with the pinned k6 image (k6 v2.4.0) against an application on the host:
+//   docker run --rm -i -e TOKEN -e BASE_URL=http://host.docker.internal:8080 \
+//     grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e run - < load/k6/posting-smoke.js
 
 import http from 'k6/http';
 import { check } from 'k6';

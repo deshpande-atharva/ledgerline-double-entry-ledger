@@ -18,3 +18,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0010](0010-idempotency-semantics.md) | Idempotency keys record committed successes only | Accepted |
 | [0011](0011-api-key-authentication.md) | Scoped API keys with hashed secrets | Accepted |
 | [0012](0012-verifier-snapshot-isolation.md) | Invariant verifier on a single REPEATABLE READ snapshot | Accepted |
+| [0013](0013-capture-as-separate-transaction.md) | Hold capture as a separate posted transaction | Accepted |
+| [0014](0014-period-enforcement.md) | Accounting period enforcement and race-free close | Accepted |
+| [0015](0015-database-timeout-defaults.md) | Database session timeout defaults | Accepted |
