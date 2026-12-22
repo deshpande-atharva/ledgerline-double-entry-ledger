@@ -1,0 +1,25 @@
+name: ledgerline
+
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD in .env}
+      POSTGRES_DB: postgres
+      LEDGERLINE_OWNER_PASSWORD: ${LEDGERLINE_OWNER_PASSWORD:?set LEDGERLINE_OWNER_PASSWORD in .env}
+      LEDGERLINE_APP_PASSWORD: ${LEDGERLINE_APP_PASSWORD:?set LEDGERLINE_APP_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - ledgerline-pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ledgerline"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  ledgerline-pgdata:
