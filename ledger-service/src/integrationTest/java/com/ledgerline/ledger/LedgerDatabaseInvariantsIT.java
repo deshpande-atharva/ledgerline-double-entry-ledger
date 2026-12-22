@@ -382,6 +382,70 @@ class LedgerDatabaseInvariantsIT extends PostgresTestSupport {
                   cashUsd))
           .isEqualTo(1);
     }
+
+    @Test
+    void rawSqlPostingThatOverdrawsANoNegativeAccountFailsOnTheBalanceUpdate() throws SQLException {
+      UUID funding = sql.transaction(ledger, "POSTED");
+      sql.entry(funding, ledger, cashUsd, "USD", "DEBIT", 100, "POSTED", 1);
+      sql.entry(funding, ledger, walletUsd, "USD", "CREDIT", 100, "POSTED", 1);
+      sql.update(
+          "UPDATE ledger.account_balances SET posted_debits = 100, version = 1 WHERE account_id = ?",
+          cashUsd);
+      sql.update(
+          "UPDATE ledger.account_balances SET posted_credits = 100, version = 1"
+              + " WHERE account_id = ?",
+          walletUsd);
+
+      UUID spend = sql.transaction(ledger, "POSTED");
+      sql.entry(spend, ledger, walletUsd, "USD", "DEBIT", 150, "POSTED", 2);
+      sql.entry(spend, ledger, cashUsd, "USD", "CREDIT", 150, "POSTED", 2);
+      sql.update(
+          "UPDATE ledger.account_balances SET posted_credits = 150, version = 2"
+              + " WHERE account_id = ?",
+          cashUsd);
+
+      assertSqlState(
+          () ->
+              sql.update(
+                  "UPDATE ledger.account_balances SET posted_debits = 150, version = 2"
+                      + " WHERE account_id = ?",
+                  walletUsd),
+          "23514",
+          "account_balances_available_non_negative");
+    }
+
+    @Test
+    void copiedAllowNegativeFlagCannotDivergeFromTheAccount() {
+      assertSqlState(
+          () ->
+              sql.update(
+                  "UPDATE ledger.account_balances SET allow_negative = true WHERE account_id = ?",
+                  walletUsd),
+          "23503",
+          "account_balances_account_fk");
+    }
+
+    @Test
+    void copiedNormalBalanceCannotDivergeFromTheAccount() {
+      assertSqlState(
+          () ->
+              sql.update(
+                  "UPDATE ledger.account_balances SET normal_balance = 'DEBIT'"
+                      + " WHERE account_id = ?",
+                  walletUsd),
+          "23503",
+          "account_balances_account_fk");
+    }
+
+    @Test
+    void accountFlagsReferencedByTheBalanceRowCannotBeChanged() {
+      assertSqlState(
+          () ->
+              sql.update(
+                  "UPDATE ledger.accounts SET allow_negative = true WHERE id = ?", walletUsd),
+          "23503",
+          "account_balances_account_fk");
+    }
   }
 
   private static void assertSqlState(ThrowingCallable call, String sqlState, String messagePart) {
