@@ -120,7 +120,8 @@ class LedgerController {
                 request.type(),
                 request.normalBalance(),
                 CurrencyCode.of(request.currency()),
-                request.allowNegative()));
+                request.allowNegative(),
+                request.systemRole()));
     return ResponseEntity.created(URI.create("/v1/accounts/" + account.id()))
         .body(AccountResponse.of(account));
   }

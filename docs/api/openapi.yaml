@@ -233,6 +233,69 @@ paths:
       summary: List an account's entries in account-version order
       tags:
       - Accounts
+  /v1/fx-conversions/{conversionId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: get_4
+      parameters:
+      - in: path
+        name: conversionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxConversionResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get an FX conversion
+      tags:
+      - FX conversions
   /v1/holds/{holdId}:
     get:
       description: Requires scope ledger:read.
@@ -670,6 +733,165 @@ paths:
       summary: Open an account in a ledger
       tags:
       - Ledgers
+  /v1/ledgers/{ledgerId}/fx-conversions:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Posts one FX_CONVERSION\
+        \ transaction with four legs that balance in each currency: the source account\
+        \ is debited the source amount against the source currency's FX position account,\
+        \ and the target currency's FX position account is debited the converted amount\
+        \ against the target account. The converted amount is sourceAmount x rate,\
+        \ computed exactly in minor units and rounded HALF_EVEN; the unrounded value\
+        \ and the residual are recorded. Both currencies need an FX position account\
+        \ (422 FX_POSITION_ACCOUNT_MISSING); a no-negative source must cover the amount.\
+        \ Replays return the original response with Idempotent-Replayed: true."
+      operationId: convert
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxConversionResponse"
+          description: "Conversion posted, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the conversion
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Convert between currencies
+      tags:
+      - FX conversions
+  /v1/ledgers/{ledgerId}/fx-positions:
+    get:
+      description: "Requires scope ledger:read. For each currency with an FX position\
+        \ account, the posted balance of that account from the current materialized\
+        \ balances."
+      operationId: positions
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxPositionListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: FX positions of a ledger
+      tags:
+      - FX conversions
   /v1/ledgers/{ledgerId}/holds:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. Records a PENDING\
@@ -1492,6 +1714,10 @@ components:
           enum:
           - DEBIT
           - CREDIT
+        systemRole:
+          type: string
+          enum:
+          - FX_POSITION
         type:
           type: string
           enum:
@@ -1604,6 +1830,13 @@ components:
           enum:
           - DEBIT
           - CREDIT
+        systemRole:
+          type: string
+          description: "Optional role the account plays for the ledger: FX_POSITION\
+            \ makes it the FX position account of its currency, at most one per currency\
+            \ (409 DUPLICATE_SYSTEM_ROLE), and requires allowNegative true"
+          enum:
+          - FX_POSITION
         type:
           type: string
           enum:
@@ -1696,6 +1929,65 @@ components:
         transactionId:
           type: string
           format: uuid
+    FxConversionResponse:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        quoteReference:
+          type: string
+        rate:
+          type: string
+          description: Target currency units per one source currency unit
+          example: "1.0845"
+        rateSource:
+          type: string
+        residualMinor:
+          type: string
+          description: "Unrounded minus rounded target, in target minor units; at\
+            \ most 0.5 in magnitude. Recorded, not posted"
+          example: "0.5"
+        roundingMode:
+          type: string
+          description: Rounding applied to the unrounded target
+          example: HALF_EVEN
+        sourceAccountId:
+          type: string
+          format: uuid
+        sourceAmount:
+          $ref: "#/components/schemas/MoneyJson"
+        targetAccountId:
+          type: string
+          format: uuid
+        targetAmount:
+          $ref: "#/components/schemas/MoneyJson"
+          description: The unrounded target rounded HALF_EVEN to a whole minor unit
+        transactionId:
+          type: string
+          format: uuid
+          description: The FX_CONVERSION transaction that posted the four legs
+        unroundedTargetMinor:
+          type: string
+          description: "Exact converted amount in target minor units before rounding,\
+            \ as a decimal string"
+          example: "1084.5"
+    FxPositionListResponse:
+      type: object
+      properties:
+        positions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Position"
     HoldResponse:
       type: object
       properties:
@@ -1848,6 +2140,25 @@ components:
           enum:
           - OPEN
           - CLOSED
+    Position:
+      type: object
+      properties:
+        accountCode:
+          type: string
+        accountId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        normalBalance:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        posted:
+          $ref: "#/components/schemas/MoneyJson"
+          description: "Posted balance of the FX position account, positive on its\
+            \ normal side"
     PostTransactionRequest:
       type: object
       properties:

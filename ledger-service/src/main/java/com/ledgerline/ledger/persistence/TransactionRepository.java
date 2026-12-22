@@ -179,4 +179,16 @@ public class TransactionRepository {
                 + " ledger.entries_linked_transaction_consistent IMMEDIATE")
         .update();
   }
+
+  /**
+   * Runs the deferred FX conversion triggers now. Call once the conversion transaction, its entries
+   * and its conversion record have been written.
+   */
+  public void checkFxConstraints() {
+    jdbc.sql(
+            "SET CONSTRAINTS ledger.fx_conversions_consistent_with_transaction,"
+                + " ledger.ledger_transactions_fx_conversion_recorded,"
+                + " ledger.entries_linked_transaction_consistent IMMEDIATE")
+        .update();
+  }
 }

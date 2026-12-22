@@ -3,6 +3,7 @@ package com.ledgerline.api;
 import com.ledgerline.ledger.domain.Account;
 import com.ledgerline.ledger.domain.AccountType;
 import com.ledgerline.ledger.domain.NormalBalance;
+import com.ledgerline.ledger.domain.SystemRole;
 import java.util.UUID;
 
 record AccountResponse(
@@ -13,7 +14,8 @@ record AccountResponse(
     AccountType type,
     NormalBalance normalBalance,
     String currency,
-    boolean allowNegative) {
+    boolean allowNegative,
+    SystemRole systemRole) {
 
   static AccountResponse of(Account a) {
     return new AccountResponse(
@@ -24,6 +26,7 @@ record AccountResponse(
         a.type(),
         a.normalBalance(),
         a.currency().value(),
-        a.allowNegative());
+        a.allowNegative(),
+        a.role().orElse(null));
   }
 }

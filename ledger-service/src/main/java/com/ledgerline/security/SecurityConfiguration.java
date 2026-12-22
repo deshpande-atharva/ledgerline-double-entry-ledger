@@ -77,6 +77,8 @@ class SecurityConfiguration {
                 .hasAuthority(POST)
                 .requestMatchers(HttpMethod.POST, "/v1/transactions/*/reversal")
                 .hasAuthority(POST)
+                .requestMatchers(HttpMethod.POST, "/v1/ledgers/*/fx-conversions")
+                .hasAuthority(POST)
                 .requestMatchers(HttpMethod.GET, "/v1/**")
                 .hasAuthority(READ)
                 .anyRequest()

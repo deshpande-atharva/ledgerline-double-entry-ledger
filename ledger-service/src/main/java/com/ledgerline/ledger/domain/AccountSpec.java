@@ -10,7 +10,8 @@ public record AccountSpec(
     AccountType type,
     NormalBalance normalBalance,
     CurrencyCode currency,
-    boolean allowNegative) {
+    boolean allowNegative,
+    SystemRole systemRole) {
 
   public AccountSpec {
     Objects.requireNonNull(code, "code");
@@ -18,9 +19,25 @@ public record AccountSpec(
     Objects.requireNonNull(type, "type");
     Objects.requireNonNull(normalBalance, "normalBalance");
     Objects.requireNonNull(currency, "currency");
+    if (systemRole == SystemRole.FX_POSITION && !allowNegative) {
+      throw new LedgerException(
+          LedgerErrorCode.INVALID_SYSTEM_ROLE,
+          "an FX position account must allow a negative balance");
+    }
+  }
+
+  public AccountSpec(
+      String code,
+      String name,
+      AccountType type,
+      NormalBalance normalBalance,
+      CurrencyCode currency,
+      boolean allowNegative) {
+    this(code, name, type, normalBalance, currency, allowNegative, null);
   }
 
   public Account toAccount(AccountId id, LedgerId ledgerId) {
-    return new Account(id, ledgerId, code, name, type, normalBalance, currency, allowNegative);
+    return new Account(
+        id, ledgerId, code, name, type, normalBalance, currency, allowNegative, systemRole);
   }
 }

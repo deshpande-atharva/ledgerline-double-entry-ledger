@@ -6,5 +6,6 @@ public enum IdempotentOperation {
   REVERSE_TRANSACTION,
   AUTHORIZE_HOLD,
   CAPTURE_HOLD,
-  RELEASE_HOLD
+  RELEASE_HOLD,
+  CONVERT_FX
 }

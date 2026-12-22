@@ -48,6 +48,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("currencies", List.of("SELECT")),
                 Map.entry("entries", List.of("INSERT", "SELECT")),
                 Map.entry("flyway_schema_history", List.of("SELECT")),
+                Map.entry("fx_conversions", List.of("INSERT", "SELECT")),
                 Map.entry("holds", List.of("INSERT", "SELECT")),
                 Map.entry("idempotency_keys", List.of("INSERT", "SELECT")),
                 Map.entry("ledger_transactions", List.of("INSERT", "SELECT")),
@@ -118,6 +119,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
     assertThat(executable)
         .containsExactlyInAnyOrder(
             "archive_hold_authorization(uuid)",
+            "check_fx_conversion(uuid)",
             "check_hold(uuid)",
             "check_hold_transaction(uuid)",
             "check_reversal(uuid)",

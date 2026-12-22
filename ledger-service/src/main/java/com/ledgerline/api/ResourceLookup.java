@@ -1,11 +1,14 @@
 package com.ledgerline.api;
 
+import com.ledgerline.ledger.application.FxConversionService;
 import com.ledgerline.ledger.application.HoldService;
 import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.ledger.application.PeriodService;
 import com.ledgerline.ledger.domain.Account;
 import com.ledgerline.ledger.domain.AccountId;
 import com.ledgerline.ledger.domain.AccountingPeriod;
+import com.ledgerline.ledger.domain.FxConversion;
+import com.ledgerline.ledger.domain.FxConversionId;
 import com.ledgerline.ledger.domain.Hold;
 import com.ledgerline.ledger.domain.HoldId;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
@@ -25,8 +28,14 @@ class ResourceLookup {
   private final LedgerQueryService queries;
   private final HoldService holds;
   private final PeriodService periods;
+  private final FxConversionService fxConversions;
 
-  ResourceLookup(LedgerQueryService queries, HoldService holds, PeriodService periods) {
+  ResourceLookup(
+      LedgerQueryService queries,
+      HoldService holds,
+      PeriodService periods,
+      FxConversionService fxConversions) {
+    this.fxConversions = fxConversions;
     this.queries = queries;
     this.holds = holds;
     this.periods = periods;
@@ -64,6 +73,15 @@ class ResourceLookup {
     Hold hold = holds.hold(HoldId.of(holdId)).orElseThrow(() -> ApiException.notFound("hold"));
     LedgerAccess.require(principal, hold.ledgerId(), "hold");
     return hold;
+  }
+
+  FxConversion fxConversion(ApiKeyPrincipal principal, UUID conversionId) {
+    FxConversion conversion =
+        fxConversions
+            .find(FxConversionId.of(conversionId))
+            .orElseThrow(() -> ApiException.notFound("FX conversion"));
+    LedgerAccess.require(principal, conversion.ledgerId(), "FX conversion");
+    return conversion;
   }
 
   AccountingPeriod period(ApiKeyPrincipal principal, UUID periodId) {

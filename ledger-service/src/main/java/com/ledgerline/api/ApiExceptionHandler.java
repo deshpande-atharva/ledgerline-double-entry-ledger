@@ -42,6 +42,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   private static final Set<LedgerErrorCode> CONFLICTS =
       EnumSet.of(
           LedgerErrorCode.DUPLICATE_ACCOUNT_CODE,
+          LedgerErrorCode.DUPLICATE_SYSTEM_ROLE,
           LedgerErrorCode.PERIOD_OVERLAP,
           LedgerErrorCode.PERIOD_BEFORE_CLOSED_PERIOD,
           LedgerErrorCode.PERIOD_ALREADY_CLOSED,

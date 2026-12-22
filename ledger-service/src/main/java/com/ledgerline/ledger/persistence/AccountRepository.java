@@ -5,6 +5,7 @@ import com.ledgerline.ledger.domain.AccountId;
 import com.ledgerline.ledger.domain.AccountType;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.NormalBalance;
+import com.ledgerline.ledger.domain.SystemRole;
 import com.ledgerline.shared.money.CurrencyCode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -22,7 +23,7 @@ import org.springframework.stereotype.Repository;
 public class AccountRepository {
 
   private static final String COLUMNS =
-      "id, ledger_id, code, name, type, normal_balance, currency, allow_negative";
+      "id, ledger_id, code, name, type, normal_balance, currency, allow_negative, system_role";
 
   private final JdbcClient jdbc;
 
@@ -36,7 +37,7 @@ public class AccountRepository {
                 + COLUMNS
                 + ")"
                 + " VALUES (:id, :ledgerId, :code, :name, :type, :normalBalance, :currency,"
-                + " :allowNegative)")
+                + " :allowNegative, :systemRole)")
         .param("id", account.id().value())
         .param("ledgerId", account.ledgerId().value())
         .param("code", account.code())
@@ -45,6 +46,7 @@ public class AccountRepository {
         .param("normalBalance", account.normalBalance().name())
         .param("currency", account.currency().value())
         .param("allowNegative", account.allowNegative())
+        .param("systemRole", account.role().map(SystemRole::name).orElse(null))
         .update();
   }
 
@@ -68,6 +70,33 @@ public class AccountRepository {
         .collect(Collectors.toMap(Account::id, Function.identity()));
   }
 
+  /** The account of a ledger that holds {@code role} for {@code currency}, if there is one. */
+  public Optional<Account> findByRole(LedgerId ledgerId, CurrencyCode currency, SystemRole role) {
+    return jdbc.sql(
+            "SELECT "
+                + COLUMNS
+                + " FROM ledger.accounts"
+                + " WHERE ledger_id = :ledgerId AND currency = :currency AND system_role = :role")
+        .param("ledgerId", ledgerId.value())
+        .param("currency", currency.value())
+        .param("role", role.name())
+        .query(AccountRepository::map)
+        .optional();
+  }
+
+  /** Every account of a ledger that holds {@code role}, by currency. */
+  public List<Account> findAllByRole(LedgerId ledgerId, SystemRole role) {
+    return jdbc.sql(
+            "SELECT "
+                + COLUMNS
+                + " FROM ledger.accounts WHERE ledger_id = :ledgerId AND system_role = :role"
+                + " ORDER BY currency")
+        .param("ledgerId", ledgerId.value())
+        .param("role", role.name())
+        .query(AccountRepository::map)
+        .list();
+  }
+
   public List<Account> findByLedger(LedgerId ledgerId) {
     return jdbc.sql(
             "SELECT "
@@ -88,6 +117,9 @@ public class AccountRepository {
         AccountType.valueOf(rs.getString("type")),
         NormalBalance.valueOf(rs.getString("normal_balance")),
         CurrencyCode.of(rs.getString("currency")),
-        rs.getBoolean("allow_negative"));
+        rs.getBoolean("allow_negative"),
+        rs.getString("system_role") == null
+            ? null
+            : SystemRole.valueOf(rs.getString("system_role")));
   }
 }

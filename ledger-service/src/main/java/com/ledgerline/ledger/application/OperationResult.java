@@ -16,7 +16,8 @@ public record OperationResult(
 
   public enum ResourceType {
     TRANSACTION,
-    HOLD
+    HOLD,
+    FX_CONVERSION
   }
 
   public OperationResult {

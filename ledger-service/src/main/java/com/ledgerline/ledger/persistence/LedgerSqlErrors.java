@@ -55,7 +55,10 @@ public final class LedgerSqlErrors {
 
   /** Rules the application deliberately leaves to the database, which detects them first. */
   private static final Set<String> DETECTED_BY_DATABASE =
-      Set.of("accounts_ledger_code_key", "accounting_periods_no_overlap");
+      Set.of(
+          "accounts_ledger_code_key",
+          "accounts_ledger_currency_system_role_key",
+          "accounting_periods_no_overlap");
 
   /**
    * Classifies an integrity violation (SQLSTATE class 23) or a ledger trigger rejection (class LL)
@@ -105,18 +108,25 @@ public final class LedgerSqlErrors {
                 LedgerErrorCode.INSUFFICIENT_AVAILABLE_BALANCE;
             case "holds_captured_within_authorized" -> LedgerErrorCode.CAPTURE_EXCEEDS_AUTHORIZED;
             case "holds_distinct_accounts" -> LedgerErrorCode.HOLD_ACCOUNTS_IDENTICAL;
-            case "entries_amount_positive", "holds_authorized_amount_positive" ->
+            case "entries_amount_positive",
+                "holds_authorized_amount_positive",
+                "fx_conversions_amounts_positive" ->
                 LedgerErrorCode.INVALID_AMOUNT;
             case "ledger_transactions_adjustment_reason" ->
                 LedgerErrorCode.ADJUSTMENT_REASON_REQUIRED;
             case "ledger_transactions_adjustment_link", "ledger_transactions_not_self_linked" ->
                 LedgerErrorCode.INVALID_TRANSACTION_LINK;
             case "accounting_periods_range_valid" -> LedgerErrorCode.INVALID_PERIOD;
+            case "accounts_fx_position_allows_negative" -> LedgerErrorCode.INVALID_SYSTEM_ROLE;
+            case "fx_conversions_currencies_differ" -> LedgerErrorCode.FX_SAME_CURRENCY;
+            case "fx_conversions_rate_valid" -> LedgerErrorCode.FX_INVALID_RATE;
             default -> null;
           };
       case UNIQUE_VIOLATION ->
           switch (constraint) {
             case "accounts_ledger_code_key" -> LedgerErrorCode.DUPLICATE_ACCOUNT_CODE;
+            case "accounts_ledger_currency_system_role_key" ->
+                LedgerErrorCode.DUPLICATE_SYSTEM_ROLE;
             case "ledger_transactions_reverses_key" -> LedgerErrorCode.TRANSACTION_ALREADY_REVERSED;
             default -> null;
           };

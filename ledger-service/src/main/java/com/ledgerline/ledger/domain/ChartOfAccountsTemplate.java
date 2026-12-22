@@ -72,7 +72,8 @@ public final class ChartOfAccountsTemplate {
             AccountType.ASSET,
             NormalBalance.DEBIT,
             currency,
-            true),
+            true,
+            SystemRole.FX_POSITION),
         new AccountSpec(
             SUSPENSE,
             "Suspense for unmatched items",
