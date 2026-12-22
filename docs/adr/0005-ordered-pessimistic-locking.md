@@ -53,6 +53,38 @@ that the decision depends on is read under a row lock.
   `pg_stat_database`, zero trial balance and no drift. This is evidence of correctness, not of
   performance; the comparison with the alternatives below is still outstanding.
 
+## Concurrency study (correctness under load)
+
+`ConcurrencyStudyIT`, run with `./gradlew :ledger-service:concurrencyStudy`, submits postings
+through the full path (idempotency key claim, ordered lock, no-negative check, bounded retry for
+SQLSTATE 40P01, 40001 and 55P03) from 32 threads, 500 postings each (16,000 per workload), against
+one PostgreSQL 18.7 container, with a Hikari pool of 10 connections. One fifth of the postings
+have four lines over three or four accounts, and half list their lines in reverse order, so
+concurrent postings routinely name the same accounts in opposite orders.
+
+| Workload | Accounts | Committed | Rejected | Retries (40P01 / 40001 / 55P03) | Verifier |
+|---|---|---|---|---|---|
+| A: high contention | 10 | 16,000 | 0 | 0 / 0 / 0 | passed, 0 violations |
+| B: low contention | 1,000 | 16,000 | 0 | 0 / 0 / 0 | passed, 0 violations |
+| C: overdraft race | 5 no-negative wallets plus 2 | 14,211 | 1,789 (insufficient available balance) | 0 / 0 / 0 | passed, 0 violations |
+
+In every workload the transaction count equalled the committed postings, the entry count equalled
+the committed lines, and the trial balance was zero. In workload C every wallet ended with a
+non-negative available balance equal to the sum of its posted entries.
+
+No posting needed a retry: ordered locking produced no deadlocks and no lock timeouts under these
+workloads. The retry path is exercised by dedicated tests that provoke 55P03 (a balance row held
+by another session past `lock_timeout`) and 40P01 (a raw-SQL session that locks in descending
+order, which the application never does).
+
+Throughput and latency from that single local run (Windows 11, Docker Desktop) were recorded as
+observations, not benchmarks: workload A committed about 159 postings per second, B about 273 and C
+about 151, with p99 latencies of roughly 0.3 to 0.5 s that include waiting for one of the 10 pooled
+connections. They are not a basis for comparison with the alternatives.
+
+Status remains Proposed: correctness is established, but the comparison with Serializable with
+retry and optimistic versioning has not been run.
+
 ## Validation plan
 
 Concurrency tests against real PostgreSQL racing debits against a single no-negative account and

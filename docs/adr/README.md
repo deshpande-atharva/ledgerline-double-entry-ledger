@@ -14,3 +14,7 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0006](0006-transactional-outbox-and-inbox.md) | Transactional outbox and inbox dedupe for effectively-once processing | Proposed |
 | [0007](0007-version-pins.md) | Version pins: Spring Boot 4.1, PostgreSQL 18, Java 21 | Accepted |
 | [0008](0008-application-maintained-balances.md) | Application-maintained materialized balances | Accepted |
+| [0009](0009-api-money-representation.md) | Money in the API as decimal strings | Accepted |
+| [0010](0010-idempotency-semantics.md) | Idempotency keys record committed successes only | Accepted |
+| [0011](0011-api-key-authentication.md) | Scoped API keys with hashed secrets | Accepted |
+| [0012](0012-verifier-snapshot-isolation.md) | Invariant verifier on a single REPEATABLE READ snapshot | Accepted |

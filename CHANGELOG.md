@@ -7,6 +7,29 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Versioned REST API under `/v1` for ledgers, accounts, balances (current and historical),
+  keyset-paginated entries, transactions, trial balance and verification runs, with RFC 9457
+  problem-details errors, strict JSON handling, decimal-string money and request size limits.
+- Idempotent transaction posting (`Idempotency-Key` required): one effect per key, byte-identical
+  replays marked `Idempotent-Replayed: true`, 422 on reuse with a different request, bounded waits
+  for in-flight duplicates; enforced in the database by deferred and row triggers (migration V7).
+- API-key authentication with scopes (`ledger:read`, `ledger:post`, `ledger:admin`), optional
+  ledger restriction, SHA-256 hashed secrets, an opt-in bootstrap key, and attribution of every
+  transaction to the key that posted it (migration V6).
+- Bounded retry of postings on deadlock, serialization failure and lock timeout.
+- Invariant verifier on a REPEATABLE READ snapshot, on demand and scheduled, with recorded runs
+  (migration V8) and a violation gauge.
+- Prometheus metrics for posting, lock waits, idempotency, retries and verification.
+- OpenAPI description committed as `docs/api/openapi.yaml`, checked against the application.
+- Concurrency study task (`concurrencyStudy`) and a k6 smoke scenario (`load/k6/posting-smoke.js`).
+- Architecture decision records 0009 to 0012.
+
+### Changed
+
+- The runtime role may update only the sum and version columns of `account_balances`
+  (migration V5); `normal_balance` and `allow_negative` stay bound to the account.
+- `/actuator/health` no longer lists probe groups; `/actuator/info` requires an API key.
+
 - Money and currency value types: `long` minor units, overflow-checked arithmetic, and parsing
   that rejects precision beyond the currency exponent.
 - Ledger schema (migrations V2 to V4): currencies, ledgers, accounts, transactions, entries and

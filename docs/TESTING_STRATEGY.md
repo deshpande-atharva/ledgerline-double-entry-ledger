@@ -18,6 +18,7 @@
 | `test` | `src/test` | Unit and property tests. No Docker. |
 | `integrationTest` | `src/integrationTest` | Tests needing Docker: Spring context against PostgreSQL, and later Kafka. |
 | `check` | all | Formatting check, `test`, then `integrationTest`. |
+| `concurrencyStudy` | `src/integrationTest`, tag `study` | Multi-threaded posting workloads A, B and C (several minutes); excluded from `integrationTest` and `check`. |
 
 The integration suite is a separate source set so that slower Docker-heavy suites (for example
 Kafka) can run independently of fast unit tests.
@@ -26,13 +27,13 @@ Kafka) can run independently of fast unit tests.
 
 | Layer | Purpose | Tools | Status |
 |---|---|---|---|
-| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit 5, AssertJ | Money, parsing, balance formulas, posting rules |
-| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database |
-| Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test | Ledger schema, triggers, privileges, services |
-| Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; integration-test conventions |
-| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests for lock ordering and the no-negative rule; full study planned |
+| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format |
+| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree |
+| Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test, real HTTP with `RestClient` | Ledger schema, triggers, privileges, services; every `/v1` endpoint, validation and error codes; authentication, scopes and ledger restriction; idempotency; retry; verifier; OpenAPI drift |
+| Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; integration-test conventions |
+| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); forced deadlock and lock-timeout retries |
 | Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Toxiproxy, Testcontainers | Planned |
-| Load and performance | Posting throughput and latency under contention; validation of the locking strategy. | k6 | Planned |
+| Load and performance | Posting throughput and latency under contention; validation of the locking strategy. | k6 | Smoke scenario `load/k6/posting-smoke.js` (constant arrival rate, unique keys plus replays); no benchmarks yet |
 | End-to-end UI | Breaks investigation workflows. | Playwright | Planned |
 
 ## Test isolation and the container guard
@@ -65,13 +66,52 @@ the runtime role's exact table privileges and that it cannot alter history or re
   leave the database unchanged; at the end balances, every historical version, drift and trial
   balance are checked.
 
+- `NoNegativeDecisionPropertyIT` (integration, 1,000 tries): random valid starting balances on
+  both normal sides and random posted or pending lines; `PostingRules.plan` must accept exactly
+  when the database check constraint accepts the resulting balance row (written inside a
+  savepoint that is rolled back).
+
 jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
+
+## API, security and idempotency tests
+
+API tests start the application on a random port and call it over real HTTP with API keys issued
+for the test. They cover every endpoint, the strict request rules (JSON numbers for amounts, excess
+precision, unknown properties, too many entries, conflicting query parameters, oversized bodies),
+the status and `code` of each domain error, and keyset pagination while postings continue.
+Security tests cover missing, malformed, unknown and revoked keys, missing scopes, ledger
+restriction (404 for every resource of another ledger), attribution, Actuator exposure, the
+bootstrap runner, and that no token or secret reaches the log output even with security and web
+logging at TRACE. Idempotency tests cover byte-identical replay, key reuse with a different body,
+50 concurrent identical requests, per-key namespaces, retry after a rejection, and a key held by an
+open transaction. The test HTTP client has a 90 second read timeout so a hung request fails the
+test instead of the build.
+
+## Concurrency, retry and verifier tests
+
+- Retry: `PostingRetryLockTimeoutIT` holds a balance row from another session until the first
+  attempt fails with 55P03; `PostingRetryDeadlockIT` creates a real deadlock with a raw-SQL session
+  that locks in descending order. Both assert the retry counter and exactly one resulting
+  transaction.
+- Verifier: passes on consistent ledgers; reports a tampered balance row (INV-03), an unbalanced
+  transaction written with the triggers disabled (INV-01) and a cross-ledger idempotency key
+  (INV-05); runs repeatedly during concurrent postings without false violations; and runs on its
+  schedule.
+- Concurrency study: see [ADR-0005](adr/0005-ordered-pessimistic-locking.md) for parameters and
+  results.
 
 ## Mutation checks
 
 Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
 confirming the tests fail, for example removing the deferred balance trigger or the `ORDER BY` in
-the lock query.
+the lock query, skipping the idempotency fingerprint comparison, claiming the idempotency key
+outside the posting transaction, or running the verifier at Read Committed. Mutations are applied
+temporarily and never committed.
+
+## OpenAPI drift
+
+`OpenApiSpecIT` fetches `/v3/api-docs.yaml` from the running application and requires it to equal
+the committed `docs/api/openapi.yaml`.
 
 ## What the foundation tests prove today
 
@@ -80,9 +120,10 @@ the lock query.
 - The application datasource connects as `ledgerline_app`, which is not a superuser.
 - `ledgerline_app` has `SELECT` and `INSERT` on owner-created tables, and is denied `CREATE`,
   `ALTER`, `DROP`, `TRUNCATE`, `UPDATE` and `DELETE` (SQLSTATE 42501).
-- The application starts against the database, `/actuator/health` reports `UP` with the `db`
-  component `UP`, `/actuator/info` exposes build information, and no other Actuator endpoints
-  are exposed.
+- The application starts against the database; the `db` health contributor is `UP`, while
+  `/actuator/health` shows anonymous callers only the overall status; `/actuator/info` (any valid
+  key) exposes build information; `/actuator/prometheus` requires `ledger:admin`; no other
+  Actuator endpoints are exposed.
 - Startup fails with a clear error when the runtime password is wrong or when the application is
   configured to connect as a superuser.
 - The Compose file and the integration tests use the same PostgreSQL image tag.
