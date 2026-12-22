@@ -1,0 +1,71 @@
+# Product Requirements
+
+## Purpose
+
+Ledgerline is the system of record for money movement in a payments platform with two product
+lines:
+
+- **Card acquiring**: the platform accepts card payments on behalf of merchants. A processor
+  authorizes and captures transactions and later pays the platform out, net of fees, with a
+  payout report.
+- **Stored-value wallet**: customers hold balances on the platform. Spending can be authorized
+  first (a hold that reduces the available balance) and captured or released later.
+
+The ledger records every movement as balanced double-entry transactions, derives balances from
+those entries, settles at end of day, and reconciles its view against external reports so that
+every difference is explained.
+
+## Scope classes
+
+| Class | Meaning |
+|---|---|
+| **Core** | Required for the system to be a credible ledger. Built first, tested most deeply. |
+| **Extended** | Makes the system useful for operations; built on top of a stable core. |
+| **Supporting** | Tooling that demonstrates and validates the system (simulator, UI). |
+
+## Functional requirements
+
+| ID | Requirement | Class |
+|---|---|---|
+| FR-01 | Ledgers and accounts with an account type, normal balance (debit or credit), ISO 4217 currency and an optional no-negative constraint; a seeded chart of accounts. | Core |
+| FR-02 | Post balanced multi-entry transactions: entries balance per currency, each entry's currency equals its account's currency, amounts are integer minor units. | Core |
+| FR-03 | Posted, pending and available balances: current, as of a given account version, and as of a given effective date. | Core |
+| FR-04 | Idempotency keys on all mutating APIs. | Core |
+| FR-05 | Holds: authorize, partial or full capture, release, void and expire. | Core |
+| FR-06 | Reversals and adjustments recorded as new transactions linked to the original. | Core |
+| FR-07 | Value dating and accounting periods, with period close. | Core |
+| FR-08 | Multi-currency support with FX position accounts, the applied rate recorded, and the rounding residual posted explicitly. | Extended |
+| FR-09 | Idempotent, reorder-tolerant consumption of simulated processor events from Kafka. | Extended |
+| FR-10 | Transactional outbox publishing posted-transaction and settlement events. | Extended |
+| FR-11 | End-of-day settlement batches with cutoffs and expected-settlement items. | Extended |
+| FR-12 | Ingestion of processor payout CSV files and camt.053-subset bank statements, with validation. | Extended |
+| FR-13 | Deterministic multi-pass reconciliation that records the matching rule and the evidence for every match. | Extended |
+| FR-14 | Break classification (missing in ledger, missing in statement, duplicate, amount mismatch, timing, currency mismatch) and a break lifecycle. | Extended |
+| FR-15 | Break resolution by adjustment, late match or write-off; maker-checker approval for manual adjustments. | Extended |
+| FR-16 | Invariant verifier: trial balance, balance drift and constraint violations. | Core |
+| FR-17 | Deterministic synthetic simulator that produces events and files with seeded breaks and ground-truth labels. | Supporting |
+| FR-18 | Scoped API authentication and an audit trail. | Core |
+| FR-19 | Breaks-investigation UI. | Supporting |
+
+## Non-functional requirements
+
+| ID | Requirement |
+|---|---|
+| NFR-01 Correctness | Engineering invariants INV-01 to INV-15 ([ENGINEERING_INVARIANTS.md](ENGINEERING_INVARIANTS.md)) hold under concurrency, retries, crashes and reordering. Where practical an invariant is enforced in the database as well as in application code. |
+| NFR-02 Durability | A transaction acknowledged to a caller is committed in PostgreSQL. No acknowledged effect exists only in memory or in a message broker. |
+| NFR-03 Auditability | Every state change is attributable to an authenticated principal and a time; corrections never erase history. |
+| NFR-04 Determinism | Reconciliation and the simulator produce identical results for identical inputs, seed and rule version. |
+| NFR-05 Concurrency | Concurrent postings against the same account serialize correctly and never violate no-negative constraints. Throughput targets and latency budgets are set from measured benchmarks, not assumed. |
+| NFR-06 Least privilege | The runtime database role cannot change the schema and cannot update or delete journal entries. Credentials are never committed. |
+| NFR-07 Testability | Correctness-critical behaviour is tested against real PostgreSQL (and later real Kafka), never an in-memory substitute. |
+| NFR-08 Operability | Health and build information are exposed; failures to reach dependencies are visible at startup and through health checks. |
+| NFR-09 Reproducibility | A clean checkout builds and passes its tests with the Gradle wrapper and Docker, with pinned dependency and image versions. |
+
+## Non-goals
+
+- Connectivity to real banks or card networks.
+- Claims of PCI DSS, GAAP, IFRS or any regulatory compliance.
+- Full ISO 20022 conformance; only a documented camt.053 subset is parsed.
+- ERP, accounts payable and receivable.
+- KYC, AML or fraud screening.
+- Multi-region deployment, database sharding, Kubernetes.

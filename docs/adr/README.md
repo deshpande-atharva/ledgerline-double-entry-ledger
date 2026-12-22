@@ -1,0 +1,15 @@
+# Architecture Decision Records
+
+Each record states the context, the options considered, the decision, its consequences and the
+conditions under which it should be revisited. Records are not edited after acceptance except to
+change their status; a changed decision gets a new record that supersedes the old one.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-modular-monolith.md) | Modular monolith | Accepted |
+| [0002](0002-postgresql-system-of-record.md) | PostgreSQL as system of record with database-enforced invariants | Accepted |
+| [0003](0003-spring-jdbc-over-jpa.md) | Spring JDBC instead of JPA | Accepted |
+| [0004](0004-integer-minor-units.md) | Money as integer minor units | Accepted |
+| [0005](0005-ordered-pessimistic-locking.md) | Pessimistic ordered locking at Read Committed | Proposed |
+| [0006](0006-transactional-outbox-and-inbox.md) | Transactional outbox and inbox dedupe for effectively-once processing | Proposed |
+| [0007](0007-version-pins.md) | Version pins: Spring Boot 4.1, PostgreSQL 18, Java 21 | Accepted |
