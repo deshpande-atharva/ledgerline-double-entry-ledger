@@ -34,13 +34,15 @@ The ledger core and its posting API are implemented and tested. Implemented:
   linked transactions;
 - accounting periods: half-open UTC periods that never overlap, a race-free close that records
   closing balances, and no posting into a closed period;
+- FX conversion at a caller-supplied rate through FX position accounts, rounded HALF_EVEN, with
+  the rate, unrounded result, rounding mode and residual recorded and re-checked by the database;
 - ledgers, accounts, transactions, entries and materialized balances in PostgreSQL;
 - database-enforced balancing, entry immutability, currency and ledger isolation, and a
   no-negative backstop, which hold even for raw SQL that bypasses the application;
 - a posting engine with deterministic row locking, atomic balance updates and bounded retry of
   transient lock failures;
 - a versioned REST API (`/v1`) with problem-details errors and an OpenAPI description;
-- idempotent posting, reversal and hold operations: one effect per idempotency key,
+- idempotent posting, reversal, hold and FX conversion operations: one effect per idempotency key,
   byte-identical replays with the original `Location`;
 - scoped API keys, optionally restricted to one ledger, with every transaction, hold and period
   close attributed to the key that made it;
@@ -50,7 +52,7 @@ The ledger core and its posting API are implemented and tested. Implemented:
 - Prometheus metrics for posting, locking, idempotency, retries and verification;
 - a payments-platform chart of accounts.
 
-Not built yet: FX conversion, maker-checker approval of adjustments, messaging, settlement,
+Not built yet: rate feeds and FX revaluation, maker-checker approval of adjustments, messaging, settlement,
 reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
@@ -170,6 +172,21 @@ curl -s http://localhost:8080/v1/ledgers/$LEDGER/periods -H "Authorization: Bear
 ```
 
 A hold's `expiresAt` must be in the future and at most 30 days ahead (configurable).
+
+An FX conversion needs an FX position account in each currency; the template creates the one for
+the ledger's currency. `$EUR_WALLET` is the id returned by the first request; the rate is euros per
+dollar:
+
+```sh
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/accounts   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'   -d '{"code":"WALLET_EUR","name":"EUR wallet","type":"LIABILITY","normalBalance":"CREDIT",
+       "currency":"EUR","allowNegative":false}'
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/accounts   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'   -d '{"code":"FX_POSITION_EUR","name":"FX position EUR","type":"ASSET","normalBalance":"DEBIT",
+       "currency":"EUR","allowNegative":true,"systemRole":"FX_POSITION"}'
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/fx-conversions   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'   -H 'Idempotency-Key: fx-4001'   -d '{"sourceAccountId":"'$WALLET'","targetAccountId":"'$EUR_WALLET'",
+       "sourceAmount":{"amount":"10.00","currency":"USD"},"rate":"1.0845",
+       "rateSource":"treasury-desk","quoteReference":"q-4001"}'
+curl -s http://localhost:8080/v1/ledgers/$LEDGER/fx-positions -H "Authorization: Bearer $TOKEN"
+```
 
 Amounts are decimal strings in major units; JSON numbers are rejected. Repeating the posting with
 the same `Idempotency-Key` returns the original response with `Idempotent-Replayed: true` and posts

@@ -74,6 +74,20 @@ Other rules:
   trigger was caught by the raw-SQL test; removing all period locking was caught by the race test
   (closing balances short by 1 to 2 postings, three of three runs).
 
+### Verifier limitation
+
+The verifier's "posted after close" check compares a transaction's `created_at` with the period's
+`closed_at`. `created_at` defaults to `now()`, which in PostgreSQL is the start time of the
+writing transaction, not its commit time. A posting whose transaction started before the close
+began, but which somehow committed after it, would carry a `created_at` earlier than `closed_at`
+and pass this check. The check therefore only detects postings that started after the close. The
+primary detector is the closing-balance check, which recomputes each closed period's balances from
+the entries and compares them with the stored closing balances: any posting admitted into the
+period after its balances were recorded makes them differ. The mutation that removed all period
+locking was caught by that comparison, not by the `created_at` check. No schema change is made;
+recording commit time would need a commit timestamp that PostgreSQL does not expose per row
+without `track_commit_timestamp`.
+
 ## Consequences
 
 - Every new transaction takes one advisory lock and one row lock on its period; all postings in

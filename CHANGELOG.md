@@ -7,6 +7,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- FX conversion `POST /v1/ledgers/{ledgerId}/fx-conversions` (idempotent) between two accounts
+  of different currencies at a caller-supplied rate: four legs through role-identified FX position
+  accounts, each currency balanced, target rounded HALF_EVEN, with rate, unrounded result,
+  rounding mode and residual recorded in `fx_conversions` and recomputed by a deferred database
+  check at commit (migration V14). `GET /v1/fx-conversions/{conversionId}` and
+  `GET /v1/ledgers/{ledgerId}/fx-positions`.
+- Account system role `FX_POSITION`, accepted by account creation and set on the template FX
+  position account.
+- Verifier check for FX conversion records, legs, arithmetic and rounding.
+- Database rejections that back up a domain rule are translated to that rule's error and status
+  through one path, counted in `ledger_database_backstop_rejections_total{constraint}` and logged
+  once; a separate check `holds_captured_within_authorized` makes an excessive capture map to
+  `CAPTURE_EXCEEDS_AUTHORIZED` (migration V13).
+- Architecture decision record 0016.
 - Holds: authorize, capture once (full or partial, as a separate posted transaction), release and
   scheduled expiry, with the hold lifecycle and its agreement with the authorization and capture
   transactions enforced in the database (migration V11).
@@ -88,3 +102,8 @@ All notable changes to this project are documented in this file. The format is b
 - The Gradle daemon runs on Java 21, pinned through the daemon JVM criteria.
 - `/actuator/health` no longer shows components to anonymous callers.
 - The runtime role can only read the Flyway schema history.
+
+### Fixed
+
+- The verifier no longer reports hold releases made through the API as idempotency keys without a
+  transaction; release keys are checked against the hold they closed.

@@ -35,11 +35,11 @@ have connect and read timeouts.
 
 | Layer | Purpose | Tools | Status |
 |---|---|---|---|
-| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format |
-| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree |
+| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, FX arithmetic and rate parsing, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format |
+| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree; FX results against a fraction reference and against the database check |
 | Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test, real HTTP with `RestClient` | Ledger schema, triggers, privileges, services; every `/v1` endpoint, validation and error codes; authentication, scopes and ledger restriction; idempotency; retry; verifier; OpenAPI drift |
 | Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; integration-test conventions |
-| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); forced deadlock and lock-timeout retries |
+| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); FX conversions racing spends and opposite-direction conversions; forced deadlock and lock-timeout retries |
 | Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Toxiproxy, Testcontainers | Planned |
 | Load and performance | Posting throughput and latency under contention; validation of the locking strategy. | k6 | Smoke scenario `load/k6/posting-smoke.js` (constant arrival rate, unique keys plus replays); no benchmarks yet |
 | End-to-end UI | Breaks investigation workflows. | Playwright | Planned |
@@ -63,7 +63,9 @@ uses raw SQL that bypasses the application. A violation must therefore be stoppe
 constraint, and each test asserts the specific SQLSTATE and message. `LedgerPrivilegesIT` checks
 the runtime role's exact table privileges, column-level update grants and executable functions,
 and that it cannot alter history or reference data. `LedgerLifecycleDatabaseIT` does the same for
-transaction kinds, reversals, holds and accounting periods.
+transaction kinds, reversals, holds and accounting periods, and `FxDatabaseIT` for FX conversion
+records, legs, arithmetic, rounding and account system roles. `DatabaseBackstopIT` raises real
+violations as the runtime role and checks their translation, counter and log line.
 
 ## Property tests
 
@@ -86,6 +88,15 @@ transaction kinds, reversals, holds and accounting periods.
   reversals through the services. After every step the posted, pending and available balances
   must match a reference model of posted amounts plus open holds, including which operations are
   rejected and with which error; the verifier must report nothing at the end.
+
+- `FxMathProperties` (unit, 2,000 tries): random amounts, rates and exponent pairs; the FX result
+  must equal an independent reference built from integer fractions, with a residual of at most
+  0.5.
+- `FxDatabaseAgreementPropertyIT` (integration, 150 tries per property): the service accepts a
+  conversion exactly when the Java computation does, with the same error otherwise, and stores
+  Java's amounts; a raw-SQL conversion with Java's amounts commits while either neighbouring
+  target is rejected by the database (`LL084` or `LL085`). An example checks that HALF_UP rounding
+  of a tie is rejected.
 
 jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
 
@@ -138,7 +149,8 @@ confirming the tests fail, for example removing the deferred balance trigger or 
 the lock query, skipping the idempotency fingerprint comparison, claiming the idempotency key
 outside the posting transaction, running the verifier at Read Committed, removing the period
 locks, dropping the reversal unique index, skipping the hold row lock in capture, or allowing a
-capture above the authorized amount in Java. Mutations are applied temporarily and never
+capture above the authorized amount in Java, rounding HALF_UP or dropping the exponent adjustment in
+the Java FX computation, or removing the HALF_EVEN branch from the database FX check. Mutations are applied temporarily and never
 committed.
 
 ## OpenAPI drift

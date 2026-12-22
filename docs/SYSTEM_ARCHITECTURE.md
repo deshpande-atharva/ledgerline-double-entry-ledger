@@ -64,7 +64,10 @@ rather than as separate `holds` and `periods` modules: a hold is a pair of ledge
 a row whose consistency with them is checked by database triggers, and the period rule is enforced
 by a trigger on ledger transactions, so both share the ledger's tables and transaction boundaries.
 They can be split out once they have behaviour of their own that does not need the ledger's
-tables.
+tables. FX conversion lives there for the same reason: its record is checked against its
+transaction's entries at commit. This placement is accepted as is: the layered packages inside the
+module (`domain`, `application`, `persistence`) already have ArchUnit rules, and the API reaches
+them only through `ledger.application`.
 
 | Module | Responsibility |
 |---|---|
@@ -146,7 +149,8 @@ V5 narrows the runtime role's update privilege on balances; V6 to V8 add attribu
 idempotency keys and verification runs (see [API and security tables](#api-and-security-tables));
 V9 adds transaction kinds, reversal and adjustment links; V10 accounting periods and closing
 balances; V11 holds; V12 generalizes idempotency keys to every idempotent operation (see
-[Holds, reversals and periods](#holds-reversals-and-periods)).
+[Holds, reversals and periods](#holds-reversals-and-periods)); V13 adds a named capture-limit check; V14
+account system roles and FX conversion records (see [FX conversion](#fx-conversion)).
 
 ```mermaid
 erDiagram
@@ -157,6 +161,8 @@ erDiagram
     accounts ||--|| account_balances : "materialized balance"
     accounts ||--o{ entries : "(id, ledger_id, currency)"
     ledger_transactions ||--|{ entries : "(id, ledger_id, effective_at)"
+    ledger_transactions ||--o| fx_conversions : "FX_CONVERSION record"
+    accounts ||--o{ fx_conversions : "source and target (id, ledger_id, currency)"
 
     currencies {
         char3 code PK
@@ -178,6 +184,7 @@ erDiagram
         text normal_balance "DEBIT CREDIT"
         char3 currency FK
         boolean allow_negative
+        text system_role "FX_POSITION, unique per ledger and currency"
         timestamptz created_at
     }
     ledger_transactions {
@@ -219,6 +226,25 @@ erDiagram
         bigint pending_credits
         bigint version
         timestamptz updated_at
+    }
+    fx_conversions {
+        uuid id PK
+        uuid ledger_id FK
+        uuid transaction_id FK "unique"
+        uuid source_account_id FK
+        uuid target_account_id FK
+        char3 source_currency "differs from target"
+        char3 target_currency
+        bigint source_amount_minor "greater than 0"
+        bigint target_amount_minor "greater than 0"
+        numeric rate "greater than 0, below 1e9, scale at most 12"
+        numeric unrounded_target_minor "exact"
+        text rounding_mode "HALF_EVEN"
+        numeric residual_minor "unrounded minus target"
+        text rate_source "1 to 64 chars"
+        text quote_reference "1 to 128 chars"
+        uuid created_by_api_key_id FK
+        timestamptz created_at
     }
 ```
 
@@ -350,6 +376,16 @@ constraints rather than privileges.
 | No period is opened before a closed one | Trigger `accounting_periods_guard_insert` | `LL074` |
 | Periods and closing balances are never deleted; closing balances never change | Triggers; statement triggers | `LL075`, `LL076`, `LL012` |
 | Closing balances exist only for closed periods | Trigger `period_closing_balances_guard` | `LL076` |
+| Captured amount never exceeds the authorized amount | Check `holds_captured_within_authorized` (evaluated before `holds_state_consistent`, which also implies it) | `23514` |
+| An account's system role never changes; FX position accounts allow negative balances; one per ledger and currency | Trigger `accounts_system_role_immutable`; check `accounts_fx_position_allows_negative`; unique partial index `accounts_ledger_currency_system_role_key` | `LL087`, `23514`, `23505` |
+| Exactly one conversion record per `FX_CONVERSION` transaction, none for other kinds | Deferred constraint triggers `fx_conversions_consistent_with_transaction`, `ledger_transactions_fx_conversion_recorded`; unique `fx_conversions_transaction_key` | `LL080`, `23505` |
+| The transaction is POSTED with exactly the four posted legs: source debit, source-currency FX position credit, target-currency FX position debit, target credit | Same check, also fired by `entries_linked_transaction_consistent` | `LL081` |
+| Both currencies have an FX position account in the ledger | Same check | `LL082` |
+| `unrounded_target_minor = source_amount_minor * rate * 10^(target exponent - source exponent)`, exactly | Same check (`numeric`) | `LL083` |
+| `target_amount_minor = unrounded_target_minor - residual_minor` and `abs(residual_minor) <= 0.5` | Same check | `LL084` |
+| The target is the HALF_EVEN rounding of the unrounded amount (floor and fraction; a tie goes to the even neighbour) | Same check | `LL085` |
+| Currencies differ; amounts positive; rate positive, below 1e9 with at most 12 fractional digits; rounding mode `HALF_EVEN` | Check constraints on `fx_conversions` | `23514` |
+| Conversion records are never changed, deleted or truncated | Trigger `fx_conversions_append_only`; statement trigger | `LL086`, `LL012` |
 
 The schema owner could still drop or disable these triggers; the owner role is used only by
 migrations, and the runtime role cannot do either.
@@ -368,6 +404,7 @@ Each migration revokes everything from the runtime role and grants exactly what 
 | `holds` | `SELECT, INSERT`; `UPDATE` on `state`, `captured_amount_minor`, `capture_transaction_id`, `closed_by_api_key_id`, `closed_at` only |
 | `accounting_periods` | `SELECT, INSERT`; `UPDATE` on `status`, `closed_at`, `closed_by_api_key_id` only (also what `FOR SHARE` needs) |
 | `period_closing_balances` | `SELECT, INSERT` |
+| `fx_conversions` | `SELECT, INSERT` |
 | `flyway_schema_history` | `SELECT` |
 
 The runtime role still has no `UPDATE` on `entries` or `ledger_transactions`. Archiving a hold
@@ -375,8 +412,28 @@ authorization goes through `archive_hold_authorization(uuid)`, a `SECURITY DEFIN
 by the schema owner with a fixed `search_path`, which can only move a pending `HOLD_AUTHORIZATION`
 to `ARCHIVED` and its entries to `DISCARDED`. The runtime role may execute exactly that function,
 `lock_period_administration(uuid)`, `lock_period_gate(uuid, boolean)` and the read-only checks its
-own triggers call (`check_reversal`, `check_hold`, `check_hold_transaction`); `LedgerPrivilegesIT`
-asserts the list.
+own triggers call (`check_reversal`, `check_hold`, `check_hold_transaction`,
+`check_fx_conversion`); `LedgerPrivilegesIT` asserts the list.
+
+### Database rejections
+
+Java checks every domain rule before writing; the database checks the same rules again. Every
+database rejection goes through one translation (`LedgerSqlErrors.classify`, used by
+`DatabaseRejections`):
+
+- A violation of a constraint or trigger that corresponds to a domain rule becomes that rule's
+  ledger error and HTTP status, for example `holds_captured_within_authorized` becomes
+  `CAPTURE_EXCEEDS_AUTHORIZED` (422) and `account_balances_available_non_negative` becomes
+  `INSUFFICIENT_AVAILABLE_BALANCE` (422).
+- A violation with no single domain meaning (for example `entries_account_fk`, which cannot tell a
+  missing account from a currency or ledger mismatch, or the `LL08x` FX checks, whose inputs are
+  computed by the server) is returned unchanged and answered with 500.
+- Either way, a rejection of a rule Java should have caught first increments
+  `ledger_database_backstop_rejections_total{constraint}` (the constraint name, or the SQLSTATE
+  for a trigger) and logs one WARN line with the constraint, SQLSTATE and ledger error only, no
+  values. Rules the database is meant to detect first (`accounts_ledger_code_key`,
+  `accounts_ledger_currency_system_role_key`, `accounting_periods_no_overlap`) are translated but
+  not counted.
 
 ## Posting sequence
 
@@ -498,6 +555,29 @@ the reverse:
 The period close locks the period and then reads entries; it never locks balance rows. Release
 and expiry take no period lock because discarding writes no transaction. The expiry job locks
 all due holds of a batch first, then all their balance rows in one ascending lock.
+An FX conversion takes the idempotency key, the period, then its four balance rows (both
+accounts and both FX position accounts) in one ascending lock, like any posting.
+
+## FX conversion
+
+A conversion moves money between two accounts of different currencies through the ledger's FX
+position accounts, resolved by `system_role = 'FX_POSITION'` and currency, so clients never need
+the chart's codes ([ADR-0016](adr/0016-fx-conversion.md)). `FxConversionService.convert` runs in
+one `READ COMMITTED` transaction:
+
+1. Load both accounts and check they are in the ledger, in different currencies, and that the
+   amount is in the source currency; resolve the two FX position accounts.
+2. Compute the target with `FxMath`: `sourceMinor x rate x 10^(target exponent - source exponent)`
+   exactly in `BigDecimal`, rounded HALF_EVEN to a whole minor unit; the residual is unrounded
+   minus rounded.
+3. Post one `FX_CONVERSION` transaction through `PostingService`, which takes the period gate and
+   row, then the four balance rows in ascending account id, and applies the no-negative check.
+4. Insert the `fx_conversions` record and fire the deferred FX checks immediately, so a failure is
+   raised inside the service rather than at commit.
+
+The residual is recorded on the conversion, not posted: both currencies' legs balance on their
+own, so there is nothing to post it against. A conversion is reversed through the ordinary
+reversal endpoint, which mirrors all four legs; the record stays as the history of the original.
 
 ## HTTP API
 
@@ -511,7 +591,7 @@ springdoc and checked against the running application by `OpenApiSpecIT`.
 | `GET /v1/accounts/{accountId}` | `ledger:read` | One account |
 | `GET /v1/accounts/{accountId}/balance` | `ledger:read` | Current balance, or as of `asOfVersion` or `asOfEffective` (not both) |
 | `GET /v1/accounts/{accountId}/entries` | `ledger:read` | Entries by ascending account version; keyset pagination with `limit` (at most 500) and an opaque `cursor` |
-| `POST /v1/ledgers/{ledgerId}/accounts` | `ledger:admin` | Create an account and its balance row; a duplicate code is 409 `DUPLICATE_ACCOUNT_CODE` |
+| `POST /v1/ledgers/{ledgerId}/accounts` | `ledger:admin` | Create an account and its balance row, optionally with `systemRole: FX_POSITION`; a duplicate code is 409 `DUPLICATE_ACCOUNT_CODE`, a second FX position account for a currency 409 `DUPLICATE_SYSTEM_ROLE` |
 | `POST /v1/ledgers/{ledgerId}/transactions` | `ledger:post` | Post a balanced `STANDARD` or `ADJUSTMENT` transaction; `Idempotency-Key` required |
 | `GET /v1/transactions/{transactionId}` | `ledger:read` | One transaction with its entries, kind and links |
 | `POST /v1/transactions/{transactionId}/reversal` | `ledger:post` | Reverse a posted transaction; `Idempotency-Key` required |
@@ -523,6 +603,9 @@ springdoc and checked against the running application by `OpenApiSpecIT`.
 | `GET /v1/ledgers/{ledgerId}/periods` | `ledger:read` | List periods |
 | `GET /v1/periods/{periodId}` | `ledger:read` | One period, with closing balances once closed |
 | `POST /v1/periods/{periodId}/close` | `ledger:admin` | Close a period and record closing balances |
+| `POST /v1/ledgers/{ledgerId}/fx-conversions` | `ledger:post` | Convert between two accounts of different currencies at a given rate; `Idempotency-Key` required |
+| `GET /v1/fx-conversions/{conversionId}` | `ledger:read` | One conversion record |
+| `GET /v1/ledgers/{ledgerId}/fx-positions` | `ledger:read` | Posted balance of each FX position account, per currency |
 | `GET /v1/ledgers/{ledgerId}/trial-balance` | `ledger:read` | Posted net per currency |
 | `POST /v1/ledgers/{ledgerId}/verification-runs` | `ledger:admin` | Run the invariant verifier now |
 | `GET /v1/verification-runs/{runId}` | `ledger:admin` | A recorded verification run |
@@ -536,7 +619,8 @@ springdoc and checked against the running application by `OpenApiSpecIT`.
   401 unauthenticated or invalid key, 403 missing scope, 404 not found or outside the key's ledger,
   409 a conflict with the resource's current state (`DUPLICATE_ACCOUNT_CODE`, `PERIOD_OVERLAP`,
   `PERIOD_BEFORE_CLOSED_PERIOD`, `PERIOD_ALREADY_CLOSED`, `PERIOD_CLOSE_OUT_OF_ORDER`,
-  `PERIOD_NOT_ENDED`, `HOLD_NOT_AUTHORIZED`, `HOLD_EXPIRED`, `TRANSACTION_ALREADY_REVERSED`),
+  `PERIOD_NOT_ENDED`, `HOLD_NOT_AUTHORIZED`, `HOLD_EXPIRED`, `TRANSACTION_ALREADY_REVERSED`,
+  `DUPLICATE_SYSTEM_ROLE`),
   413 body too large, 422 ledger rule violations (including `IDEMPOTENCY_KEY_REUSED`), 503 when
   transient lock failures persist after retries.
 - Entry pagination keys on `account_version`, which is safe for keyset paging: versions are
@@ -554,7 +638,7 @@ another ledger. `/actuator/health` is public and returns only the overall status
 
 ## Idempotent operations
 
-Posting, reversal and the three hold operations share one protocol (`IdempotentExecutor`, retried
+Posting, reversal, FX conversion and the three hold operations share one protocol (`IdempotentExecutor`, retried
 by `IdempotentSubmissions`) and one table. The sequence below shows posting; the others differ only
 in the operation run between the claim and the completion. The fingerprint covers method and path,
 so a key used for one operation is rejected for any other (`IDEMPOTENCY_KEY_REUSED`), and a replay
@@ -612,12 +696,13 @@ transaction, so all checks see the same snapshot even while postings commit
 | Each balance row equals its entry totals (posted and pending sums); its version equals the number of entries plus the number of discarded entries, and is at least the highest entry version | INV-03 |
 | No no-negative account has a negative available balance | INV-04 |
 | Each transaction has at least two entries, a debit and a credit, and nets to zero per currency and status | INV-01 |
-| Each idempotency key is completed and references an existing transaction in the same ledger, posted by the same API key | INV-05 |
+| Each idempotency key is completed and references its result in the same ledger, created by the same API key: the transaction for posting, reversal, hold authorization and capture and FX conversion, the hold (closed by that key) for a release | INV-05 |
 | Each posted transaction has a principal | INV-15 |
 | Each hold agrees with its authorization (status, kind, exact pending or discarded entries) and, once captured, with its capture transaction; captured never exceeds authorized | INV-07 |
 | Each reversal mirrors its target's posted entries, its target is posted and not a reversal, and no transaction is reversed twice | INV-08 |
 | No posted transaction is effective inside a closed period with `created_at` after `closed_at` | INV-12 |
 | Each closed period's closing balances equal the posted entry sums before its end | INV-12 |
+| Each `FX_CONVERSION` transaction has exactly one record and each record a conversion transaction; both FX position accounts exist; the four posted legs match the record; the unrounded amount is the exact product; target plus residual is the unrounded amount with a residual of at most 0.5; the target is its HALF_EVEN rounding (computed independently of the trigger) | INV-13 |
 
 Runs are recorded in `verification_runs` with counts, the isolation level used and up to 100
 violations per check. The verifier raises `statement_timeout` for its own transaction
@@ -628,12 +713,12 @@ default. They run on demand through the API and on a schedule
 
 ## Metrics
 
-Exposed at `/actuator/prometheus` (admin scope). Tags are bounded: outcomes, SQLSTATE codes and,
-for the verifier gauge, ledger ids; never account ids, keys or tokens.
+Exposed at `/actuator/prometheus` (admin scope). Tags are bounded: outcomes, SQLSTATE codes, constraint
+names and, for the verifier gauge, ledger ids; never account ids, keys or tokens.
 
 | Metric | Type | Tags |
 |---|---|---|
-| `ledger_posting_duration_seconds` | timer | `operation` (post_transaction, reverse_transaction, authorize_hold, capture_hold, release_hold); `outcome`: posted, replayed, rejected, key_reused, retries_exhausted, error |
+| `ledger_posting_duration_seconds` | timer | `operation` (post_transaction, reverse_transaction, authorize_hold, capture_hold, release_hold, convert_fx); `outcome`: posted, replayed, rejected, key_reused, retries_exhausted, error |
 | `ledger_posting_lock_wait_seconds` | timer | none |
 | `ledger_posting_attempts_total` | counter | none |
 | `ledger_posting_retries_total` | counter | `sqlstate` |
@@ -643,13 +728,15 @@ for the verifier gauge, ledger ids; never account ids, keys or tokens.
 | `ledger_verification_violations_total` | counter | none |
 | `ledger_invariant_violations` | gauge | `ledger` |
 | `ledger_holds_expired_total` | counter | none |
+| `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE) |
 
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
 only transaction posting; their names are kept for continuity.
 
 ## Current state
 
-Implemented: the ledger core, holds, reversals and adjustments, accounting periods, the `/v1`
+Implemented: the ledger core, holds, reversals and adjustments, accounting periods, FX conversion
+at a caller-supplied rate, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

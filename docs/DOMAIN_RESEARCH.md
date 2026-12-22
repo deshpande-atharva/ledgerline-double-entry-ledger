@@ -166,7 +166,7 @@ Every ledger starts with this chart, in the ledger's currency:
 | `MERCHANT_PAYABLE` | Liability | Credit | No | Amounts owed to merchants |
 | `CUSTOMER_WALLETS` | Liability | Credit | Yes | Stored value owed to wallet customers |
 | `FEE_REVENUE` | Revenue | Credit | No | Fees charged to merchants |
-| `FX_POSITION_<CCY>` | Asset | Debit | No | Currency position used by FX conversions |
+| `FX_POSITION_<CCY>` | Asset | Debit | No | Currency position used by FX conversions; carries the system role `FX_POSITION` |
 | `SUSPENSE` | Liability | Credit | No | Money received that cannot yet be attributed |
 | `WRITE_OFF_EXPENSE` | Expense | Debit | No | Amounts written off |
 
@@ -206,6 +206,68 @@ zero. A spend of more than $30.00 from the wallet after step 6 would be rejected
 
 Processor fees charged *to* the platform, chargebacks and refunds are not modelled yet; they will
 need their own expense and receivable accounts.
+
+## Foreign exchange conversion
+
+A ledger account has exactly one currency, and every transaction balances per currency, so money
+cannot move directly from a USD account to a EUR account. A conversion is therefore two balanced
+movements, one in each currency, joined through FX position accounts: the source currency moves
+from the source account into its FX position account, and the target currency moves from its FX
+position account into the target account. Each pair balances on its own; nothing balances across
+currencies.
+
+| Leg | Account | Direction | Currency |
+|---|---|---|---|
+| 1 | Source account | Debit | source |
+| 2 | FX position account of the source currency | Credit | source |
+| 3 | FX position account of the target currency | Debit | target |
+| 4 | Target account | Credit | target |
+
+FX position accounts are found by their system role (`FX_POSITION`) and currency, at most one per
+ledger and currency, and always allow negative balances: a position can be long or short. The
+ledger's template creates the one for its default currency; others are opened through the
+accounts endpoint with `systemRole`.
+
+### Rate convention and rounding
+
+A rate is quoted as target currency units per one source currency unit (for USD to EUR at
+1.0845, one dollar buys 1.0845 euros). Amounts are held in minor units, so the exponents enter the
+product:
+
+```
+unrounded target minor = source minor x rate x 10^(target exponent - source exponent)
+```
+
+The product is exact (`BigDecimal` in Java, `numeric` in PostgreSQL). It is then rounded to a
+whole minor unit with HALF_EVEN ("banker's rounding"): a fraction above one half rounds up, below
+one half rounds down, and exactly one half rounds to the even neighbour. HALF_EVEN is chosen
+because over many conversions ties round up and down equally often, so the rounding does not
+drift systematically in either direction, which HALF_UP would.
+
+The residual is `unrounded - rounded`, at most half a minor unit in magnitude. It is recorded with
+the conversion, together with the rate, its source and quote reference, the unrounded result and
+the rounding mode, but not posted: it is a fraction of a minor unit, which no entry can carry, and
+both currencies already balance without it. The record lets anyone recompute the conversion and
+sum the rounding effect over time.
+
+### Worked example
+
+Two conversions from a USD wallet, rates as quoted by a treasury desk:
+
+| Conversion | Source | Rate | Unrounded target | Target | Residual |
+|---|---|---|---|---|---|
+| USD to EUR (2 to 2) | 1000 cents ($10.00) | 1.0845 | 1084.5 | 1084 (EUR 10.84; a tie, 1084 is even) | 0.5 |
+| USD to JPY (2 to 0) | 10000 cents ($100.00) | 151.2345 | 15123.45 | 15123 (JPY 15,123) | 0.45 |
+| KWD to USD (3 to 2) | 1000 fils (KWD 1.000) | 3.2567 | 325.67 | 326 ($3.26) | -0.33 |
+
+The first conversion posts: debit USD wallet 1000, credit `FX_POSITION_USD` 1000, debit
+`FX_POSITION_EUR` 1084, credit EUR wallet 1084. After it, the USD position account shows -10.00 and
+the EUR position account 10.84 (on their debit side). These amounts are covered by
+`FxConversionServiceIT` and `FxConversionApiIT`.
+
+Reversing a conversion mirrors all four legs at the same amounts; it does not reconvert at a new
+rate. The conversion record stays as the history of the original. Valuing open positions in a
+reporting currency (revaluation) and FX profit and loss are not modelled.
 
 ## Value date and booking order
 

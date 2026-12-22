@@ -2,7 +2,19 @@
 
 ## Functional
 
-- FX conversion is not implemented; the `FX_CONVERSION` transaction kind is reserved.
+- FX conversion uses a rate supplied by the caller with its source and quote reference. There is
+  no rate feed, no quote expiry or spread, and no check that a rate is plausible beyond being
+  positive, below 1e9 and at most 12 fractional digits.
+- Open FX positions are not revalued and there is no FX profit and loss: position accounts hold
+  the accumulated amounts in their own currencies only. Reversing a conversion mirrors it at the
+  original amounts; it does not reconvert at a current rate.
+- Conversions are within one ledger; FX position accounts other than the default currency's are
+  opened through the accounts endpoint before converting.
+- A server-side FX computation defect is answered with 500 (the `LL08x` database checks are not
+  mapped to client errors) and counted by `ledger_database_backstop_rejections_total`.
+- The verifier's "posted after close" check cannot see a posting whose transaction started before
+  the close, because `created_at` is the transaction start time; the closing-balance check is the
+  primary detector (ADR-0014).
 - A hold is captured at most once. The uncaptured remainder is released by the capture; multiple
   partial captures per hold are a non-goal.
 - Capture is rejected once a hold's expiry time has passed, even before the expiry job has run;
@@ -22,7 +34,7 @@
   same key and a different body is processed instead of rejected as a reuse (by design; see
   ADR-0010).
 - API keys have no expiry, rotation endpoint or rate limit; revocation is done in the database.
-  Attribution covers transactions (including reversals and adjustments), holds, period close,
+  Attribution covers transactions (including reversals, adjustments and FX conversions), holds, period close,
   idempotency keys and verification runs; breaks do not exist yet.
 - The verifier checks one ledger at a time and scans all of its entries on every run; its cost
   on large ledgers has not been measured.
