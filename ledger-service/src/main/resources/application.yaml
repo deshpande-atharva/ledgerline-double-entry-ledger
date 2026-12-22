@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: ledger-service
+  datasource:
+    url: jdbc:postgresql://${LEDGERLINE_DB_HOST:localhost}:${POSTGRES_HOST_PORT:5432}/${LEDGERLINE_DB_NAME:ledgerline}
+    username: ${LEDGERLINE_APP_USER:ledgerline_app}
+    password: ${LEDGERLINE_APP_PASSWORD}
+    hikari:
+      pool-name: ledgerline-app
+      schema: ledger
+  flyway:
+    user: ${LEDGERLINE_OWNER_USER:ledgerline_owner}
+    password: ${LEDGERLINE_OWNER_PASSWORD}
+    schemas: ledger
+    default-schema: ledger
+    create-schemas: false
+    clean-disabled: true
+    validate-migration-naming: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-components: always
+      show-details: never

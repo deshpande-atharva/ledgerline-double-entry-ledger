@@ -1,0 +1,22 @@
+# Build outputs
+build/
+.gradle/
+out/
+bin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Environment and logs
+.env
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Frontend (future)
+node_modules/
