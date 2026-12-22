@@ -11,7 +11,7 @@ a partial failure leaves one side of a transfer written and the other not, and e
 of money no longer matches the processor's payout report or the bank statement, and nobody can
 explain the difference.
 
-Ledgerline addresses this by:
+Ledgerline is designed to address this by:
 
 - deriving every balance from an immutable, append-only double-entry journal;
 - making every mutating operation idempotent;
@@ -25,7 +25,8 @@ See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) for the full sc
 
 ## Status
 
-The ledger core exists as a service-layer capability; there is no HTTP API yet. Implemented:
+The ledger core is implemented and tested as a service-layer capability. There is no HTTP API
+yet. Implemented:
 
 - money and currency types with integer minor units and exponent-aware parsing;
 - ledgers, accounts, transactions, entries and materialized balances in PostgreSQL;
@@ -35,8 +36,8 @@ The ledger core exists as a service-layer capability; there is no HTTP API yet. 
 - current and historical balance queries, trial balance and balance-drift checks;
 - a payments-platform chart of accounts.
 
-Holds, reversals, accounting periods, FX, messaging, settlement, reconciliation, authentication
-and the UI are not built yet. See [CHANGELOG.md](CHANGELOG.md) and
+Not built yet: the HTTP API, idempotency keys, holds, reversals, accounting periods, FX,
+messaging, settlement, reconciliation, authentication and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
@@ -47,7 +48,7 @@ and the UI are not built yet. See [CHANGELOG.md](CHANGELOG.md) and
 | Framework | Spring Boot 4.1 |
 | Persistence | PostgreSQL 18, Spring JDBC (`JdbcClient`), Flyway |
 | Build | Gradle (Kotlin DSL, version catalog, wrapper) |
-| Tests | JUnit 5, AssertJ, jqwik, ArchUnit, Testcontainers |
+| Tests | JUnit Jupiter, AssertJ, jqwik, ArchUnit, Testcontainers |
 | Local environment | Docker Compose |
 
 The reasons for these choices are recorded in [docs/adr](docs/adr).
