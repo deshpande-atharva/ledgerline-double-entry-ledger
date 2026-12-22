@@ -10,12 +10,14 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class ApplicationContextIT extends PostgresTestSupport {
+class ApplicationContextIT extends SpringIntegrationTest {
 
   private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -24,14 +26,22 @@ class ApplicationContextIT extends PostgresTestSupport {
 
   @Autowired JsonMapper jsonMapper;
 
+  @Autowired HealthEndpoint healthEndpoint;
+
   @Test
-  void healthEndpointReportsUpIncludingDatabase() throws Exception {
+  void healthEndpointShowsOnlyOverallStatusToAnonymousCallers() throws Exception {
     HttpResponse<String> response = get("/actuator/health");
 
     assertThat(response.statusCode()).isEqualTo(200);
     JsonNode health = jsonMapper.readTree(response.body());
     assertThat(health.path("status").asString()).isEqualTo("UP");
-    assertThat(health.path("components").path("db").path("status").asString()).isEqualTo("UP");
+    assertThat(health.has("components")).isFalse();
+    assertThat(health.has("details")).isFalse();
+  }
+
+  @Test
+  void databaseHealthContributorIsUp() {
+    assertThat(healthEndpoint.healthForPath("db").getStatus()).isEqualTo(Status.UP);
   }
 
   @Test

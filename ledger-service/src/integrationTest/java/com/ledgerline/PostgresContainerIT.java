@@ -8,7 +8,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Map;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,11 +16,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
-class PostgresContainerIT extends PostgresTestSupport {
+class PostgresContainerIT extends SpringIntegrationTest {
 
   private static final String INSUFFICIENT_PRIVILEGE = "42501";
-
-  @Autowired DataSource dataSource;
 
   @Autowired JdbcClient jdbc;
 

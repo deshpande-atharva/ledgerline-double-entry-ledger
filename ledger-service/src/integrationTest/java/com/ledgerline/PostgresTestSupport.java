@@ -4,6 +4,11 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import javax.sql.DataSource;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -11,20 +16,21 @@ import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
 /**
- * Starts one PostgreSQL container per test JVM, initialised with the same role script as the
- * Compose environment, and points the application at it: Flyway as the owner role, the application
- * datasource as the runtime role.
+ * Base of every integration test. Starts one PostgreSQL container per test JVM, initialised with
+ * the same role script as the Compose environment, and points the application at it: Flyway as the
+ * owner role, the application datasource as the runtime role. Every route to a database offered
+ * here passes through {@link ContainerGuard}.
  */
-abstract class PostgresTestSupport {
+public abstract class PostgresTestSupport {
 
-  static final String IMAGE = requiredProperty("ledgerline.postgres.image");
-  static final String DATABASE = "ledgerline";
-  static final String OWNER_USER = "ledgerline_owner";
-  static final String OWNER_PASSWORD = "it-owner-password";
-  static final String APP_USER = "ledgerline_app";
-  static final String APP_PASSWORD = "it-app-password";
+  protected static final String IMAGE = requiredProperty("ledgerline.postgres.image");
+  protected static final String DATABASE = "ledgerline";
+  protected static final String OWNER_USER = "ledgerline_owner";
+  protected static final String OWNER_PASSWORD = "it-owner-password";
+  protected static final String APP_USER = "ledgerline_app";
+  protected static final String APP_PASSWORD = "it-app-password";
 
-  static final PostgreSQLContainer POSTGRES =
+  protected static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse(IMAGE))
           .withUsername("postgres")
           .withPassword("it-superuser-password")
@@ -37,6 +43,9 @@ abstract class PostgresTestSupport {
 
   static {
     POSTGRES.start();
+    // Apply migrations through the application's own Flyway configuration once, so tests that
+    // use raw connections never depend on a Spring test context having started first.
+    startApplication().close();
   }
 
   @DynamicPropertySource
@@ -44,20 +53,49 @@ abstract class PostgresTestSupport {
     registry.add("spring.datasource.url", PostgresTestSupport::ledgerlineJdbcUrl);
     registry.add("spring.datasource.username", () -> APP_USER);
     registry.add("spring.datasource.password", () -> APP_PASSWORD);
+    registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
     registry.add("spring.flyway.user", () -> OWNER_USER);
     registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
   }
 
-  static String ledgerlineJdbcUrl() {
-    return "jdbc:postgresql://%s:%d/%s"
-        .formatted(
-            POSTGRES.getHost(),
-            POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT),
-            DATABASE);
+  protected static String ledgerlineJdbcUrl() {
+    String url =
+        "jdbc:postgresql://%s:%d/%s"
+            .formatted(
+                POSTGRES.getHost(),
+                POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT),
+                DATABASE);
+    ContainerGuard.requireContainerUrl(url);
+    return url;
   }
 
-  static Connection connectAsOwner() throws SQLException {
+  protected static Connection connectAsOwner() throws SQLException {
     return DriverManager.getConnection(ledgerlineJdbcUrl(), OWNER_USER, OWNER_PASSWORD);
+  }
+
+  /**
+   * Starts the application outside the Spring test framework, for engines such as jqwik that do not
+   * run Spring's test extension. The datasource target is verified before it is returned.
+   */
+  protected static ConfigurableApplicationContext startApplication(String... extraArgs) {
+    List<String> args = new ArrayList<>(applicationArgs(APP_USER, APP_PASSWORD));
+    args.addAll(List.of(extraArgs));
+    ConfigurableApplicationContext context =
+        new SpringApplicationBuilder(LedgerlineApplication.class).run(args.toArray(String[]::new));
+    ContainerGuard.requireContainer(context.getBean(DataSource.class));
+    return context;
+  }
+
+  protected static List<String> applicationArgs(String username, String password) {
+    return List.of(
+        "--server.port=0",
+        "--spring.main.web-application-type=none",
+        "--spring.datasource.url=" + ledgerlineJdbcUrl(),
+        "--spring.datasource.username=" + username,
+        "--spring.datasource.password=" + password,
+        "--spring.datasource.hikari.minimum-idle=1",
+        "--spring.flyway.user=" + OWNER_USER,
+        "--spring.flyway.password=" + OWNER_PASSWORD);
   }
 
   private static String requiredProperty(String name) {
