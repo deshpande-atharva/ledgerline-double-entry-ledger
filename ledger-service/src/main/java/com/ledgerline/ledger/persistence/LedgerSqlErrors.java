@@ -1,0 +1,56 @@
+package com.ledgerline.ledger.persistence;
+
+import com.ledgerline.ledger.domain.LedgerErrorCode;
+import com.ledgerline.ledger.domain.LedgerException;
+import java.util.Optional;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
+
+/**
+ * Maps database rejections that correspond to ledger rules onto ledger errors. Anything not
+ * recognised is left for the caller to propagate unchanged.
+ */
+public final class LedgerSqlErrors {
+
+  static final String TRANSACTION_SIDES_MISSING = "LL001";
+  static final String TRANSACTION_UNBALANCED = "LL002";
+  static final String TRANSACTION_TOO_FEW_ENTRIES = "LL003";
+  private static final String CHECK_VIOLATION = "23514";
+  private static final String UNIQUE_VIOLATION = "23505";
+
+  private LedgerSqlErrors() {}
+
+  public static Optional<LedgerException> translate(RuntimeException e) {
+    PSQLException psql = findCause(e);
+    if (psql == null || psql.getSQLState() == null) {
+      return Optional.empty();
+    }
+    ServerErrorMessage server = psql.getServerErrorMessage();
+    String constraint = server == null ? null : server.getConstraint();
+    String detail = server == null ? psql.getMessage() : server.getMessage();
+    LedgerErrorCode code =
+        switch (psql.getSQLState()) {
+          case TRANSACTION_SIDES_MISSING, TRANSACTION_UNBALANCED -> LedgerErrorCode.UNBALANCED;
+          case TRANSACTION_TOO_FEW_ENTRIES -> LedgerErrorCode.TOO_FEW_ENTRIES;
+          case CHECK_VIOLATION ->
+              "account_balances_available_non_negative".equals(constraint)
+                  ? LedgerErrorCode.INSUFFICIENT_AVAILABLE_BALANCE
+                  : null;
+          case UNIQUE_VIOLATION ->
+              "accounts_ledger_code_key".equals(constraint)
+                  ? LedgerErrorCode.ACCOUNT_CODE_TAKEN
+                  : null;
+          default -> null;
+        };
+    return code == null ? Optional.empty() : Optional.of(new LedgerException(code, detail, e));
+  }
+
+  private static PSQLException findCause(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof PSQLException psql) {
+        return psql;
+      }
+    }
+    return null;
+  }
+}

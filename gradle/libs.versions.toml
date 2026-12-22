@@ -3,6 +3,8 @@ spring-boot = "4.1.4"
 spotless = "8.12.0"
 google-java-format = "2.0.0"
 postgres = "18.7"
+jqwik = "1.10.2"
+archunit = "1.5.1"
 
 [libraries]
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
@@ -16,6 +18,8 @@ spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-star
 
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
+archunit = { module = "com.tngtech.archunit:archunit", version.ref = "archunit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 
 [plugins]

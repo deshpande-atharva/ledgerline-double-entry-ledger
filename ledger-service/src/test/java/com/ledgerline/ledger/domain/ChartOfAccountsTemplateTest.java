@@ -1,0 +1,44 @@
+package com.ledgerline.ledger.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.ledgerline.shared.money.CurrencyCode;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class ChartOfAccountsTemplateTest {
+
+  private static final CurrencyCode EUR = CurrencyCode.of("EUR");
+
+  @Test
+  void coversRequiredAccountsWithExpectedTypesAndSides() {
+    List<AccountSpec> chart = ChartOfAccountsTemplate.accountsFor(EUR);
+
+    assertThat(chart)
+        .extracting(
+            AccountSpec::code, AccountSpec::type, AccountSpec::normalBalance, AccountSpec::currency)
+        .containsExactlyInAnyOrder(
+            tuple("BANK_CASH", AccountType.ASSET, NormalBalance.DEBIT),
+            tuple("PROCESSOR_RECEIVABLE", AccountType.ASSET, NormalBalance.DEBIT),
+            tuple("SETTLEMENT_CLEARING", AccountType.ASSET, NormalBalance.DEBIT),
+            tuple("MERCHANT_PAYABLE", AccountType.LIABILITY, NormalBalance.CREDIT),
+            tuple("CUSTOMER_WALLETS", AccountType.LIABILITY, NormalBalance.CREDIT),
+            tuple("FEE_REVENUE", AccountType.REVENUE, NormalBalance.CREDIT),
+            tuple("FX_POSITION_EUR", AccountType.ASSET, NormalBalance.DEBIT),
+            tuple("SUSPENSE", AccountType.LIABILITY, NormalBalance.CREDIT),
+            tuple("WRITE_OFF_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT));
+  }
+
+  @Test
+  void onlyCustomerWalletsForbidNegativeBalances() {
+    assertThat(ChartOfAccountsTemplate.accountsFor(EUR))
+        .filteredOn(spec -> !spec.allowNegative())
+        .extracting(AccountSpec::code)
+        .containsExactly(ChartOfAccountsTemplate.CUSTOMER_WALLETS);
+  }
+
+  private static org.assertj.core.groups.Tuple tuple(
+      String code, AccountType type, NormalBalance side) {
+    return org.assertj.core.groups.Tuple.tuple(code, type, side, EUR);
+  }
+}

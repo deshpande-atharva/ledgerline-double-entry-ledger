@@ -20,3 +20,6 @@ desktop.ini
 
 # Frontend (future)
 node_modules/
+
+# jqwik failure database
+.jqwik-database

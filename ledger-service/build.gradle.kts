@@ -23,7 +23,7 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.database.postgresql)
-    runtimeOnly(libs.postgresql)
+    implementation(libs.postgresql)
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -52,6 +52,8 @@ testing {
             dependencies {
                 implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
                 implementation(libs.spring.boot.starter.test)
+                implementation(libs.jqwik)
+                implementation(libs.archunit)
                 runtimeOnly(libs.junit.platform.launcher)
             }
             targets.all {
@@ -71,6 +73,8 @@ testing {
                 implementation(libs.spring.boot.starter.test)
                 implementation(libs.testcontainers.postgresql)
                 implementation(libs.testcontainers.junit.jupiter)
+                implementation(libs.jqwik)
+                implementation(libs.archunit)
                 runtimeOnly(libs.junit.platform.launcher)
             }
             targets.all {
