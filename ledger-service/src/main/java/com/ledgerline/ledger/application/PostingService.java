@@ -21,7 +21,6 @@ import com.ledgerline.ledger.persistence.AccountBalanceRepository;
 import com.ledgerline.ledger.persistence.AccountRepository;
 import com.ledgerline.ledger.persistence.EntryRepository;
 import com.ledgerline.ledger.persistence.LedgerRepository;
-import com.ledgerline.ledger.persistence.LedgerSqlErrors;
 import com.ledgerline.ledger.persistence.PeriodRepository;
 import com.ledgerline.ledger.persistence.TransactionRepository;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -58,6 +57,7 @@ public class PostingService {
   private final Clock clock;
   private final Duration futureTolerance;
   private final Timer lockWait;
+  private final DatabaseRejections rejections;
 
   PostingService(
       LedgerRepository ledgers,
@@ -68,7 +68,9 @@ public class PostingService {
       PeriodRepository periods,
       Clock clock,
       MeterRegistry meterRegistry,
-      @Value("${ledgerline.posting.future-effective-tolerance:5m}") Duration futureTolerance) {
+      @Value("${ledgerline.posting.future-effective-tolerance:5m}") Duration futureTolerance,
+      DatabaseRejections rejections) {
+    this.rejections = rejections;
     this.ledgers = ledgers;
     this.accounts = accounts;
     this.balances = balances;
@@ -110,7 +112,7 @@ public class PostingService {
     try {
       return doRecord(principal, command, status, reverses);
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
   }
 

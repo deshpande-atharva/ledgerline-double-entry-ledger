@@ -10,7 +10,6 @@ import com.ledgerline.ledger.domain.ReversalRules;
 import com.ledgerline.ledger.domain.TransactionId;
 import com.ledgerline.ledger.domain.TransactionKind;
 import com.ledgerline.ledger.domain.TransactionStatus;
-import com.ledgerline.ledger.persistence.LedgerSqlErrors;
 import com.ledgerline.ledger.persistence.TransactionRepository;
 import java.time.Clock;
 import java.time.Instant;
@@ -32,8 +31,14 @@ public class ReversalService {
   private final TransactionRepository transactions;
   private final PostingService posting;
   private final Clock clock;
+  private final DatabaseRejections rejections;
 
-  ReversalService(TransactionRepository transactions, PostingService posting, Clock clock) {
+  ReversalService(
+      TransactionRepository transactions,
+      PostingService posting,
+      Clock clock,
+      DatabaseRejections rejections) {
+    this.rejections = rejections;
     this.transactions = transactions;
     this.posting = posting;
     this.clock = clock;
@@ -82,7 +87,7 @@ public class ReversalService {
       transactions.checkLinkConstraints();
       return transactions.find(reversal.transactionId()).orElseThrow();
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
   }
 }

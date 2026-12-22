@@ -20,7 +20,6 @@ import com.ledgerline.ledger.domain.TransactionStatus;
 import com.ledgerline.ledger.persistence.AccountBalanceRepository;
 import com.ledgerline.ledger.persistence.AccountRepository;
 import com.ledgerline.ledger.persistence.HoldRepository;
-import com.ledgerline.ledger.persistence.LedgerSqlErrors;
 import com.ledgerline.ledger.persistence.TransactionRepository;
 import com.ledgerline.shared.money.Money;
 import java.time.Clock;
@@ -65,6 +64,7 @@ public class HoldService {
   private final PostingService posting;
   private final Clock clock;
   private final Duration maxExpiry;
+  private final DatabaseRejections rejections;
 
   HoldService(
       HoldRepository holds,
@@ -73,7 +73,9 @@ public class HoldService {
       TransactionRepository transactions,
       PostingService posting,
       Clock clock,
-      @Value("${ledgerline.holds.max-expiry:30d}") Duration maxExpiry) {
+      @Value("${ledgerline.holds.max-expiry:30d}") Duration maxExpiry,
+      DatabaseRejections rejections) {
+    this.rejections = rejections;
     this.holds = holds;
     this.accounts = accounts;
     this.balances = balances;
@@ -162,7 +164,7 @@ public class HoldService {
           holdId, HoldState.CAPTURED, amount.amountMinor(), capture.transactionId(), principal);
       transactions.checkLinkConstraints();
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
     return holds.find(holdId).orElseThrow();
   }
@@ -177,7 +179,7 @@ public class HoldService {
       holds.close(holdId, HoldState.RELEASED, null, null, principal);
       transactions.checkLinkConstraints();
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
     return holds.find(holdId).orElseThrow();
   }

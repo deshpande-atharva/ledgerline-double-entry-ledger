@@ -9,7 +9,6 @@ import com.ledgerline.ledger.domain.PeriodId;
 import com.ledgerline.ledger.domain.PeriodRange;
 import com.ledgerline.ledger.domain.PrincipalId;
 import com.ledgerline.ledger.persistence.LedgerRepository;
-import com.ledgerline.ledger.persistence.LedgerSqlErrors;
 import com.ledgerline.ledger.persistence.PeriodRepository;
 import java.time.Clock;
 import java.time.Instant;
@@ -32,8 +31,14 @@ public class PeriodService {
   private final PeriodRepository periods;
   private final LedgerRepository ledgers;
   private final Clock clock;
+  private final DatabaseRejections rejections;
 
-  PeriodService(PeriodRepository periods, LedgerRepository ledgers, Clock clock) {
+  PeriodService(
+      PeriodRepository periods,
+      LedgerRepository ledgers,
+      Clock clock,
+      DatabaseRejections rejections) {
+    this.rejections = rejections;
     this.periods = periods;
     this.ledgers = ledgers;
     this.clock = clock;
@@ -65,7 +70,7 @@ public class PeriodService {
     try {
       periods.insert(id, ledgerId, startsAt, endsAt);
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
     return periods.find(id).orElseThrow();
   }
@@ -97,7 +102,7 @@ public class PeriodService {
       periods.close(periodId, principal);
       periods.insertClosingBalances(periodId, period.ledgerId(), period.endsAt());
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
     return periods.find(periodId).orElseThrow();
   }

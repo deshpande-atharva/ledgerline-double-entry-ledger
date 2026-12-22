@@ -13,7 +13,6 @@ import com.ledgerline.ledger.persistence.AccountBalanceRepository;
 import com.ledgerline.ledger.persistence.AccountRepository;
 import com.ledgerline.ledger.persistence.CurrencyRepository;
 import com.ledgerline.ledger.persistence.LedgerRepository;
-import com.ledgerline.ledger.persistence.LedgerSqlErrors;
 import com.ledgerline.shared.money.CurrencyCode;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -33,6 +32,7 @@ public class LedgerSetupService {
   private final AccountBalanceRepository balances;
   private final PeriodService periods;
   private final Clock clock;
+  private final DatabaseRejections rejections;
 
   LedgerSetupService(
       CurrencyRepository currencies,
@@ -40,7 +40,9 @@ public class LedgerSetupService {
       AccountRepository accounts,
       AccountBalanceRepository balances,
       PeriodService periods,
-      Clock clock) {
+      Clock clock,
+      DatabaseRejections rejections) {
+    this.rejections = rejections;
     this.currencies = currencies;
     this.ledgers = ledgers;
     this.accounts = accounts;
@@ -86,7 +88,7 @@ public class LedgerSetupService {
       accounts.insert(account);
       balances.insertInitial(account);
     } catch (DataAccessException e) {
-      throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
+      throw rejections.translate(e);
     }
   }
 

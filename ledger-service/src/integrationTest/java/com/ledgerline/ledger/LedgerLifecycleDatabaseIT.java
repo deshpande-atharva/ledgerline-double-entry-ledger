@@ -318,7 +318,27 @@ class LedgerLifecycleDatabaseIT extends PostgresTestSupport {
       archive(hold);
       UUID capture = capture(150);
 
-      assertSqlState(() -> captureHold(hold, 150, capture), "23514", "holds_state_consistent");
+      assertSqlState(
+          () -> captureHold(hold, 150, capture), "23514", "holds_captured_within_authorized");
+    }
+
+    @Test
+    void capturedStateWithoutACapturedAmountViolatesTheStateCheck() throws SQLException {
+      UUID hold = authorize(100);
+      connection.commit();
+      archive(hold);
+      UUID capture = capture(100);
+
+      assertSqlState(
+          () ->
+              sql.update(
+                  "UPDATE ledger.holds SET state = 'CAPTURED', capture_transaction_id = ?,"
+                      + " closed_at = now(), closed_by_api_key_id = ? WHERE id = ?",
+                  capture,
+                  SYSTEM_PRINCIPAL,
+                  hold),
+          "23514",
+          "holds_state_consistent");
     }
 
     @Test
