@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerline.PostgresTestSupport;
+import com.ledgerline.TestPrincipals;
 import com.ledgerline.ledger.application.BalanceService;
 import com.ledgerline.ledger.application.LedgerSetupService;
 import com.ledgerline.ledger.application.PostingService;
@@ -123,7 +124,7 @@ class PostingPropertiesIT extends PostgresTestSupport {
         PostingCommand bad =
             new PostingCommand(ledgerId, "invalid", null, mutate(lines, op.mutation()));
         LedgerStateProbe.State before = probe.capture(ledgerId);
-        assertThatThrownBy(() -> posting.post(bad))
+        assertThatThrownBy(() -> posting.post(TestPrincipals.SYSTEM, bad))
             .isInstanceOfSatisfying(
                 LedgerException.class,
                 e -> assertThat(e.code()).isEqualTo(expectedCode(op.mutation())));
@@ -143,7 +144,7 @@ class PostingPropertiesIT extends PostgresTestSupport {
       PostingCommand command = new PostingCommand(ledgerId, "valid", null, lines);
       if (expectRejection) {
         LedgerStateProbe.State before = probe.capture(ledgerId);
-        assertThatThrownBy(() -> posting.post(command))
+        assertThatThrownBy(() -> posting.post(TestPrincipals.SYSTEM, command))
             .isInstanceOfSatisfying(
                 LedgerException.class,
                 e ->
@@ -152,7 +153,7 @@ class PostingPropertiesIT extends PostgresTestSupport {
         Statistics.label("outcome").collect(LedgerErrorCode.INSUFFICIENT_AVAILABLE_BALANCE);
         continue;
       }
-      PostingResult result = posting.post(command);
+      PostingResult result = posting.post(TestPrincipals.SYSTEM, command);
       for (EntryLine line : lines) {
         Account account = byId(accounts, line.accountId());
         List<Long> h = history.get(account.id());

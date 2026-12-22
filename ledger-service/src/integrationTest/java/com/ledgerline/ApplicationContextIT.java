@@ -2,11 +2,14 @@ package com.ledgerline;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ledgerline.security.ApiKeyService;
+import com.ledgerline.security.Scope;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.EnumSet;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +31,8 @@ class ApplicationContextIT extends SpringIntegrationTest {
 
   @Autowired HealthEndpoint healthEndpoint;
 
+  @Autowired ApiKeyService apiKeys;
+
   @Test
   void healthEndpointShowsOnlyOverallStatusToAnonymousCallers() throws Exception {
     HttpResponse<String> response = get("/actuator/health");
@@ -37,6 +42,8 @@ class ApplicationContextIT extends SpringIntegrationTest {
     assertThat(health.path("status").asString()).isEqualTo("UP");
     assertThat(health.has("components")).isFalse();
     assertThat(health.has("details")).isFalse();
+    assertThat(health.has("groups")).isFalse();
+    assertThat(health.propertyNames()).containsExactly("status");
   }
 
   @Test
@@ -45,8 +52,10 @@ class ApplicationContextIT extends SpringIntegrationTest {
   }
 
   @Test
-  void infoEndpointExposesBuildInformation() throws Exception {
-    HttpResponse<String> response = get("/actuator/info");
+  void infoEndpointRequiresAuthenticationAndExposesBuildInformation() throws Exception {
+    assertThat(get("/actuator/info").statusCode()).isEqualTo(401);
+
+    HttpResponse<String> response = get("/actuator/info", readToken());
 
     assertThat(response.statusCode()).isEqualTo(200);
     JsonNode info = jsonMapper.readTree(response.body());
@@ -54,15 +63,32 @@ class ApplicationContextIT extends SpringIntegrationTest {
   }
 
   @Test
-  void onlyHealthAndInfoActuatorEndpointsAreExposed() throws Exception {
-    assertThat(get("/actuator/env").statusCode()).isEqualTo(404);
-    assertThat(get("/actuator/beans").statusCode()).isEqualTo(404);
-    assertThat(get("/actuator/metrics").statusCode()).isEqualTo(404);
+  void onlyHealthInfoAndPrometheusActuatorEndpointsAreExposed() throws Exception {
+    String admin =
+        apiKeys
+            .issue("actuator-admin", EnumSet.of(Scope.LEDGER_READ, Scope.LEDGER_ADMIN), null)
+            .token();
+    assertThat(get("/actuator/env", admin).statusCode()).isEqualTo(404);
+    assertThat(get("/actuator/beans", admin).statusCode()).isEqualTo(404);
+    assertThat(get("/actuator/metrics", admin).statusCode()).isEqualTo(404);
+    assertThat(get("/actuator/prometheus", admin).statusCode()).isEqualTo(200);
+  }
+
+  private String readToken() {
+    return apiKeys.issue("actuator-reader", EnumSet.of(Scope.LEDGER_READ), null).token();
   }
 
   private HttpResponse<String> get(String path) throws IOException, InterruptedException {
-    HttpRequest request =
-        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).GET().build();
-    return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+    return get(path, null);
+  }
+
+  private HttpResponse<String> get(String path, String token)
+      throws IOException, InterruptedException {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).GET();
+    if (token != null) {
+      request.header("Authorization", "Bearer " + token);
+    }
+    return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
   }
 }

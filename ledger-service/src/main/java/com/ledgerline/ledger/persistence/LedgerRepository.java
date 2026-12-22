@@ -3,6 +3,7 @@ package com.ledgerline.ledger.persistence;
 import com.ledgerline.ledger.domain.Ledger;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.shared.money.CurrencyCode;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -25,6 +26,12 @@ public class LedgerRepository {
         .param("name", ledger.name())
         .param("currency", ledger.defaultCurrency().value())
         .update();
+  }
+
+  public List<LedgerId> allIds() {
+    return jdbc.sql("SELECT id FROM ledger.ledgers ORDER BY created_at, id")
+        .query((rs, n) -> LedgerId.of(rs.getObject("id", UUID.class)))
+        .list();
   }
 
   public Optional<Ledger> find(LedgerId id) {

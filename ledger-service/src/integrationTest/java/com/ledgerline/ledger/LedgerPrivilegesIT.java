@@ -40,15 +40,46 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
 
     assertThat(grants)
         .containsExactlyInAnyOrderEntriesOf(
+            Map.ofEntries(
+                Map.entry("account_balances", List.of("INSERT", "SELECT")),
+                Map.entry("accounts", List.of("INSERT", "SELECT")),
+                Map.entry("api_keys", List.of("INSERT", "SELECT")),
+                Map.entry("currencies", List.of("SELECT")),
+                Map.entry("entries", List.of("INSERT", "SELECT")),
+                Map.entry("flyway_schema_history", List.of("SELECT")),
+                Map.entry("idempotency_keys", List.of("INSERT", "SELECT")),
+                Map.entry("ledger_transactions", List.of("INSERT", "SELECT")),
+                Map.entry("ledgers", List.of("INSERT", "SELECT")),
+                Map.entry("schema_info", List.of("INSERT", "SELECT")),
+                Map.entry("verification_runs", List.of("INSERT", "SELECT"))));
+  }
+
+  @Test
+  void runtimeRoleMayUpdateOnlyTheIntendedColumns() {
+    Map<String, List<String>> updatable = new TreeMap<>();
+    jdbc.sql(
+            "SELECT table_name, string_agg(column_name, ',' ORDER BY column_name) AS cols"
+                + " FROM information_schema.column_privileges"
+                + " WHERE grantee = 'ledgerline_app' AND table_schema = 'ledger'"
+                + " AND privilege_type = 'UPDATE'"
+                + " GROUP BY table_name")
+        .query(rs -> {
+          updatable.put(rs.getString("table_name"), List.of(rs.getString("cols").split(",")));
+        });
+
+    assertThat(updatable)
+        .containsExactlyInAnyOrderEntriesOf(
             Map.of(
-                "account_balances", List.of("INSERT", "SELECT", "UPDATE"),
-                "accounts", List.of("INSERT", "SELECT"),
-                "currencies", List.of("SELECT"),
-                "entries", List.of("INSERT", "SELECT"),
-                "flyway_schema_history", List.of("SELECT"),
-                "ledger_transactions", List.of("INSERT", "SELECT"),
-                "ledgers", List.of("INSERT", "SELECT"),
-                "schema_info", List.of("INSERT", "SELECT")));
+                "account_balances",
+                List.of(
+                    "pending_credits",
+                    "pending_debits",
+                    "posted_credits",
+                    "posted_debits",
+                    "updated_at",
+                    "version"),
+                "idempotency_keys",
+                List.of("completed_at", "response_body", "response_status", "transaction_id")));
   }
 
   @Test
@@ -91,6 +122,18 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
         "UPDATE ledger.currencies SET name = name",
         "INSERT INTO ledger.flyway_schema_history (installed_rank, description, type, script,"
             + " installed_by, execution_time, success) VALUES (999, 'x', 'SQL', 'x', 'x', 0, true)",
+        "UPDATE ledger.account_balances SET allow_negative = true",
+        "UPDATE ledger.account_balances SET normal_balance = 'DEBIT'",
+        "UPDATE ledger.account_balances SET account_id = account_id",
+        "UPDATE ledger.idempotency_keys SET request_fingerprint = request_fingerprint",
+        "UPDATE ledger.idempotency_keys SET ledger_id = ledger_id",
+        "DELETE FROM ledger.idempotency_keys",
+        "TRUNCATE ledger.idempotency_keys",
+        "UPDATE ledger.api_keys SET revoked_at = now()",
+        "UPDATE ledger.api_keys SET scopes = scopes",
+        "DELETE FROM ledger.api_keys",
+        "UPDATE ledger.verification_runs SET status = status",
+        "DELETE FROM ledger.verification_runs",
         "DROP TRIGGER entries_immutable ON ledger.entries",
         "ALTER TABLE ledger.entries DISABLE TRIGGER ALL"
       })

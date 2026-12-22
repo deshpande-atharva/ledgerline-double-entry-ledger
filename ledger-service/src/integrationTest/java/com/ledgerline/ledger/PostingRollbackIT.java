@@ -11,6 +11,7 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 
 import com.ledgerline.SpringIntegrationTest;
+import com.ledgerline.TestPrincipals;
 import com.ledgerline.ledger.application.BalanceService;
 import com.ledgerline.ledger.application.LedgerSetupService;
 import com.ledgerline.ledger.application.PostingService;
@@ -71,7 +72,8 @@ class PostingRollbackIT extends SpringIntegrationTest {
                     chart.account(ChartOfAccountsTemplate.CUSTOMER_WALLETS).id(),
                     Money.of(100, USD))));
 
-    assertThatThrownBy(() -> posting.post(command)).hasMessage("injected failure");
+    assertThatThrownBy(() -> posting.post(TestPrincipals.SYSTEM, command))
+        .hasMessage("injected failure");
 
     verify(entryRepository).insertAll(any(), any(), any(), any(), anyList());
     assertThat(probe.capture(chart.ledger().id())).isEqualTo(before);
@@ -79,7 +81,7 @@ class PostingRollbackIT extends SpringIntegrationTest {
     assertThat(balances.balanceDrift(chart.ledger().id())).isEmpty();
 
     reset(balanceRepository);
-    posting.post(command);
+    posting.post(TestPrincipals.SYSTEM, command);
     assertThat(probe.capture(chart.ledger().id()).transactions()).isEqualTo(1);
   }
 }

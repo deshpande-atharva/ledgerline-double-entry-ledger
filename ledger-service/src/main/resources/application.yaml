@@ -21,8 +21,30 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       show-components: never
       show-details: never
+      probes:
+        enabled: false
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  override-with-generic-response: false
+  writer-with-order-by-keys: true
+
+ledgerline:
+  api:
+    max-request-bytes: 65536
+  posting:
+    lock-timeout: 5s
+    retry:
+      max-attempts: 3
+      initial-backoff: 25ms
+  verification:
+    schedule:
+      enabled: true
+      initial-delay: PT1M
+      interval: PT5M

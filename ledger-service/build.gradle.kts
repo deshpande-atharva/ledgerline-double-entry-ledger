@@ -24,6 +24,9 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.database.postgresql)
     implementation(libs.postgresql)
+    implementation(libs.spring.boot.starter.security)
+    implementation(libs.springdoc.openapi.webmvc.api)
+    runtimeOnly(libs.micrometer.registry.prometheus)
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -44,6 +47,9 @@ springBoot {
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     workingDir = rootProject.layout.projectDirectory.asFile
 }
+
+val openApiSpec = rootProject.layout.projectDirectory.file("docs/api/openapi.yaml").asFile
+val updateOpenApiSpec = providers.gradleProperty("updateOpenApiSpec").getOrElse("false")
 
 testing {
     suites {
@@ -80,13 +86,34 @@ testing {
             targets.all {
                 testTask.configure {
                     shouldRunAfter(tasks.named("test"))
+                    useJUnitPlatform { excludeTags("study") }
                     systemProperty("ledgerline.postgres.image", postgresImage)
                     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
+                    systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
+                    systemProperty("ledgerline.openapi.update", updateOpenApiSpec)
                     inputs.dir(postgresInitDir)
+                    inputs.files(openApiSpec).withPropertyName("openApiSpec")
+                    inputs.property("updateOpenApiSpec", updateOpenApiSpec)
                 }
             }
         }
     }
+}
+
+val integrationTestSources = sourceSets.named("integrationTest")
+
+tasks.register<Test>("concurrencyStudy") {
+    description = "Runs the concurrency study workloads against a PostgreSQL container."
+    group = "verification"
+    testClassesDirs = integrationTestSources.get().output.classesDirs
+    classpath = integrationTestSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("study") }
+    shouldRunAfter(tasks.named("integrationTest"))
+    systemProperty("ledgerline.postgres.image", postgresImage)
+    systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
+    systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
+    systemProperty("ledgerline.openapi.update", "false")
+    outputs.upToDateWhen { false }
 }
 
 configurations.named("integrationTestImplementation") {

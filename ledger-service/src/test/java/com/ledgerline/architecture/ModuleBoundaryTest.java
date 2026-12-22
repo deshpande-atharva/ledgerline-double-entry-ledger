@@ -97,6 +97,85 @@ class ModuleBoundaryTest {
   }
 
   @Test
+  void apiDoesNotReachPersistenceOrJdbc() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.api..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger.persistence..",
+            "org.springframework.jdbc..",
+            "java.sql..",
+            "javax.sql..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void nothingDependsOnTheApi() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.api..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAPackage("com.ledgerline.api..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void controllersLiveOnlyInTheApi() {
+    classes()
+        .that()
+        .areAnnotatedWith(org.springframework.web.bind.annotation.RestController.class)
+        .or()
+        .areAnnotatedWith(org.springframework.web.bind.annotation.RestControllerAdvice.class)
+        .should()
+        .resideInAPackage("com.ledgerline.api..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void ledgerDoesNotDependOnOuterModules() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.ledger..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.api..", "com.ledgerline.security..", "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void securityDependsOnNoOtherFeatureModule() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.security..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.api..",
+            "com.ledgerline.verification..",
+            "com.ledgerline.ledger.application..",
+            "com.ledgerline.ledger.persistence..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void verificationUsesTheLedgerOnlyThroughItsApplicationLayer() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.verification..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
+            "com.ledgerline.ledger.persistence..")
+        .check(CLASSES);
+  }
+
+  @Test
   void topLevelModulesAreFreeOfCycles() {
     slices().matching("com.ledgerline.(*)..").should().beFreeOfCycles().check(CLASSES);
   }

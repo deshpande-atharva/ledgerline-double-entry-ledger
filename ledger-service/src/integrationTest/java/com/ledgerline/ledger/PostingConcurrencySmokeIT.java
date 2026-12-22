@@ -3,6 +3,7 @@ package com.ledgerline.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ledgerline.SpringIntegrationTest;
+import com.ledgerline.TestPrincipals;
 import com.ledgerline.ledger.application.BalanceService;
 import com.ledgerline.ledger.application.LedgerSetupService;
 import com.ledgerline.ledger.application.PostingService;
@@ -94,7 +95,8 @@ class PostingConcurrencySmokeIT extends SpringIntegrationTest {
           for (int i = 0; i < POSTINGS_PER_THREAD; i++) {
             List<EntryLine> lines = randomLines(random, accounts, thread % 2 == 1);
             try {
-              posting.post(new PostingCommand(ledgerId, "smoke", null, lines));
+              posting.post(
+                  TestPrincipals.SYSTEM, new PostingCommand(ledgerId, "smoke", null, lines));
               succeeded.incrementAndGet();
               entriesWritten.addAndGet(lines.size());
             } catch (RuntimeException e) {
@@ -145,6 +147,7 @@ class PostingConcurrencySmokeIT extends SpringIntegrationTest {
     Account wallet = chart.account(ChartOfAccountsTemplate.CUSTOMER_WALLETS);
     Account merchant = chart.account(ChartOfAccountsTemplate.MERCHANT_PAYABLE);
     posting.post(
+        TestPrincipals.SYSTEM,
         new PostingCommand(
             ledgerId,
             "fund",
@@ -169,7 +172,7 @@ class PostingConcurrencySmokeIT extends SpringIntegrationTest {
         thread -> {
           while (remaining.getAndDecrement() > 0) {
             try {
-              posting.post(spendOne);
+              posting.post(TestPrincipals.SYSTEM, spendOne);
               succeeded.incrementAndGet();
             } catch (LedgerException e) {
               if (e.code() == LedgerErrorCode.INSUFFICIENT_AVAILABLE_BALANCE) {

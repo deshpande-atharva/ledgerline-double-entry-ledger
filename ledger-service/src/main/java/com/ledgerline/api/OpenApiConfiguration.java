@@ -1,0 +1,143 @@
+package com.ledgerline.api;
+
+import io.swagger.v3.core.converter.AnnotatedType;
+import io.swagger.v3.core.converter.ModelConverters;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.info.License;
+import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.security.SecurityRequirement;
+import io.swagger.v3.oas.models.security.SecurityScheme;
+import io.swagger.v3.oas.models.servers.Server;
+import java.util.List;
+import java.util.Map;
+import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+class OpenApiConfiguration {
+
+  static final String API_KEY_SCHEME = "apiKey";
+  private static final String PROBLEM = "Problem";
+  private static final String PROBLEM_JSON = "application/problem+json";
+
+  @Bean
+  OpenAPI ledgerlineOpenApi() {
+    return new OpenAPI()
+        .info(
+            new Info()
+                .title("Ledgerline API")
+                .version("v1")
+                .description(
+                    "Double-entry ledger API. Money amounts are decimal strings in major units with"
+                        + " an ISO 4217 currency code; JSON numbers are rejected for amounts."
+                        + " Errors are RFC 9457 problem details with a stable code property.")
+                .license(new License().name("Apache-2.0").identifier("Apache-2.0")))
+        .servers(List.of(new Server().url("http://localhost:8080").description("Local")))
+        .components(
+            new Components()
+                .addSecuritySchemes(
+                    API_KEY_SCHEME,
+                    new SecurityScheme()
+                        .type(SecurityScheme.Type.HTTP)
+                        .scheme("bearer")
+                        .bearerFormat("ll_<keyId>_<secret>")
+                        .description("API key token, sent as Authorization: Bearer <token>"))
+                .addSchemas(PROBLEM, problemSchema()))
+        .addSecurityItem(new SecurityRequirement().addList(API_KEY_SCHEME));
+  }
+
+  @Bean
+  OpenApiCustomizer problemResponses() {
+    return openApi ->
+        openApi
+            .getPaths()
+            .values()
+            .forEach(path ->
+                path.readOperations()
+                    .forEach(operation -> {
+                      if (operation.getResponses().containsKey("201")) {
+                        operation.getResponses().remove("200");
+                      }
+                      Map<String, String> errors =
+                          Map.of(
+                              "400", "Malformed or invalid request",
+                              "401", "Missing, malformed, unknown or revoked API key",
+                              "403", "The API key lacks the required scope",
+                              "404", "Not found, or outside the API key's ledger",
+                              "422", "A ledger rule rejected the request",
+                              "503", "Transient lock failures persisted after retries");
+                      errors.entrySet().stream()
+                          .sorted(Map.Entry.comparingByKey())
+                          .forEach(e ->
+                              operation
+                                  .getResponses()
+                                  .addApiResponse(e.getKey(), problemResponse(e.getValue())));
+                    }));
+  }
+
+  @Bean
+  JsonTreeModelConverter jsonTreeModelConverter() {
+    return new JsonTreeModelConverter();
+  }
+
+  /**
+   * The posting endpoint reads its body as a JSON tree, so that the idempotency fingerprint covers
+   * exactly what was sent; the documented schema is the request record it is validated against.
+   */
+  @Bean
+  OpenApiCustomizer transactionRequestSchema() {
+    return openApi -> {
+      ModelConverters converters = new ModelConverters(true);
+      converters.addConverter(new JsonTreeModelConverter());
+      converters
+          .readAll(new AnnotatedType(PostTransactionRequest.class))
+          .forEach(openApi.getComponents()::addSchemas);
+      openApi
+          .getPaths()
+          .get("/v1/ledgers/{ledgerId}/transactions")
+          .getPost()
+          .getRequestBody()
+          .getContent()
+          .get(org.springframework.http.MediaType.APPLICATION_JSON_VALUE)
+          .setSchema(new Schema<>().$ref("#/components/schemas/PostTransactionRequest"));
+    };
+  }
+
+  private static ApiResponse problemResponse(String description) {
+    return new ApiResponse()
+        .description(description)
+        .content(
+            new Content()
+                .addMediaType(
+                    PROBLEM_JSON,
+                    new MediaType()
+                        .schema(new Schema<>().$ref("#/components/schemas/" + PROBLEM))));
+  }
+
+  private static Schema<?> problemSchema() {
+    return new ObjectSchema()
+        .description("RFC 9457 problem details")
+        .addProperty("type", new StringSchema().format("uri"))
+        .addProperty("title", new StringSchema())
+        .addProperty("status", new IntegerSchema())
+        .addProperty("detail", new StringSchema())
+        .addProperty("instance", new StringSchema().format("uri"))
+        .addProperty(
+            "code",
+            new StringSchema()
+                .description(
+                    "Stable error code, for example UNBALANCED, INSUFFICIENT_AVAILABLE_BALANCE,"
+                        + " IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED"))
+        .addProperty("errors", new ArraySchema().items(new ObjectSchema()));
+  }
+}

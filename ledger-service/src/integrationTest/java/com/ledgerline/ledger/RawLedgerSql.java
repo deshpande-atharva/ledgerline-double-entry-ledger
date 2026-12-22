@@ -9,6 +9,8 @@ import java.util.UUID;
 /** Raw SQL against the ledger schema, bypassing the application, for database-level tests. */
 final class RawLedgerSql {
 
+  static final UUID SYSTEM_PRINCIPAL = new UUID(0, 0);
+
   static final OffsetDateTime EFFECTIVE = OffsetDateTime.parse("2026-12-01T10:00:00Z");
 
   private final Connection connection;
@@ -53,12 +55,13 @@ final class RawLedgerSql {
   UUID transaction(UUID ledgerId, String status) throws SQLException {
     UUID id = UUID.randomUUID();
     update(
-        "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, effective_at)"
-            + " VALUES (?, ?, ?, ?)",
+        "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, effective_at,"
+            + " created_by_api_key_id) VALUES (?, ?, ?, ?, ?)",
         id,
         ledgerId,
         status,
-        EFFECTIVE);
+        EFFECTIVE,
+        SYSTEM_PRINCIPAL);
     return id;
   }
 

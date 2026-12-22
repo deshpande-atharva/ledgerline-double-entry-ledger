@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerline.SpringIntegrationTest;
+import com.ledgerline.TestPrincipals;
 import com.ledgerline.ledger.application.BalanceService;
 import com.ledgerline.ledger.application.LedgerSetupService;
 import com.ledgerline.ledger.application.PostingService;
@@ -66,6 +67,7 @@ class PostingServiceIT extends SpringIntegrationTest {
   void cardCaptureWithFeePostsEntriesAndUpdatesBalances() {
     PostingResult result =
         posting.post(
+            TestPrincipals.SYSTEM,
             command(
                 "card capture",
                 EntryLine.debit(id(PROCESSOR_RECEIVABLE), usd(10_000)),
@@ -95,33 +97,39 @@ class PostingServiceIT extends SpringIntegrationTest {
   @Test
   void documentedMoneyFlowsProduceDocumentedBalances() {
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "card capture",
             EntryLine.debit(id(PROCESSOR_RECEIVABLE), usd(10_000)),
             EntryLine.credit(id(MERCHANT_PAYABLE), usd(9_710)),
             EntryLine.credit(id(FEE_REVENUE), usd(290))));
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "settlement",
             EntryLine.debit(id(SETTLEMENT_CLEARING), usd(10_000)),
             EntryLine.credit(id(PROCESSOR_RECEIVABLE), usd(10_000))));
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "processor payout received",
             EntryLine.debit(id(BANK_CASH), usd(10_000)),
             EntryLine.credit(id(SETTLEMENT_CLEARING), usd(10_000))));
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "merchant payout",
             EntryLine.debit(id(MERCHANT_PAYABLE), usd(9_710)),
             EntryLine.credit(id(BANK_CASH), usd(9_710))));
-    posting.post(fund(5_000));
+    posting.post(TestPrincipals.SYSTEM, fund(5_000));
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "wallet spend",
             EntryLine.debit(id(CUSTOMER_WALLETS), usd(2_000)),
             EntryLine.credit(id(MERCHANT_PAYABLE), usd(2_000))));
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "unidentified credit",
             EntryLine.debit(id(BANK_CASH), usd(700)),
@@ -143,6 +151,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "overspend",
                     EntryLine.debit(id(CUSTOMER_WALLETS), usd(3_001)),
@@ -152,8 +161,8 @@ class PostingServiceIT extends SpringIntegrationTest {
 
   @Test
   void bookingSequenceIncreasesWithBookingOrder() {
-    long first = posting.post(fund(100)).bookingSeq();
-    long second = posting.post(fund(100)).bookingSeq();
+    long first = posting.post(TestPrincipals.SYSTEM, fund(100)).bookingSeq();
+    long second = posting.post(TestPrincipals.SYSTEM, fund(100)).bookingSeq();
 
     assertThat(second).isGreaterThan(first);
   }
@@ -162,6 +171,7 @@ class PostingServiceIT extends SpringIntegrationTest {
   void repeatedAccountInOneTransactionGetsConsecutiveVersions() {
     PostingResult result =
         posting.post(
+            TestPrincipals.SYSTEM,
             command(
                 "split",
                 EntryLine.debit(id(BANK_CASH), usd(30)),
@@ -187,8 +197,8 @@ class PostingServiceIT extends SpringIntegrationTest {
     Instant monday = Instant.parse("2026-12-14T09:00:00Z");
     Instant tuesday = Instant.parse("2026-12-15T09:00:00Z");
     Instant wednesday = Instant.parse("2026-12-16T09:00:00Z");
-    posting.post(fundAt(500, wednesday));
-    posting.post(fundAt(200, monday));
+    posting.post(TestPrincipals.SYSTEM, fundAt(500, wednesday));
+    posting.post(TestPrincipals.SYSTEM, fundAt(200, monday));
 
     assertThat(balances.asOfVersion(id(CUSTOMER_WALLETS), 0).posted()).isEqualTo(usd(0));
     assertThat(balances.asOfVersion(id(CUSTOMER_WALLETS), 1).posted()).isEqualTo(usd(500));
@@ -202,12 +212,13 @@ class PostingServiceIT extends SpringIntegrationTest {
 
   @Test
   void walletCannotBeOverdrawnAndRejectionLeavesNoTrace() {
-    posting.post(fund(100));
+    posting.post(TestPrincipals.SYSTEM, fund(100));
     LedgerStateProbe.State before = probe.capture(chart.ledger().id());
 
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "overdraw",
                     EntryLine.debit(id(CUSTOMER_WALLETS), usd(101)),
@@ -218,9 +229,10 @@ class PostingServiceIT extends SpringIntegrationTest {
 
   @Test
   void walletCanBeSpentToExactlyZero() {
-    posting.post(fund(100));
+    posting.post(TestPrincipals.SYSTEM, fund(100));
 
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "spend all",
             EntryLine.debit(id(CUSTOMER_WALLETS), usd(100)),
@@ -231,7 +243,7 @@ class PostingServiceIT extends SpringIntegrationTest {
 
   @Test
   void rejectedCommandsReportTheViolatedRuleAndChangeNothing() {
-    posting.post(fund(100));
+    posting.post(TestPrincipals.SYSTEM, fund(100));
     LedgerChart other = setup.createLedger("other", USD);
     Account eurAccount =
         setup.openAccount(
@@ -248,6 +260,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 new PostingCommand(
                     LedgerId.random(),
                     "x",
@@ -257,11 +270,14 @@ class PostingServiceIT extends SpringIntegrationTest {
                         EntryLine.credit(id(SUSPENSE), usd(1))))),
         LedgerErrorCode.LEDGER_NOT_FOUND);
     assertRejected(
-        () -> posting.post(command("x", EntryLine.debit(id(BANK_CASH), usd(1)))),
+        () ->
+            posting.post(
+                TestPrincipals.SYSTEM, command("x", EntryLine.debit(id(BANK_CASH), usd(1)))),
         LedgerErrorCode.TOO_FEW_ENTRIES);
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "x",
                     EntryLine.debit(id(BANK_CASH), usd(0)),
@@ -270,6 +286,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "x",
                     EntryLine.debit(AccountId.of(UUID.randomUUID()), usd(1)),
@@ -278,6 +295,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "x",
                     EntryLine.debit(other.account(BANK_CASH).id(), usd(1)),
@@ -286,6 +304,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "x",
                     EntryLine.debit(eurAccount.id(), usd(1)),
@@ -294,6 +313,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "x",
                     EntryLine.debit(id(BANK_CASH), usd(2)),
@@ -302,6 +322,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "x",
                     EntryLine.debit(id(BANK_CASH), usd(Long.MAX_VALUE)),
@@ -315,6 +336,7 @@ class PostingServiceIT extends SpringIntegrationTest {
   @Test
   void materializedSumsNearLongMaxOverflowIsRejected() {
     posting.post(
+        TestPrincipals.SYSTEM,
         command(
             "max",
             EntryLine.debit(id(BANK_CASH), usd(Long.MAX_VALUE)),
@@ -324,6 +346,7 @@ class PostingServiceIT extends SpringIntegrationTest {
     assertRejected(
         () ->
             posting.post(
+                TestPrincipals.SYSTEM,
                 command(
                     "one more",
                     EntryLine.debit(id(BANK_CASH), usd(1)),
@@ -343,6 +366,7 @@ class PostingServiceIT extends SpringIntegrationTest {
           unit.parse(code.equals("JPY") ? "1500" : code.equals("KWD") ? "1.005" : "12.34");
 
       posting.post(
+          TestPrincipals.SYSTEM,
           new PostingCommand(
               ledger.ledger().id(),
               "fund",

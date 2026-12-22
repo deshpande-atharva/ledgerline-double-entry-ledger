@@ -1,0 +1,4 @@
+ledgerline:
+  verification:
+    schedule:
+      enabled: false

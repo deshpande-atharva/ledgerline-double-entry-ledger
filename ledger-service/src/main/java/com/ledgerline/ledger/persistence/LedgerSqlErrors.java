@@ -2,7 +2,9 @@ package com.ledgerline.ledger.persistence;
 
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
+import java.sql.SQLException;
 import java.util.Optional;
+import java.util.Set;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
 
@@ -18,7 +20,20 @@ public final class LedgerSqlErrors {
   private static final String CHECK_VIOLATION = "23514";
   private static final String UNIQUE_VIOLATION = "23505";
 
+  /** Lock and serialization failures after which retrying the whole transaction can succeed. */
+  public static final Set<String> TRANSIENT_SQL_STATES = Set.of("40P01", "40001", "55P03");
+
   private LedgerSqlErrors() {}
+
+  /** The SQLSTATE of a transient database failure anywhere in the cause chain, if there is one. */
+  public static Optional<String> transientSqlState(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof SQLException sql && TRANSIENT_SQL_STATES.contains(sql.getSQLState())) {
+        return Optional.of(sql.getSQLState());
+      }
+    }
+    return Optional.empty();
+  }
 
   public static Optional<LedgerException> translate(RuntimeException e) {
     PSQLException psql = findCause(e);

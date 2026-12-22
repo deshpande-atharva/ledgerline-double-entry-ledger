@@ -4,6 +4,7 @@ import com.ledgerline.ledger.domain.AccountId;
 import com.ledgerline.ledger.domain.BalanceDrift;
 import com.ledgerline.ledger.domain.BalanceSums;
 import com.ledgerline.ledger.domain.EntryStatus;
+import com.ledgerline.ledger.domain.LedgerEntry;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.PostingPlan;
 import com.ledgerline.ledger.domain.TransactionId;
@@ -57,6 +58,26 @@ public class EntryRepository {
             + " VALUES (:id, :transactionId, :ledgerId, :accountId, :currency, :direction,"
             + " :amount, :status, :effectiveAt, :accountVersion)",
         params);
+  }
+
+  /**
+   * Up to {@code limit} entries of an account with a version greater than {@code afterVersion}, in
+   * version order. Versions of one account are assigned under its balance row lock, so a version
+   * never commits after a higher one: paging by version cannot skip entries that commit later.
+   */
+  public List<LedgerEntry> pageByAccount(AccountId accountId, long afterVersion, int limit) {
+    return jdbc.sql(
+            "SELECT transaction_id, account_id, direction, amount_minor, currency, status,"
+                + " account_version, effective_at"
+                + " FROM ledger.entries"
+                + " WHERE account_id = :accountId AND account_version > :afterVersion"
+                + " ORDER BY account_version"
+                + " LIMIT :limit")
+        .param("accountId", accountId.value())
+        .param("afterVersion", afterVersion)
+        .param("limit", limit)
+        .query(TransactionRepository::mapEntry)
+        .list();
   }
 
   /** Posted debit and credit sums of an account up to and including a balance version. */

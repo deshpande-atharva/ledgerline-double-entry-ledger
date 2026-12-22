@@ -1,0 +1,157 @@
+package com.ledgerline.api;
+
+import com.ledgerline.ledger.application.TransientPostingFailureException;
+import com.ledgerline.ledger.domain.LedgerErrorCode;
+import com.ledgerline.ledger.domain.LedgerException;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+/**
+ * Renders every error as RFC 9457 problem details with a stable {@code code} property. Ledger rule
+ * violations are 422; a ledger that does not exist (or is outside the key's scope) is 404.
+ */
+@RestControllerAdvice
+class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+  private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+  @ExceptionHandler(LedgerException.class)
+  ResponseEntity<Object> ledgerRule(LedgerException e, WebRequest request) {
+    HttpStatus status =
+        e.code() == LedgerErrorCode.LEDGER_NOT_FOUND
+            ? HttpStatus.NOT_FOUND
+            : HttpStatus.UNPROCESSABLE_CONTENT;
+    String detail =
+        e.code() == LedgerErrorCode.LEDGER_NOT_FOUND ? "ledger not found" : e.getMessage();
+    return problem(status, e.code().name(), detail, request, new HttpHeaders());
+  }
+
+  @ExceptionHandler(ApiException.class)
+  ResponseEntity<Object> api(ApiException e, WebRequest request) {
+    return problem(e.status(), e.code(), e.getMessage(), request, new HttpHeaders());
+  }
+
+  @ExceptionHandler(RequestValidationException.class)
+  ResponseEntity<Object> validation(RequestValidationException e, WebRequest request) {
+    ProblemDetail body =
+        ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "The request is invalid");
+    body.setProperty("code", "VALIDATION_FAILED");
+    body.setProperty("errors", e.errors());
+    return createResponseEntity(body, new HttpHeaders(), HttpStatus.BAD_REQUEST, request);
+  }
+
+  @ExceptionHandler(TransientPostingFailureException.class)
+  ResponseEntity<Object> transientFailure(TransientPostingFailureException e, WebRequest request) {
+    HttpHeaders headers = new HttpHeaders();
+    headers.set(HttpHeaders.RETRY_AFTER, "1");
+    return problem(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        "TRANSIENT_FAILURE",
+        "The posting could not acquire its locks after "
+            + e.attempts()
+            + " attempts (SQLSTATE "
+            + e.sqlState()
+            + "); retry with the same Idempotency-Key",
+        request,
+        headers);
+  }
+
+  @ExceptionHandler(Exception.class)
+  ResponseEntity<Object> unexpected(Exception e, WebRequest request) {
+    log.error("Unhandled exception while processing {}", request.getDescription(false), e);
+    return problem(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        "INTERNAL_ERROR",
+        "An unexpected error occurred",
+        request,
+        new HttpHeaders());
+  }
+
+  @Override
+  protected ResponseEntity<Object> handleExceptionInternal(
+      Exception ex, Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+    if (body instanceof ProblemDetail problem
+        && (problem.getProperties() == null || !problem.getProperties().containsKey("code"))) {
+      if (ex instanceof HttpMessageNotReadableException && RequestSizeLimitFilter.isTooLarge(ex)) {
+        return problem(
+            HttpStatus.CONTENT_TOO_LARGE,
+            "REQUEST_TOO_LARGE",
+            "The request body exceeds the size limit",
+            request,
+            headers);
+      }
+      problem.setProperty("code", codeFor(ex));
+      if (ex instanceof MethodArgumentNotValidException invalid) {
+        problem.setProperty(
+            "errors",
+            invalid.getBindingResult().getFieldErrors().stream()
+                .map(f ->
+                    Map.of("field", f.getField(), "message", String.valueOf(f.getDefaultMessage())))
+                .toList());
+      }
+      if (ex instanceof HttpMessageNotReadableException) {
+        problem.setDetail("The request body is not valid JSON for this operation");
+      }
+    }
+    return super.handleExceptionInternal(ex, body, headers, status, request);
+  }
+
+  private static String codeFor(Exception ex) {
+    return switch (ex) {
+      case HttpMessageNotReadableException e -> "MALFORMED_REQUEST";
+      case MethodArgumentNotValidException e -> "VALIDATION_FAILED";
+      case HandlerMethodValidationException e -> "VALIDATION_FAILED";
+      case TypeMismatchException e -> "INVALID_PARAMETER";
+      case ServletRequestBindingException e -> "MISSING_PARAMETER";
+      case NoResourceFoundException e -> "NOT_FOUND";
+      case HttpRequestMethodNotSupportedException e -> "METHOD_NOT_ALLOWED";
+      case HttpMediaTypeNotSupportedException e -> "UNSUPPORTED_MEDIA_TYPE";
+      case HttpMediaTypeNotAcceptableException e -> "NOT_ACCEPTABLE";
+      default -> "REQUEST_ERROR";
+    };
+  }
+
+  private ResponseEntity<Object> problem(
+      HttpStatus status, String code, String detail, WebRequest request, HttpHeaders headers) {
+    ProblemDetail body = ProblemDetail.forStatusAndDetail(status, detail);
+    body.setProperty("code", code);
+    return createResponseEntity(body, headers, status, request);
+  }
+
+  /** Field-level validation failures found outside Spring's argument binding. */
+  static final class RequestValidationException extends RuntimeException {
+
+    private static final long serialVersionUID = 1L;
+
+    private final transient List<Map<String, String>> errors;
+
+    RequestValidationException(List<Map<String, String>> errors) {
+      super("validation failed");
+      this.errors = List.copyOf(errors);
+    }
+
+    List<Map<String, String>> errors() {
+      return errors;
+    }
+  }
+}

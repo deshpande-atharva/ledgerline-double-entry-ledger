@@ -1,0 +1,184 @@
+package com.ledgerline.verification;
+
+import com.ledgerline.ledger.application.LedgerConsistencyReader;
+import com.ledgerline.ledger.application.LedgerQueryService;
+import com.ledgerline.ledger.domain.AccountState;
+import com.ledgerline.ledger.domain.EntryTotals;
+import com.ledgerline.ledger.domain.LedgerErrorCode;
+import com.ledgerline.ledger.domain.LedgerException;
+import com.ledgerline.ledger.domain.LedgerId;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Re-checks a ledger's invariants independently of the posting path. All checks of one run read
+ * from a single READ ONLY, REPEATABLE READ transaction, so they describe one consistent point in
+ * time even while postings continue: a balance row and the entries it summarises are never read at
+ * different moments.
+ */
+@Service
+public class VerificationService {
+
+  static final int MAX_VIOLATIONS_PER_CHECK = 100;
+
+  private record Snapshot(
+      String isolation,
+      long transactions,
+      long entries,
+      long accounts,
+      List<Violation> violations) {}
+
+  private final LedgerConsistencyReader reader;
+  private final LedgerQueryService ledgers;
+  private final VerificationRunRepository runs;
+  private final TransactionTemplate snapshotTransaction;
+  private final Clock clock;
+  private final MeterRegistry registry;
+  private final Counter violationCounter;
+  private final Map<UUID, AtomicInteger> violationGauges = new ConcurrentHashMap<>();
+
+  VerificationService(
+      LedgerConsistencyReader reader,
+      LedgerQueryService ledgers,
+      VerificationRunRepository runs,
+      PlatformTransactionManager transactionManager,
+      Clock clock,
+      MeterRegistry registry) {
+    this.reader = reader;
+    this.ledgers = ledgers;
+    this.runs = runs;
+    this.clock = clock;
+    this.registry = registry;
+    this.snapshotTransaction = new TransactionTemplate(transactionManager);
+    this.snapshotTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+    this.snapshotTransaction.setReadOnly(true);
+    this.violationCounter =
+        Counter.builder("ledger.verification.violations")
+            .description("Invariant violations found by verification runs")
+            .register(registry);
+  }
+
+  /** Verifies one ledger, records the run and returns it. */
+  public VerificationRun run(LedgerId ledgerId, VerificationRun.Trigger trigger, UUID requestedBy) {
+    if (ledgers.ledger(ledgerId).isEmpty()) {
+      throw new LedgerException(
+          LedgerErrorCode.LEDGER_NOT_FOUND, "ledger " + ledgerId + " does not exist");
+    }
+    Timer.Sample sample = Timer.start(registry);
+    Instant startedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    Snapshot snapshot = snapshotTransaction.execute(status -> check(ledgerId));
+    Instant finishedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    VerificationRun run =
+        new VerificationRun(
+            UUID.randomUUID(),
+            ledgerId.value(),
+            trigger,
+            Optional.ofNullable(requestedBy),
+            startedAt,
+            finishedAt,
+            snapshot.violations().isEmpty()
+                ? VerificationRun.Status.PASSED
+                : VerificationRun.Status.FAILED,
+            snapshot.isolation(),
+            snapshot.transactions(),
+            snapshot.entries(),
+            snapshot.accounts(),
+            snapshot.violations());
+    runs.insert(run);
+    violationCounter.increment(run.violations().size());
+    gauge(ledgerId.value()).set(run.violations().size());
+    sample.stop(
+        Timer.builder("ledger.verification.duration")
+            .description("Duration of verification runs")
+            .tag("status", run.status().name().toLowerCase())
+            .register(registry));
+    return run;
+  }
+
+  public Optional<VerificationRun> find(UUID runId) {
+    return runs.find(runId);
+  }
+
+  private Snapshot check(LedgerId ledgerId) {
+    String isolation = reader.isolationLevel();
+    List<AccountState> states = reader.accountStates(ledgerId);
+    List<EntryTotals> totals = reader.entryTotals(ledgerId);
+    long transactions = reader.transactionCount(ledgerId);
+    List<Violation> violations = new ArrayList<>();
+    add(
+        violations,
+        InvariantChecks.trialBalance("posted_trial_balance", reader.postedNetByCurrency(ledgerId)));
+    add(
+        violations,
+        InvariantChecks.trialBalance(
+            "pending_trial_balance", reader.pendingNetByCurrency(ledgerId)));
+    add(violations, InvariantChecks.materializedBalances(states, totals));
+    add(violations, InvariantChecks.noNegativeAvailable(states));
+    add(
+        violations,
+        reader.transactionIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK).stream()
+            .map(i ->
+                new Violation(
+                    "INV-01",
+                    "transaction_balanced",
+                    Map.of("transactionId", i.transactionId().toString(), "reason", i.reason())))
+            .toList());
+    add(
+        violations,
+        reader.idempotencyKeyIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK).stream()
+            .map(i ->
+                new Violation(
+                    "INV-05",
+                    "idempotency_key_reference",
+                    Map.of(
+                        "apiKeyId", i.apiKeyId().toString(),
+                        "idempotencyKey", i.idempotencyKey(),
+                        "reason", i.reason())))
+            .toList());
+    add(
+        violations,
+        reader.unattributedPostedTransactions(ledgerId, MAX_VIOLATIONS_PER_CHECK).stream()
+            .map(id ->
+                new Violation(
+                    "INV-15", "transaction_attributed", Map.of("transactionId", id.toString())))
+            .toList());
+    long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
+    return new Snapshot(isolation, transactions, entries, states.size(), violations);
+  }
+
+  private static void add(List<Violation> all, List<Violation> found) {
+    all.addAll(
+        found.size() > MAX_VIOLATIONS_PER_CHECK
+            ? found.subList(0, MAX_VIOLATIONS_PER_CHECK)
+            : found);
+  }
+
+  private AtomicInteger gauge(UUID ledgerId) {
+    return violationGauges.computeIfAbsent(
+        ledgerId,
+        id -> {
+          AtomicInteger value = new AtomicInteger();
+          Gauge.builder("ledger.invariant.violations", value, AtomicInteger::get)
+              .description("Violations found by the most recent verification run of a ledger")
+              .tag("ledger", id.toString())
+              .register(registry);
+          return value;
+        });
+  }
+}
