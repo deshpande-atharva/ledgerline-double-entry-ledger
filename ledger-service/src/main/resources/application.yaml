@@ -8,6 +8,14 @@ spring:
     hikari:
       pool-name: ledgerline-app
       schema: ledger
+      # Session defaults for every application connection, sent as startup parameters. They bound
+      # every lock wait, statement and idle transaction; code paths may tighten or relax them with
+      # SET LOCAL. Flyway uses its own connection as the owner role and is not affected.
+      data-source-properties:
+        options: >-
+          -c lock_timeout=${ledgerline.database.lock-timeout}
+          -c statement_timeout=${ledgerline.database.statement-timeout}
+          -c idle_in_transaction_session_timeout=${ledgerline.database.idle-in-transaction-timeout}
   flyway:
     user: ${LEDGERLINE_OWNER_USER:ledgerline_owner}
     password: ${LEDGERLINE_OWNER_PASSWORD}
@@ -36,6 +44,10 @@ springdoc:
   writer-with-order-by-keys: true
 
 ledgerline:
+  database:
+    lock-timeout: 5s
+    statement-timeout: 30s
+    idle-in-transaction-timeout: 60s
   api:
     max-request-bytes: 65536
   posting:

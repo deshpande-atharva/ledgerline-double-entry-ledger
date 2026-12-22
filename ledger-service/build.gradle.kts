@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     java
     `jvm-test-suite`
@@ -48,6 +50,9 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     workingDir = rootProject.layout.projectDirectory.asFile
 }
 
+val testMethodTimeout = providers.gradleProperty("testMethodTimeout").getOrElse("5m")
+val studyMethodTimeout = providers.gradleProperty("studyMethodTimeout").getOrElse("30m")
+
 val openApiSpec = rootProject.layout.projectDirectory.file("docs/api/openapi.yaml").asFile
 val updateOpenApiSpec = providers.gradleProperty("updateOpenApiSpec").getOrElse("false")
 
@@ -64,6 +69,8 @@ testing {
             }
             targets.all {
                 testTask.configure {
+                    timeout = Duration.ofMinutes(15)
+                    systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
                     systemProperty("ledgerline.compose.file", composeFile)
                     inputs.file(composeFile)
@@ -87,6 +94,8 @@ testing {
                 testTask.configure {
                     shouldRunAfter(tasks.named("test"))
                     useJUnitPlatform { excludeTags("study") }
+                    timeout = Duration.ofMinutes(45)
+                    systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
                     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
                     systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
@@ -108,6 +117,8 @@ tasks.register<Test>("concurrencyStudy") {
     testClassesDirs = integrationTestSources.get().output.classesDirs
     classpath = integrationTestSources.get().runtimeClasspath
     useJUnitPlatform { includeTags("study") }
+    timeout = Duration.ofMinutes(120)
+    systemProperty("junit.jupiter.execution.timeout.default", studyMethodTimeout)
     shouldRunAfter(tasks.named("integrationTest"))
     systemProperty("ledgerline.postgres.image", postgresImage)
     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
