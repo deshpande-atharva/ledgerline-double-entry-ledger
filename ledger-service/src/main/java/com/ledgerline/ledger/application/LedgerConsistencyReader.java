@@ -85,4 +85,8 @@ public class LedgerConsistencyReader {
   public List<ConsistencyIssue> closingBalanceIssues(LedgerId ledgerId, int limit) {
     return queries.closingBalanceIssues(ledgerId, limit);
   }
+
+  public List<ConsistencyIssue> fxConversionIssues(LedgerId ledgerId, int limit) {
+    return queries.fxConversionIssues(ledgerId, limit);
+  }
 }

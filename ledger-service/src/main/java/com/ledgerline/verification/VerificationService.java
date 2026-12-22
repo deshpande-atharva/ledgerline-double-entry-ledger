@@ -186,6 +186,12 @@ public class VerificationService {
             "INV-12",
             "closing_balances_match_entries",
             reader.closingBalanceIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-13",
+            "fx_conversion_consistent",
+            reader.fxConversionIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
     return new Snapshot(isolation, transactions, entries, states.size(), violations);
   }

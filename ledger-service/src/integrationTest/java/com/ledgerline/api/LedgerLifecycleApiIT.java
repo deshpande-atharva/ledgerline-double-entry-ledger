@@ -184,6 +184,29 @@ class LedgerLifecycleApiIT extends ApiIntegrationTest {
     }
 
     @Test
+    void idempotencyKeysOfEveryHoldOperationVerifyClean() {
+      String released = holdId(authorize("1.00"));
+      String captured = holdId(authorize("2.00"));
+      assertThat(
+              idempotent("/v1/holds/" + released + "/release", UUID.randomUUID().toString(), null)
+                  .status())
+          .isEqualTo(200);
+      assertThat(
+              idempotent(
+                      "/v1/holds/" + captured + "/capture",
+                      UUID.randomUUID().toString(),
+                      "{\"amount\":{\"amount\":\"1.50\",\"currency\":\"USD\"}}")
+                  .status())
+          .isEqualTo(200);
+
+      Response run = post("/v1/ledgers/" + usd.ledgerId() + "/verification-runs", token, null);
+
+      assertThat(run.status()).isEqualTo(201);
+      assertThat(run.json().path("violations")).as(run.text()).isEmpty();
+      assertThat(run.json().path("status").asString()).isEqualTo("PASSED");
+    }
+
+    @Test
     void releaseWithAndWithoutABody() {
       String first = holdId(authorize("1.00"));
       String second = holdId(authorize("1.00"));

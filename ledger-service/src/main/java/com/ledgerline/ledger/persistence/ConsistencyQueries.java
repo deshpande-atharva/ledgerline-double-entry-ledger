@@ -156,17 +156,25 @@ public class ConsistencyQueries {
 
   public List<IdempotencyKeyIssue> idempotencyKeyIssues(LedgerId ledgerId, int limit) {
     return jdbc.sql(
-            "SELECT k.api_key_id, k.idempotency_key, CASE"
+            "SELECT api_key_id, idempotency_key, reason FROM ("
+                + " SELECT k.api_key_id, k.idempotency_key, k.created_at, CASE"
                 + "   WHEN k.completed_at IS NULL THEN 'INCOMPLETE'"
+                + "   WHEN k.operation = 'RELEASE_HOLD' THEN CASE"
+                + "     WHEN h.id IS NULL THEN 'HOLD_MISSING'"
+                + "     WHEN h.ledger_id <> k.ledger_id THEN 'LEDGER_MISMATCH'"
+                + "     WHEN h.closed_by_api_key_id IS DISTINCT FROM k.api_key_id"
+                + "       THEN 'PRINCIPAL_MISMATCH'"
+                + "     END"
                 + "   WHEN t.id IS NULL THEN 'TRANSACTION_MISSING'"
                 + "   WHEN t.ledger_id <> k.ledger_id THEN 'LEDGER_MISMATCH'"
-                + "   ELSE 'PRINCIPAL_MISMATCH' END AS reason"
+                + "   WHEN t.created_by_api_key_id <> k.api_key_id THEN 'PRINCIPAL_MISMATCH'"
+                + "   END AS reason"
                 + " FROM ledger.idempotency_keys k"
                 + " LEFT JOIN ledger.ledger_transactions t ON t.id = k.transaction_id"
-                + " WHERE k.ledger_id = :ledgerId"
-                + "   AND (k.completed_at IS NULL OR t.id IS NULL OR t.ledger_id <> k.ledger_id"
-                + "     OR t.created_by_api_key_id <> k.api_key_id)"
-                + " ORDER BY k.created_at LIMIT :limit")
+                + " LEFT JOIN ledger.holds h ON k.resource_type = 'HOLD' AND h.id = k.resource_id"
+                + " WHERE k.ledger_id = :ledgerId) checked"
+                + " WHERE reason IS NOT NULL"
+                + " ORDER BY created_at LIMIT :limit")
         .param("ledgerId", ledgerId.value())
         .param("limit", limit)
         .query((rs, n) ->
@@ -356,6 +364,72 @@ public class ConsistencyQueries {
                     "PD=" + rs.getLong("stored_debits") + " PC=" + rs.getLong("stored_credits"),
                     "fromEntries",
                     "PD=" + rs.getLong("debits") + " PC=" + rs.getLong("credits"))))
+        .list();
+  }
+
+  /**
+   * INV-13: FX_CONVERSION transactions and their conversion records, checked independently of the
+   * database trigger: one record per conversion transaction and none for other kinds, an FX
+   * position account for both currencies, four posted legs matching the record, the exact unrounded
+   * product, the residual, and HALF_EVEN rounding (ties computed as twice the rounded half).
+   */
+  public List<ConsistencyIssue> fxConversionIssues(LedgerId ledgerId, int limit) {
+    return jdbc.sql(
+            "SELECT transaction_id, conversion_id, reason FROM ("
+                + " SELECT t.id AS transaction_id, c.id AS conversion_id, CASE"
+                + "   WHEN t.kind <> 'FX_CONVERSION' THEN 'RECORD_FOR_OTHER_KIND'"
+                + "   WHEN c.id IS NULL THEN 'RECORD_MISSING'"
+                + "   WHEN NOT EXISTS (SELECT 1 FROM ledger.accounts a WHERE a.ledger_id = c.ledger_id"
+                + "       AND a.currency = c.source_currency AND a.system_role = 'FX_POSITION')"
+                + "     OR NOT EXISTS (SELECT 1 FROM ledger.accounts a WHERE a.ledger_id = c.ledger_id"
+                + "       AND a.currency = c.target_currency AND a.system_role = 'FX_POSITION')"
+                + "     THEN 'POSITION_ACCOUNT_MISSING'"
+                + "   WHEN t.status <> 'POSTED' OR legs.total <> 4 OR legs.source_debit <> 1"
+                + "     OR legs.source_position <> 1 OR legs.target_position <> 1"
+                + "     OR legs.target_credit <> 1 THEN 'LEGS_MISMATCH'"
+                + "   WHEN c.unrounded_target_minor <> c.source_amount_minor * c.rate"
+                + "     * power(10::numeric, tc.minor_unit_exponent - sc.minor_unit_exponent)"
+                + "     THEN 'UNROUNDED_MISMATCH'"
+                + "   WHEN c.target_amount_minor + c.residual_minor <> c.unrounded_target_minor"
+                + "     OR abs(c.residual_minor) > 0.5 THEN 'RESIDUAL_MISMATCH'"
+                + "   WHEN c.target_amount_minor <> CASE"
+                + "     WHEN c.unrounded_target_minor - floor(c.unrounded_target_minor) = 0.5"
+                + "       THEN 2 * round(c.unrounded_target_minor / 2)"
+                + "     ELSE round(c.unrounded_target_minor) END THEN 'NOT_HALF_EVEN'"
+                + "   END AS reason"
+                + " FROM ledger.ledger_transactions t"
+                + " LEFT JOIN ledger.fx_conversions c ON c.transaction_id = t.id"
+                + " LEFT JOIN ledger.currencies sc ON sc.code = c.source_currency"
+                + " LEFT JOIN ledger.currencies tc ON tc.code = c.target_currency"
+                + " LEFT JOIN LATERAL ("
+                + "   SELECT count(*) AS total,"
+                + "     count(*) FILTER (WHERE e.status = 'POSTED'"
+                + "       AND e.account_id = c.source_account_id AND e.direction = 'DEBIT'"
+                + "       AND e.amount_minor = c.source_amount_minor) AS source_debit,"
+                + "     count(*) FILTER (WHERE e.status = 'POSTED' AND a.system_role = 'FX_POSITION'"
+                + "       AND e.currency = c.source_currency AND e.direction = 'CREDIT'"
+                + "       AND e.amount_minor = c.source_amount_minor) AS source_position,"
+                + "     count(*) FILTER (WHERE e.status = 'POSTED' AND a.system_role = 'FX_POSITION'"
+                + "       AND e.currency = c.target_currency AND e.direction = 'DEBIT'"
+                + "       AND e.amount_minor = c.target_amount_minor) AS target_position,"
+                + "     count(*) FILTER (WHERE e.status = 'POSTED'"
+                + "       AND e.account_id = c.target_account_id AND e.direction = 'CREDIT'"
+                + "       AND e.amount_minor = c.target_amount_minor) AS target_credit"
+                + "   FROM ledger.entries e JOIN ledger.accounts a ON a.id = e.account_id"
+                + "   WHERE e.transaction_id = t.id) legs ON true"
+                + " WHERE t.ledger_id = :ledgerId"
+                + "   AND (t.kind = 'FX_CONVERSION' OR c.id IS NOT NULL)) checked"
+                + " WHERE reason IS NOT NULL ORDER BY transaction_id LIMIT :limit")
+        .param("ledgerId", ledgerId.value())
+        .param("limit", limit)
+        .query((rs, n) -> {
+          Map<String, String> subject = new java.util.TreeMap<>();
+          subject.put("transactionId", rs.getString("transaction_id"));
+          if (rs.getString("conversion_id") != null) {
+            subject.put("conversionId", rs.getString("conversion_id"));
+          }
+          return new ConsistencyIssue(rs.getString("reason"), subject);
+        })
         .list();
   }
 }
