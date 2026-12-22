@@ -3,6 +3,8 @@ package com.ledgerline.ledger.domain;
 import com.ledgerline.shared.money.AmountOverflowException;
 import com.ledgerline.shared.money.CurrencyCode;
 import com.ledgerline.shared.money.MoneyMath;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -117,5 +119,75 @@ public final class PostingRules {
       throw new LedgerException(LedgerErrorCode.AMOUNT_OVERFLOW, e.getMessage(), e);
     }
     return new PostingPlan(entries, updated);
+  }
+
+  /**
+   * Applies discarded pending entries to the current balances of their accounts. Each discarded
+   * entry increments its account's balance version once, like an appended entry does, so the
+   * version keeps counting every change to the balance row; no new entry, and so no entry version,
+   * is created. Discarding never lowers an available balance: a discarded pending entry against the
+   * account was already subtracted from it, and one in its favour was never added.
+   */
+  public static Map<AccountId, AccountBalance> planDiscard(
+      List<DiscardedEntry> discarded,
+      Map<AccountId, Account> accounts,
+      Map<AccountId, AccountBalance> current) {
+    Map<AccountId, AccountBalance> updated = new LinkedHashMap<>();
+    for (DiscardedEntry entry : discarded) {
+      AccountBalance before =
+          updated.getOrDefault(entry.accountId(), current.get(entry.accountId()));
+      if (before == null) {
+        throw new IllegalStateException("No current balance for account " + entry.accountId());
+      }
+      updated.put(
+          entry.accountId(),
+          new AccountBalance(
+              entry.accountId(),
+              before.sums().discard(entry.direction(), entry.amountMinor()),
+              MoneyMath.add(before.version(), 1)));
+    }
+    for (AccountBalance after : updated.values()) {
+      Account account = accounts.get(after.accountId());
+      NormalBalance side = account.normalBalance();
+      long availableBefore = current.get(after.accountId()).sums().balances(side).available();
+      long availableAfter = after.sums().balances(side).available();
+      if (availableAfter < availableBefore) {
+        throw new IllegalStateException(
+            "Discard lowered the available balance of account " + account.id());
+      }
+    }
+    return updated;
+  }
+
+  /**
+   * Checks the kind-specific fields of a command posted directly: only standard and adjustment
+   * transactions may be posted this way, an adjustment needs a reason, and only an adjustment may
+   * carry a reason or reference the transaction it corrects.
+   */
+  public static void validateDirectPosting(PostingCommand command) {
+    if (!command.kind().directlyPostable()) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_KIND_NOT_ALLOWED,
+          command.kind() + " transactions are created by their own operation");
+    }
+    if (command.kind() == TransactionKind.ADJUSTMENT) {
+      if (command.reason() == null || command.reason().isBlank()) {
+        throw new LedgerException(
+            LedgerErrorCode.ADJUSTMENT_REASON_REQUIRED, "an adjustment requires a reason");
+      }
+    } else if (command.reason() != null || command.adjustsTransactionId() != null) {
+      throw new LedgerException(
+          LedgerErrorCode.INVALID_TRANSACTION_LINK,
+          "only an adjustment may carry a reason or reference an adjusted transaction");
+    }
+  }
+
+  /** Rejects effective times further ahead of {@code now} than {@code tolerance}. */
+  public static void requireNotInFuture(Instant effectiveAt, Instant now, Duration tolerance) {
+    if (effectiveAt.isAfter(now.plus(tolerance))) {
+      throw new LedgerException(
+          LedgerErrorCode.EFFECTIVE_AT_IN_FUTURE,
+          "effectiveAt %s is more than %s in the future".formatted(effectiveAt, tolerance));
+    }
   }
 }

@@ -66,7 +66,7 @@ class LedgerSetupServiceIT extends SpringIntegrationTest {
 
     assertRejected(
         () -> setup.openAccount(chart.ledger().id(), duplicate),
-        LedgerErrorCode.ACCOUNT_CODE_TAKEN);
+        LedgerErrorCode.DUPLICATE_ACCOUNT_CODE);
     assertThat(accounts.findByLedger(chart.ledger().id())).hasSize(chart.accountsByCode().size());
   }
 

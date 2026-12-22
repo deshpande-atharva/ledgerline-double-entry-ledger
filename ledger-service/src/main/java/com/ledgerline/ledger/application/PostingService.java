@@ -3,11 +3,13 @@ package com.ledgerline.ledger.application;
 import com.ledgerline.ledger.domain.Account;
 import com.ledgerline.ledger.domain.AccountBalance;
 import com.ledgerline.ledger.domain.AccountId;
+import com.ledgerline.ledger.domain.AccountingPeriod;
 import com.ledgerline.ledger.domain.BalanceSnapshot;
 import com.ledgerline.ledger.domain.EntryLine;
 import com.ledgerline.ledger.domain.EntryStatus;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
+import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.PostingCommand;
 import com.ledgerline.ledger.domain.PostingPlan;
 import com.ledgerline.ledger.domain.PostingResult;
@@ -20,10 +22,12 @@ import com.ledgerline.ledger.persistence.AccountRepository;
 import com.ledgerline.ledger.persistence.EntryRepository;
 import com.ledgerline.ledger.persistence.LedgerRepository;
 import com.ledgerline.ledger.persistence.LedgerSqlErrors;
+import com.ledgerline.ledger.persistence.PeriodRepository;
 import com.ledgerline.ledger.persistence.TransactionRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
@@ -31,12 +35,17 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Posts balanced transactions and maintains materialized account balances. */
+/**
+ * Posts balanced transactions and maintains materialized account balances. Locks are taken in the
+ * global order: the covering accounting period (FOR SHARE), then balance rows in ascending account
+ * id. Callers that claim an idempotency key or lock a hold do so before calling in.
+ */
 @Service
 public class PostingService {
 
@@ -45,7 +54,9 @@ public class PostingService {
   private final AccountBalanceRepository balances;
   private final TransactionRepository transactions;
   private final EntryRepository entries;
+  private final PeriodRepository periods;
   private final Clock clock;
+  private final Duration futureTolerance;
   private final Timer lockWait;
 
   PostingService(
@@ -54,14 +65,18 @@ public class PostingService {
       AccountBalanceRepository balances,
       TransactionRepository transactions,
       EntryRepository entries,
+      PeriodRepository periods,
       Clock clock,
-      MeterRegistry meterRegistry) {
+      MeterRegistry meterRegistry,
+      @Value("${ledgerline.posting.future-effective-tolerance:5m}") Duration futureTolerance) {
     this.ledgers = ledgers;
     this.accounts = accounts;
     this.balances = balances;
     this.transactions = transactions;
     this.entries = entries;
+    this.periods = periods;
     this.clock = clock;
+    this.futureTolerance = futureTolerance;
     this.lockWait =
         Timer.builder("ledger.posting.lock.wait")
             .description("Time spent acquiring the balance row locks of a posting")
@@ -69,24 +84,41 @@ public class PostingService {
   }
 
   /**
-   * Validates and posts a transaction atomically: locks the balance rows of every affected account,
-   * rejects the posting if a no-negative account would go below zero, appends the transaction and
-   * its entries, and updates the materialized balances. The transaction is attributed to {@code
-   * principal}.
+   * Validates and posts a standard or adjustment transaction atomically: locks the covering open
+   * period and the balance rows of every affected account, rejects the posting if a no-negative
+   * account would go below zero, appends the transaction and its entries, and updates the
+   * materialized balances. The transaction is attributed to {@code principal}.
    *
    * @throws LedgerException if the command violates a ledger rule
    */
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public PostingResult post(PrincipalId principal, PostingCommand command) {
     Objects.requireNonNull(principal, "principal");
+    PostingRules.validateDirectPosting(command);
+    return record(principal, command, TransactionStatus.POSTED, null);
+  }
+
+  /**
+   * Records a transaction of any kind with entries of the given status (POSTED, or PENDING for a
+   * hold authorization). For use by the hold and reversal services inside their transactions.
+   */
+  PostingResult record(
+      PrincipalId principal,
+      PostingCommand command,
+      TransactionStatus status,
+      TransactionId reverses) {
     try {
-      return doPost(principal, command);
+      return doRecord(principal, command, status, reverses);
     } catch (DataAccessException e) {
       throw LedgerSqlErrors.translate(e).orElseThrow(() -> e);
     }
   }
 
-  private PostingResult doPost(PrincipalId principal, PostingCommand command) {
+  private PostingResult doRecord(
+      PrincipalId principal,
+      PostingCommand command,
+      TransactionStatus status,
+      TransactionId reverses) {
     if (ledgers.find(command.ledgerId()).isEmpty()) {
       throw new LedgerException(
           LedgerErrorCode.LEDGER_NOT_FOUND, "ledger " + command.ledgerId() + " does not exist");
@@ -97,26 +129,36 @@ public class PostingService {
     }
     Map<AccountId, Account> found = accounts.findAll(accountIds);
     PostingRules.validate(command, found);
+    command.adjustsTransaction().ifPresent(adjusted -> requireInLedger(adjusted, command));
+
+    Instant now = clock.instant();
+    Instant effectiveAt = command.effectiveAtIfSet().orElse(now).truncatedTo(ChronoUnit.MICROS);
+    PostingRules.requireNotInFuture(effectiveAt, now, futureTolerance);
+    lockOpenPeriod(command.ledgerId(), effectiveAt);
 
     Map<AccountId, AccountBalance> locked =
         lockWait.record(() -> balances.lockForUpdate(accountIds));
-    PostingPlan plan = PostingRules.plan(command, found, locked, EntryStatus.POSTED);
+    EntryStatus entryStatus =
+        status == TransactionStatus.PENDING ? EntryStatus.PENDING : EntryStatus.POSTED;
+    PostingPlan plan = PostingRules.plan(command, found, locked, entryStatus);
 
-    Instant effectiveAt =
-        command.effectiveAtIfSet().orElseGet(clock::instant).truncatedTo(ChronoUnit.MICROS);
     TransactionId transactionId = TransactionId.random();
     long bookingSeq =
         transactions.insert(
-            transactionId,
-            command.ledgerId(),
-            TransactionStatus.POSTED,
-            command.description(),
-            effectiveAt,
-            principal,
-            command.externalReference(),
-            command.metadataJson());
-    entries.insertAll(
-        transactionId, command.ledgerId(), effectiveAt, EntryStatus.POSTED, plan.entries());
+            new TransactionRepository.NewTransaction(
+                transactionId,
+                command.ledgerId(),
+                status,
+                command.kind(),
+                command.description(),
+                effectiveAt,
+                principal,
+                command.externalReference(),
+                command.metadataJson(),
+                reverses,
+                command.adjustsTransactionId(),
+                command.reason()));
+    entries.insertAll(transactionId, command.ledgerId(), effectiveAt, entryStatus, plan.entries());
     balances.updateAll(plan.newBalances().values(), locked);
     transactions.checkDeferredConstraints();
 
@@ -126,5 +168,33 @@ public class PostingService {
         .forEach(
             id -> snapshots.put(id, BalanceSnapshot.of(found.get(id), plan.newBalances().get(id))));
     return new PostingResult(transactionId, bookingSeq, effectiveAt, snapshots);
+  }
+
+  /**
+   * Locks the open period covering {@code effectiveAt} FOR SHARE. The insert trigger takes the same
+   * lock as a backstop; taking it here first gives a clean error and keeps the period ahead of the
+   * balance rows in the lock order.
+   */
+  void lockOpenPeriod(LedgerId ledgerId, Instant effectiveAt) {
+    AccountingPeriod period =
+        periods
+            .lockCoveringForShare(ledgerId, effectiveAt)
+            .orElseThrow(() ->
+                new LedgerException(
+                    LedgerErrorCode.PERIOD_NOT_FOUND,
+                    "no accounting period of ledger " + ledgerId + " covers " + effectiveAt));
+    if (!period.open()) {
+      throw new LedgerException(
+          LedgerErrorCode.PERIOD_CLOSED,
+          "the accounting period covering " + effectiveAt + " is closed");
+    }
+  }
+
+  private void requireInLedger(TransactionId adjusted, PostingCommand command) {
+    if (!transactions.ledgerOf(adjusted).map(command.ledgerId()::equals).orElse(false)) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_NOT_FOUND,
+          "adjusted transaction " + adjusted + " does not exist in this ledger");
+    }
   }
 }

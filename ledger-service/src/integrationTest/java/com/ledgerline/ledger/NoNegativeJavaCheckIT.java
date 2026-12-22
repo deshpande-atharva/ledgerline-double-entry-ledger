@@ -96,8 +96,7 @@ class NoNegativeJavaCheckIT extends SpringIntegrationTest {
       assertThat(cause).isNotInstanceOfAny(SQLException.class, DataAccessException.class);
     }
     verify(balanceRepository).lockForUpdate(anyCollection());
-    verify(transactionRepository, never())
-        .insert(any(), any(), any(), any(), any(), any(), any(), any());
+    verify(transactionRepository, never()).insert(any());
     verify(entryRepository, never()).insertAll(any(), any(), any(), any(), anyList());
     verify(balanceRepository, never()).updateAll(anyCollection(), anyMap());
     assertThat(probe.capture(chart.ledger().id())).isEqualTo(before);

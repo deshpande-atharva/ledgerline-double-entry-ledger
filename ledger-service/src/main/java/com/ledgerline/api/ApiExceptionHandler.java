@@ -3,8 +3,10 @@ package com.ledgerline.api;
 import com.ledgerline.ledger.application.TransientPostingFailureException;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -28,22 +30,36 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Renders every error as RFC 9457 problem details with a stable {@code code} property. Ledger rule
- * violations are 422; a ledger that does not exist (or is outside the key's scope) is 404.
+ * violations are 422, or 409 when they conflict with a resource's current state; a ledger that does
+ * not exist (or is outside the key's scope) is 404.
  */
 @RestControllerAdvice
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
   private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+  /** Rule violations that conflict with the current state of a resource rather than the request. */
+  private static final Set<LedgerErrorCode> CONFLICTS =
+      EnumSet.of(
+          LedgerErrorCode.DUPLICATE_ACCOUNT_CODE,
+          LedgerErrorCode.PERIOD_OVERLAP,
+          LedgerErrorCode.PERIOD_BEFORE_CLOSED_PERIOD,
+          LedgerErrorCode.PERIOD_ALREADY_CLOSED,
+          LedgerErrorCode.PERIOD_CLOSE_OUT_OF_ORDER,
+          LedgerErrorCode.PERIOD_NOT_ENDED,
+          LedgerErrorCode.HOLD_NOT_AUTHORIZED,
+          LedgerErrorCode.HOLD_EXPIRED,
+          LedgerErrorCode.TRANSACTION_ALREADY_REVERSED);
+
   @ExceptionHandler(LedgerException.class)
   ResponseEntity<Object> ledgerRule(LedgerException e, WebRequest request) {
+    if (e.code() == LedgerErrorCode.LEDGER_NOT_FOUND) {
+      return problem(
+          HttpStatus.NOT_FOUND, e.code().name(), "ledger not found", request, new HttpHeaders());
+    }
     HttpStatus status =
-        e.code() == LedgerErrorCode.LEDGER_NOT_FOUND
-            ? HttpStatus.NOT_FOUND
-            : HttpStatus.UNPROCESSABLE_CONTENT;
-    String detail =
-        e.code() == LedgerErrorCode.LEDGER_NOT_FOUND ? "ledger not found" : e.getMessage();
-    return problem(status, e.code().name(), detail, request, new HttpHeaders());
+        CONFLICTS.contains(e.code()) ? HttpStatus.CONFLICT : HttpStatus.UNPROCESSABLE_CONTENT;
+    return problem(status, e.code().name(), e.getMessage(), request, new HttpHeaders());
   }
 
   @ExceptionHandler(ApiException.class)
@@ -67,7 +83,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     return problem(
         HttpStatus.SERVICE_UNAVAILABLE,
         "TRANSIENT_FAILURE",
-        "The posting could not acquire its locks after "
+        "The operation could not acquire its locks after "
             + e.attempts()
             + " attempts (SQLSTATE "
             + e.sqlState()

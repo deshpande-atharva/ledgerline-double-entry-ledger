@@ -52,10 +52,20 @@ ledgerline:
     max-request-bytes: 65536
   posting:
     lock-timeout: 5s
+    future-effective-tolerance: 5m
     retry:
       max-attempts: 3
       initial-backoff: 25ms
+  holds:
+    max-expiry: 30d
+    expiry:
+      enabled: true
+      initial-delay: PT30S
+      interval: PT1M
+      batch-size: 100
+      max-batches-per-run: 50
   verification:
+    statement-timeout: 5m
     schedule:
       enabled: true
       initial-delay: PT1M

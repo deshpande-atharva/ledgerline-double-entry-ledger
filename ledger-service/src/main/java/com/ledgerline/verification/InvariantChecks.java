@@ -37,11 +37,11 @@ final class InvariantChecks {
     for (AccountState state : states) {
       EntryTotals fromEntries = byAccount.remove(state.accountId());
       BalanceSums expectedSums = fromEntries == null ? BalanceSums.ZERO : fromEntries.sums();
-      long expectedVersion = fromEntries == null ? 0 : fromEntries.entryCount();
+      long expectedVersion = fromEntries == null ? 0 : fromEntries.expectedVersion();
       long maxVersion = fromEntries == null ? 0 : fromEntries.maxVersion();
       if (!state.sums().equals(expectedSums)
           || state.version() != expectedVersion
-          || state.version() != maxVersion) {
+          || state.version() < maxVersion) {
         violations.add(
             new Violation(
                 "INV-03",
@@ -51,7 +51,7 @@ final class InvariantChecks {
                     "materialized", describe(state.sums()) + " version=" + state.version(),
                     "fromEntries",
                         describe(expectedSums)
-                            + " entries="
+                            + " expectedVersion="
                             + expectedVersion
                             + " maxVersion="
                             + maxVersion)));

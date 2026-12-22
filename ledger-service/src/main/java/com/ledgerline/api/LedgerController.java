@@ -3,6 +3,8 @@ package com.ledgerline.api;
 import com.ledgerline.ledger.application.BalanceService;
 import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.ledger.application.LedgerSetupService;
+import com.ledgerline.ledger.domain.Account;
+import com.ledgerline.ledger.domain.AccountSpec;
 import com.ledgerline.ledger.domain.LedgerChart;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.security.ApiKeyPrincipal;
@@ -85,6 +87,42 @@ class LedgerController {
                 .map(AccountResponse::of)
                 .toList());
     return ResponseEntity.created(URI.create("/v1/ledgers/" + body.id() + "/accounts")).body(body);
+  }
+
+  @Operation(
+      summary = "Open an account in a ledger",
+      description =
+          "Requires scope ledger:admin. The account code is unique per ledger: a second account"
+              + " with the same code is rejected with 409 DUPLICATE_ACCOUNT_CODE. Accounts are"
+              + " immutable once created.")
+  @ApiResponse(
+      responseCode = "201",
+      description = "Account created with a zero balance",
+      content =
+          @Content(
+              mediaType = MediaType.APPLICATION_JSON_VALUE,
+              schema = @Schema(implementation = AccountResponse.class)))
+  @PostMapping(
+      path = "/v1/ledgers/{ledgerId}/accounts",
+      consumes = MediaType.APPLICATION_JSON_VALUE,
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  ResponseEntity<AccountResponse> createAccount(
+      @PathVariable UUID ledgerId,
+      @Valid @RequestBody CreateAccountRequest request,
+      @AuthenticationPrincipal ApiKeyPrincipal principal) {
+    LedgerId id = resources.ledger(principal, ledgerId);
+    Account account =
+        setup.openAccount(
+            id,
+            new AccountSpec(
+                request.code(),
+                request.name(),
+                request.type(),
+                request.normalBalance(),
+                CurrencyCode.of(request.currency()),
+                request.allowNegative()));
+    return ResponseEntity.created(URI.create("/v1/accounts/" + account.id()))
+        .body(AccountResponse.of(account));
   }
 
   @Operation(summary = "List a ledger's accounts", description = "Requires scope ledger:read.")

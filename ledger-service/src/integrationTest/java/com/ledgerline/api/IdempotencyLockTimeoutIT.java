@@ -49,7 +49,8 @@ class IdempotencyLockTimeoutIT extends ApiIntegrationTest {
       try (PreparedStatement claim =
           holder.prepareStatement(
               "INSERT INTO ledger.idempotency_keys (api_key_id, idempotency_key, ledger_id,"
-                  + " request_fingerprint) VALUES (?, 'held-key', ?, decode(repeat('ab', 32), 'hex'))")) {
+                  + " operation, request_fingerprint) VALUES (?, 'held-key', ?,"
+                  + " 'POST_TRANSACTION', decode(repeat('ab', 32), 'hex'))")) {
         claim.setObject(1, key.keyId());
         claim.setObject(2, ledger.ledgerId());
         claim.executeUpdate();

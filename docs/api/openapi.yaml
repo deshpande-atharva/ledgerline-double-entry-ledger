@@ -56,6 +56,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -129,6 +135,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -200,6 +212,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -215,6 +233,247 @@ paths:
       summary: List an account's entries in account-version order
       tags:
       - Accounts
+  /v1/holds/{holdId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: get_3
+      parameters:
+      - in: path
+        name: holdId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HoldResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a hold
+      tags:
+      - Holds
+  /v1/holds/{holdId}/capture:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Captures up\
+        \ to the authorized amount, once: posts a separate HOLD_CAPTURE transaction,\
+        \ effective now, for the captured amount and archives the authorization; any\
+        \ remainder is released. A hold that is not AUTHORIZED is rejected with 409\
+        \ HOLD_NOT_AUTHORIZED, one past its expiry time with 409 HOLD_EXPIRED."
+      operationId: capture
+      parameters:
+      - in: path
+        name: holdId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaptureHoldRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HoldResponse"
+          description: "Hold captured, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the hold
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Capture a hold
+      tags:
+      - Holds
+  /v1/holds/{holdId}/release:
+    post:
+      description: Requires scope ledger:post and an Idempotency-Key. Archives the
+        authorization without posting anything; the source's available balance is
+        restored. The body may be omitted. A hold that is not AUTHORIZED is rejected
+        with 409 HOLD_NOT_AUTHORIZED.
+      operationId: release
+      parameters:
+      - in: path
+        name: holdId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseHoldRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HoldResponse"
+          description: "Hold released, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the hold
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Release a hold
+      tags:
+      - Holds
   /v1/ledgers:
     post:
       description: Requires scope ledger:admin. Keys restricted to a ledger cannot
@@ -257,6 +516,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -314,6 +579,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -329,14 +600,310 @@ paths:
       summary: List a ledger's accounts
       tags:
       - Ledgers
+    post:
+      description: "Requires scope ledger:admin. The account code is unique per ledger:\
+        \ a second account with the same code is rejected with 409 DUPLICATE_ACCOUNT_CODE.\
+        \ Accounts are immutable once created."
+      operationId: createAccount
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAccountRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountResponse"
+          description: Account created with a zero balance
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Open an account in a ledger
+      tags:
+      - Ledgers
+  /v1/ledgers/{ledgerId}/holds:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Records a PENDING\
+        \ authorization transaction (pending debit of the source, pending credit of\
+        \ the destination), which reduces the source's available balance at once.\
+        \ A no-negative source must cover the hold. Replays return the original response\
+        \ with Idempotent-Replayed: true."
+      operationId: authorize
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthorizeHoldRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HoldResponse"
+          description: "Hold authorized, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the hold
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Authorize a hold
+      tags:
+      - Holds
+  /v1/ledgers/{ledgerId}/periods:
+    get:
+      description: Ordered by start. Requires scope ledger:read.
+      operationId: list
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeriodListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's accounting periods
+      tags:
+      - Accounting periods
+    post:
+      description: "Requires scope ledger:admin. Periods are half-open [startsAt,\
+        \ endsAt) in UTC and may not overlap (409 PERIOD_OVERLAP) or end before a\
+        \ closed period (409 PERIOD_BEFORE_CLOSED_PERIOD). A new ledger already has\
+        \ periods for the current and the next UTC calendar month."
+      operationId: open
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenPeriodRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeriodResponse"
+          description: Period opened
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Open an accounting period
+      tags:
+      - Accounting periods
   /v1/ledgers/{ledgerId}/transactions:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. Repeating a\
-        \ request with the same key and the same body returns the original status\
-        \ and body unchanged, with Idempotent-Replayed: true, and posts nothing. The\
-        \ same key with a different body is rejected with 422 IDEMPOTENCY_KEY_REUSED.\
-        \ Only successful postings consume a key: after a 4xx or 5xx the same key\
-        \ may be used again."
+        \ request with the same key and the same body returns the original status,\
+        \ body and Location unchanged, with Idempotent-Replayed: true, and posts nothing.\
+        \ The same key with a different body is rejected with 422 IDEMPOTENCY_KEY_REUSED.\
+        \ Only successful requests consume a key: after a 4xx or 5xx the same key\
+        \ may be used again. The effective time must fall in an open accounting period\
+        \ and may be at most a few minutes in the future. kind may be STANDARD or\
+        \ ADJUSTMENT; an adjustment needs a reason."
       operationId: post
       parameters:
       - in: path
@@ -399,6 +966,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -457,6 +1030,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -515,6 +1094,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -530,6 +1115,137 @@ paths:
       summary: Verify a ledger's invariants now
       tags:
       - Verification
+  /v1/periods/{periodId}:
+    get:
+      description: Includes the closing balances of a closed period. Requires scope
+        ledger:read.
+      operationId: get_2
+      parameters:
+      - in: path
+        name: periodId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeriodResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get an accounting period
+      tags:
+      - Accounting periods
+  /v1/periods/{periodId}/close:
+    post:
+      description: "Requires scope ledger:admin. Waits for postings in flight into\
+        \ the period, then closes it and records every account's cumulative posted\
+        \ sums up to its end. Postings into a closed period are rejected with PERIOD_CLOSED.\
+        \ A period closes once (409 PERIOD_ALREADY_CLOSED), only after its end (409\
+        \ PERIOD_NOT_ENDED) and only when every earlier period is closed (409 PERIOD_CLOSE_OUT_OF_ORDER)."
+      operationId: close
+      parameters:
+      - in: path
+        name: periodId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeriodResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Close an accounting period
+      tags:
+      - Accounting periods
   /v1/transactions/{transactionId}:
     get:
       description: Requires scope ledger:read.
@@ -572,6 +1288,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -585,6 +1307,95 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: Transient lock failures persisted after retries
       summary: Get a transaction with its entries
+      tags:
+      - Transactions
+  /v1/transactions/{transactionId}/reversal:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Creates a REVERSAL\
+        \ transaction that mirrors the original's posted entries with every direction\
+        \ flipped. A transaction is reversed at most once (409 TRANSACTION_ALREADY_REVERSED);\
+        \ pending, archived and reversal transactions are not reversible (422 TRANSACTION_NOT_REVERSIBLE).\
+        \ A reversal that would overdraw a no-negative account is rejected with INSUFFICIENT_AVAILABLE_BALANCE."
+      operationId: reverse
+      parameters:
+      - in: path
+        name: transactionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReverseTransactionRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionResponse"
+          description: "Reversal posted, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the reversal transaction
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Reverse a posted transaction
       tags:
       - Transactions
   /v1/verification-runs/{runId}:
@@ -629,6 +1440,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
         "422":
           content:
             application/problem+json:
@@ -683,6 +1500,39 @@ components:
           - EQUITY
           - REVENUE
           - EXPENSE
+    AuthorizeHoldRequest:
+      type: object
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        description:
+          type: string
+          maxLength: 500
+          minLength: 0
+        destinationAccountId:
+          type: string
+          format: uuid
+          description: Account credited when the hold is captured
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the hold expires; in the future and within the configured
+            maximum
+        externalReference:
+          type: string
+          description: "Reference in an external system, used by reconciliation"
+          maxLength: 128
+          minLength: 1
+        sourceAccountId:
+          type: string
+          format: uuid
+          description: Account debited when the hold is captured; its available balance
+            drops now
+      required:
+      - amount
+      - destinationAccountId
+      - expiresAt
+      - sourceAccountId
     BalanceResponse:
       type: object
       properties:
@@ -715,6 +1565,60 @@ components:
           - "null"
           format: int64
           description: Balance version; present for current balances
+    CaptureHoldRequest:
+      type: object
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+          description: "Amount to capture, at most the authorized amount; the rest\
+            \ is released"
+      required:
+      - amount
+    ClosingBalanceResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        postedCredits:
+          $ref: "#/components/schemas/MoneyJson"
+        postedDebits:
+          $ref: "#/components/schemas/MoneyJson"
+    CreateAccountRequest:
+      type: object
+      properties:
+        allowNegative:
+          type: boolean
+        code:
+          type: string
+          pattern: "[A-Z0-9][A-Z0-9_.-]{0,63}"
+        currency:
+          type: string
+          pattern: "[A-Z]{3}"
+        name:
+          type: string
+          maxLength: 200
+          minLength: 0
+        normalBalance:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        type:
+          type: string
+          enum:
+          - ASSET
+          - LIABILITY
+          - EQUITY
+          - REVENUE
+          - EXPENSE
+      required:
+      - allowNegative
+      - code
+      - currency
+      - name
+      - normalBalance
+      - type
     CreateLedgerRequest:
       type: object
       properties:
@@ -792,6 +1696,64 @@ components:
         transactionId:
           type: string
           format: uuid
+    HoldResponse:
+      type: object
+      properties:
+        authorizationTransactionId:
+          type: string
+          format: uuid
+          description: The PENDING transaction that reserves the funds; ARCHIVED once
+            closed
+        authorizedAmount:
+          $ref: "#/components/schemas/MoneyJson"
+        captureTransactionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The POSTED transaction created by capture
+        capturedAmount:
+          type: "null"
+          $ref: "#/components/schemas/MoneyJson"
+        closedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        closedBy:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: Key that closed the hold; the system key for expiry
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        destinationAccountId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        sourceAccountId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - AUTHORIZED
+          - CAPTURED
+          - RELEASED
+          - EXPIRED
     LedgerResponse:
       type: object
       properties:
@@ -825,9 +1787,74 @@ components:
       required:
       - amount
       - currency
+    OpenPeriodRequest:
+      type: object
+      properties:
+        endsAt:
+          type: string
+          format: date-time
+          description: Exclusive end
+        startsAt:
+          type: string
+          format: date-time
+          description: Inclusive start
+      required:
+      - endsAt
+      - startsAt
+    PeriodListResponse:
+      type: object
+      properties:
+        periods:
+          type: array
+          items:
+            $ref: "#/components/schemas/PeriodResponse"
+    PeriodResponse:
+      type: object
+      properties:
+        closedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        closedBy:
+          type:
+          - string
+          - "null"
+          format: uuid
+        closingBalances:
+          type:
+          - array
+          - "null"
+          description: "For a closed period read individually: each account's cumulative\
+            \ posted sums of entries effective before endsAt"
+          items:
+            $ref: "#/components/schemas/ClosingBalanceResponse"
+        endsAt:
+          type: string
+          format: date-time
+          description: Exclusive end
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+          description: Inclusive start
+        status:
+          type: string
+          enum:
+          - OPEN
+          - CLOSED
     PostTransactionRequest:
       type: object
       properties:
+        adjustsTransactionId:
+          type: string
+          format: uuid
+          description: Transaction of the same ledger that this adjustment corrects
         description:
           type: string
           maxLength: 500
@@ -847,15 +1874,51 @@ components:
           description: "Reference in an external system, used by reconciliation"
           maxLength: 128
           minLength: 1
+        kind:
+          type: string
+          description: STANDARD (default) or ADJUSTMENT. Other kinds are created by
+            their own operations and are rejected here with TRANSACTION_KIND_NOT_ALLOWED
+          enum:
+          - STANDARD
+          - HOLD_AUTHORIZATION
+          - HOLD_CAPTURE
+          - REVERSAL
+          - ADJUSTMENT
+          - FX_CONVERSION
         metadata:
           type: object
           description: "Free-form JSON object, at most 4096 bytes when serialized\
             \ compactly"
+        reason:
+          type: string
+          description: "Why the adjustment is made; required for, and only allowed\
+            \ on, ADJUSTMENT"
+          maxLength: 500
+          minLength: 0
       required:
       - entries
+    ReleaseHoldRequest: {}
+    ReverseTransactionRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 500
+          minLength: 0
+        effectiveAt:
+          type: string
+          format: date-time
+          description: Effective time of the reversal; defaults to now. Must lie in
+            an open period and not before the reversed transaction's effective time
     TransactionResponse:
       type: object
       properties:
+        adjustsTransactionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "For an ADJUSTMENT, the transaction it corrects"
         bookingSeq:
           type: integer
           format: int64
@@ -884,6 +1947,15 @@ components:
         id:
           type: string
           format: uuid
+        kind:
+          type: string
+          enum:
+          - STANDARD
+          - HOLD_AUTHORIZATION
+          - HOLD_CAPTURE
+          - REVERSAL
+          - ADJUSTMENT
+          - FX_CONVERSION
         ledgerId:
           type: string
           format: uuid
@@ -892,6 +1964,17 @@ components:
           - object
           - "null"
           description: Free-form JSON object
+        reason:
+          type:
+          - string
+          - "null"
+          description: "For an ADJUSTMENT, why it was made"
+        reversesTransactionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "For a REVERSAL, the transaction it reverses"
         status:
           type: string
           enum:

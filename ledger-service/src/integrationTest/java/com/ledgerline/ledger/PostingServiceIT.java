@@ -14,6 +14,7 @@ import com.ledgerline.SpringIntegrationTest;
 import com.ledgerline.TestPrincipals;
 import com.ledgerline.ledger.application.BalanceService;
 import com.ledgerline.ledger.application.LedgerSetupService;
+import com.ledgerline.ledger.application.PeriodService;
 import com.ledgerline.ledger.application.PostingService;
 import com.ledgerline.ledger.domain.Account;
 import com.ledgerline.ledger.domain.AccountId;
@@ -49,6 +50,7 @@ class PostingServiceIT extends SpringIntegrationTest {
   private static final CurrencyCode USD = CurrencyCode.of("USD");
 
   @Autowired PostingService posting;
+  @Autowired PeriodService periods;
   @Autowired BalanceService balances;
   @Autowired LedgerSetupService setup;
   @Autowired CurrencyRepository currencies;
@@ -194,9 +196,13 @@ class PostingServiceIT extends SpringIntegrationTest {
 
   @Test
   void historicalBalancesByVersionAndByEffectiveTimeDiffer() {
-    Instant monday = Instant.parse("2026-12-14T09:00:00Z");
-    Instant tuesday = Instant.parse("2026-12-15T09:00:00Z");
-    Instant wednesday = Instant.parse("2026-12-16T09:00:00Z");
+    periods.open(
+        chart.ledger().id(),
+        Instant.parse("2020-01-01T00:00:00Z"),
+        Instant.parse("2020-02-01T00:00:00Z"));
+    Instant monday = Instant.parse("2020-01-13T09:00:00Z");
+    Instant tuesday = Instant.parse("2020-01-14T09:00:00Z");
+    Instant wednesday = Instant.parse("2020-01-15T09:00:00Z");
     posting.post(TestPrincipals.SYSTEM, fundAt(500, wednesday));
     posting.post(TestPrincipals.SYSTEM, fundAt(200, monday));
 

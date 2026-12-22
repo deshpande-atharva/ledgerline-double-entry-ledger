@@ -42,14 +42,17 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
         .containsExactlyInAnyOrderEntriesOf(
             Map.ofEntries(
                 Map.entry("account_balances", List.of("INSERT", "SELECT")),
+                Map.entry("accounting_periods", List.of("INSERT", "SELECT")),
                 Map.entry("accounts", List.of("INSERT", "SELECT")),
                 Map.entry("api_keys", List.of("INSERT", "SELECT")),
                 Map.entry("currencies", List.of("SELECT")),
                 Map.entry("entries", List.of("INSERT", "SELECT")),
                 Map.entry("flyway_schema_history", List.of("SELECT")),
+                Map.entry("holds", List.of("INSERT", "SELECT")),
                 Map.entry("idempotency_keys", List.of("INSERT", "SELECT")),
                 Map.entry("ledger_transactions", List.of("INSERT", "SELECT")),
                 Map.entry("ledgers", List.of("INSERT", "SELECT")),
+                Map.entry("period_closing_balances", List.of("INSERT", "SELECT")),
                 Map.entry("schema_info", List.of("INSERT", "SELECT")),
                 Map.entry("verification_runs", List.of("INSERT", "SELECT"))));
   }
@@ -70,6 +73,15 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
     assertThat(updatable)
         .containsExactlyInAnyOrderEntriesOf(
             Map.of(
+                "accounting_periods",
+                List.of("closed_at", "closed_by_api_key_id", "status"),
+                "holds",
+                List.of(
+                    "capture_transaction_id",
+                    "captured_amount_minor",
+                    "closed_at",
+                    "closed_by_api_key_id",
+                    "state"),
                 "account_balances",
                 List.of(
                     "pending_credits",
@@ -79,7 +91,38 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                     "updated_at",
                     "version"),
                 "idempotency_keys",
-                List.of("completed_at", "response_body", "response_status", "transaction_id")));
+                List.of(
+                    "completed_at",
+                    "resource_id",
+                    "resource_type",
+                    "response_body",
+                    "response_location",
+                    "response_status",
+                    "transaction_id")));
+  }
+
+  @Test
+  void runtimeRoleMayExecuteOnlyTheIntendedFunctions() {
+    List<String> executable =
+        jdbc.sql(
+                "SELECT p.oid::regprocedure::text FROM pg_proc p"
+                    + " JOIN pg_namespace n ON n.oid = p.pronamespace"
+                    + " WHERE n.nspname = 'ledger'"
+                    + " AND has_function_privilege('ledgerline_app', p.oid, 'EXECUTE')"
+                    + " AND p.prokind = 'f'"
+                    + " AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid"
+                    + "   AND d.deptype = 'e')")
+            .query(String.class)
+            .list();
+
+    assertThat(executable)
+        .containsExactlyInAnyOrder(
+            "archive_hold_authorization(uuid)",
+            "check_hold(uuid)",
+            "check_hold_transaction(uuid)",
+            "check_reversal(uuid)",
+            "lock_period_administration(uuid)",
+            "lock_period_gate(uuid,boolean)");
   }
 
   @Test

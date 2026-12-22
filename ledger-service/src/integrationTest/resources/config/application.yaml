@@ -2,3 +2,6 @@ ledgerline:
   verification:
     schedule:
       enabled: false
+  holds:
+    expiry:
+      enabled: false

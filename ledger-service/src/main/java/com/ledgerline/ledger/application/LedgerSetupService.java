@@ -15,6 +15,7 @@ import com.ledgerline.ledger.persistence.CurrencyRepository;
 import com.ledgerline.ledger.persistence.LedgerRepository;
 import com.ledgerline.ledger.persistence.LedgerSqlErrors;
 import com.ledgerline.shared.money.CurrencyCode;
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.dao.DataAccessException;
@@ -30,19 +31,28 @@ public class LedgerSetupService {
   private final LedgerRepository ledgers;
   private final AccountRepository accounts;
   private final AccountBalanceRepository balances;
+  private final PeriodService periods;
+  private final Clock clock;
 
   LedgerSetupService(
       CurrencyRepository currencies,
       LedgerRepository ledgers,
       AccountRepository accounts,
-      AccountBalanceRepository balances) {
+      AccountBalanceRepository balances,
+      PeriodService periods,
+      Clock clock) {
     this.currencies = currencies;
     this.ledgers = ledgers;
     this.accounts = accounts;
     this.balances = balances;
+    this.periods = periods;
+    this.clock = clock;
   }
 
-  /** Creates a ledger and the template chart of accounts in its default currency. */
+  /**
+   * Creates a ledger, the template chart of accounts in its default currency, and open accounting
+   * periods for the current and the next UTC calendar month.
+   */
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public LedgerChart createLedger(String name, CurrencyCode defaultCurrency) {
     requireSupported(defaultCurrency);
@@ -54,6 +64,7 @@ public class LedgerSetupService {
       insertWithBalance(account);
       chart.put(account.code(), account);
     }
+    periods.openInitialPeriods(ledger.id(), clock.instant());
     return new LedgerChart(ledger, chart);
   }
 

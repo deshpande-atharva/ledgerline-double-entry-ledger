@@ -1,12 +1,18 @@
 package com.ledgerline.api;
 
+import com.ledgerline.ledger.application.HoldService;
 import com.ledgerline.ledger.application.LedgerQueryService;
+import com.ledgerline.ledger.application.PeriodService;
 import com.ledgerline.ledger.domain.Account;
 import com.ledgerline.ledger.domain.AccountId;
+import com.ledgerline.ledger.domain.AccountingPeriod;
+import com.ledgerline.ledger.domain.Hold;
+import com.ledgerline.ledger.domain.HoldId;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.LedgerTransaction;
+import com.ledgerline.ledger.domain.PeriodId;
 import com.ledgerline.ledger.domain.TransactionId;
 import com.ledgerline.security.ApiKeyPrincipal;
 import java.util.UUID;
@@ -17,9 +23,13 @@ import org.springframework.stereotype.Component;
 class ResourceLookup {
 
   private final LedgerQueryService queries;
+  private final HoldService holds;
+  private final PeriodService periods;
 
-  ResourceLookup(LedgerQueryService queries) {
+  ResourceLookup(LedgerQueryService queries, HoldService holds, PeriodService periods) {
     this.queries = queries;
+    this.holds = holds;
+    this.periods = periods;
   }
 
   LedgerId ledger(ApiKeyPrincipal principal, UUID ledgerId) {
@@ -48,5 +58,18 @@ class ResourceLookup {
             .orElseThrow(() -> ApiException.notFound("transaction"));
     LedgerAccess.require(principal, transaction.ledgerId(), "transaction");
     return transaction;
+  }
+
+  Hold hold(ApiKeyPrincipal principal, UUID holdId) {
+    Hold hold = holds.hold(HoldId.of(holdId)).orElseThrow(() -> ApiException.notFound("hold"));
+    LedgerAccess.require(principal, hold.ledgerId(), "hold");
+    return hold;
+  }
+
+  AccountingPeriod period(ApiKeyPrincipal principal, UUID periodId) {
+    AccountingPeriod period =
+        periods.find(PeriodId.of(periodId)).orElseThrow(() -> ApiException.notFound("period"));
+    LedgerAccess.require(principal, period.ledgerId(), "period");
+    return period;
   }
 }

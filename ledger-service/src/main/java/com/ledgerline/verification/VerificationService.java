@@ -3,6 +3,7 @@ package com.ledgerline.verification;
 import com.ledgerline.ledger.application.LedgerConsistencyReader;
 import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.ledger.domain.AccountState;
+import com.ledgerline.ledger.domain.ConsistencyIssue;
 import com.ledgerline.ledger.domain.EntryTotals;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
@@ -12,6 +13,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -52,6 +55,7 @@ public class VerificationService {
   private final MeterRegistry registry;
   private final Counter violationCounter;
   private final Map<UUID, AtomicInteger> violationGauges = new ConcurrentHashMap<>();
+  private final Duration statementTimeout;
 
   VerificationService(
       LedgerConsistencyReader reader,
@@ -59,8 +63,10 @@ public class VerificationService {
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
       Clock clock,
-      MeterRegistry registry) {
+      MeterRegistry registry,
+      @Value("${ledgerline.verification.statement-timeout:5m}") Duration statementTimeout) {
     this.reader = reader;
+    this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
     this.clock = clock;
@@ -116,6 +122,7 @@ public class VerificationService {
   }
 
   private Snapshot check(LedgerId ledgerId) {
+    reader.setStatementTimeout(statementTimeout);
     String isolation = reader.isolationLevel();
     List<AccountState> states = reader.accountStates(ledgerId);
     List<EntryTotals> totals = reader.entryTotals(ledgerId);
@@ -158,8 +165,40 @@ public class VerificationService {
                 new Violation(
                     "INV-15", "transaction_attributed", Map.of("transactionId", id.toString())))
             .toList());
+    add(
+        violations,
+        issues("INV-07", "hold_consistent", reader.holdIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-08",
+            "reversal_mirrors_target",
+            reader.reversalIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-12",
+            "no_posting_into_closed_period",
+            reader.closedPeriodIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-12",
+            "closing_balances_match_entries",
+            reader.closingBalanceIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
     return new Snapshot(isolation, transactions, entries, states.size(), violations);
+  }
+
+  private static List<Violation> issues(
+      String invariant, String check, List<ConsistencyIssue> found) {
+    return found.stream()
+        .map(i -> {
+          Map<String, String> details = new java.util.TreeMap<>(i.subject());
+          details.put("reason", i.reason());
+          return new Violation(invariant, check, details);
+        })
+        .toList();
   }
 
   private static void add(List<Violation> all, List<Violation> found) {

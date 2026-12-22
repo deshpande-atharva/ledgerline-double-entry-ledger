@@ -49,8 +49,28 @@ class InvariantChecksTest {
     assertThat(
             InvariantChecks.materializedBalances(
                 List.of(state(id, NormalBalance.DEBIT, true, sums, 4)),
-                List.of(new EntryTotals(id, sums, 4, 4))))
+                List.of(new EntryTotals(id, sums, 4, 0, 4))))
         .isEmpty();
+  }
+
+  @Test
+  void discardedEntriesAdvanceTheExpectedVersion() {
+    AccountId discarded = AccountId.random();
+    AccountId missingDiscardStep = AccountId.random();
+    BalanceSums sums = new BalanceSums(10, 0, 0, 0);
+
+    List<Violation> violations =
+        InvariantChecks.materializedBalances(
+            List.of(
+                state(discarded, NormalBalance.DEBIT, true, sums, 3),
+                state(missingDiscardStep, NormalBalance.DEBIT, true, sums, 2)),
+            List.of(
+                new EntryTotals(discarded, sums, 2, 1, 2),
+                new EntryTotals(missingDiscardStep, sums, 2, 1, 2)));
+
+    assertThat(violations)
+        .extracting(v -> v.detail().get("accountId"))
+        .containsExactly(missingDiscardStep.toString());
   }
 
   @Test
@@ -79,9 +99,9 @@ class InvariantChecksTest {
                 state(versionGap, NormalBalance.DEBIT, true, sums, 2),
                 state(noEntries, NormalBalance.DEBIT, true, sums, 1)),
             List.of(
-                new EntryTotals(sumsDiffer, sums, 1, 1),
-                new EntryTotals(versionDiffers, sums, 1, 1),
-                new EntryTotals(versionGap, sums, 2, 3)));
+                new EntryTotals(sumsDiffer, sums, 1, 0, 1),
+                new EntryTotals(versionDiffers, sums, 1, 0, 1),
+                new EntryTotals(versionGap, sums, 2, 0, 3)));
 
     assertThat(violations)
         .extracting(v -> v.detail().get("accountId"))
@@ -99,7 +119,7 @@ class InvariantChecksTest {
 
     List<Violation> violations =
         InvariantChecks.materializedBalances(
-            List.of(), List.of(new EntryTotals(orphan, new BalanceSums(1, 0, 0, 0), 1, 1)));
+            List.of(), List.of(new EntryTotals(orphan, new BalanceSums(1, 0, 0, 0), 1, 0, 1)));
 
     assertThat(violations)
         .singleElement()

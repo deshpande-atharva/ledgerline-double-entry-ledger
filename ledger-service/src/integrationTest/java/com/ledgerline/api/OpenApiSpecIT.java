@@ -57,6 +57,42 @@ class OpenApiSpecIT extends ApiIntegrationTest {
   }
 
   @Test
+  void everyFinanciallyEffectiveOperationRequiresAnIdempotencyKey() {
+    tools.jackson.databind.JsonNode paths =
+        get("/v3/api-docs", issueKey(Scope.LEDGER_READ)).json().path("paths");
+
+    for (String path :
+        java.util.List.of(
+            "/v1/ledgers/{ledgerId}/transactions",
+            "/v1/transactions/{transactionId}/reversal",
+            "/v1/ledgers/{ledgerId}/holds",
+            "/v1/holds/{holdId}/capture",
+            "/v1/holds/{holdId}/release")) {
+      tools.jackson.databind.JsonNode post = paths.path(path).path("post");
+      assertThat(post.isMissingNode()).as(path).isFalse();
+      assertThat(post.path("parameters").valueStream())
+          .as(path)
+          .anySatisfy(p -> {
+            assertThat(p.path("name").asString()).isEqualTo("Idempotency-Key");
+            assertThat(p.path("in").asString()).isEqualTo("header");
+            assertThat(p.path("required").asBoolean()).isTrue();
+          });
+      assertThat(post.path("responses").has("409") || post.path("responses").has("422"))
+          .as(path)
+          .isTrue();
+    }
+    for (String path :
+        java.util.List.of(
+            "/v1/ledgers/{ledgerId}/accounts",
+            "/v1/ledgers/{ledgerId}/periods",
+            "/v1/periods/{periodId}/close")) {
+      assertThat(paths.path(path).path("post").path("parameters").valueStream())
+          .as(path)
+          .noneSatisfy(p -> assertThat(p.path("name").asString()).isEqualTo("Idempotency-Key"));
+    }
+  }
+
+  @Test
   void specificationRequiresAuthentication() {
     assertThat(get("/v3/api-docs.yaml", null).status()).isEqualTo(401);
   }

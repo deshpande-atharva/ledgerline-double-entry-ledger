@@ -8,6 +8,7 @@ import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.LedgerTransaction;
 import com.ledgerline.ledger.domain.PrincipalId;
 import com.ledgerline.ledger.domain.TransactionId;
+import com.ledgerline.ledger.domain.TransactionKind;
 import com.ledgerline.ledger.domain.TransactionStatus;
 import com.ledgerline.shared.money.CurrencyCode;
 import com.ledgerline.shared.money.Money;
@@ -29,32 +30,75 @@ public class TransactionRepository {
     this.jdbc = jdbc;
   }
 
-  /** Inserts a transaction header and returns its booking sequence number. */
-  public long insert(
+  /** The fields of a new transaction header. */
+  public record NewTransaction(
       TransactionId id,
       LedgerId ledgerId,
       TransactionStatus status,
+      TransactionKind kind,
       String description,
       Instant effectiveAt,
       PrincipalId createdBy,
       String externalReference,
-      String metadataJson) {
+      String metadataJson,
+      TransactionId reversesTransactionId,
+      TransactionId adjustsTransactionId,
+      String reason) {}
+
+  /** Inserts a transaction header and returns its booking sequence number. */
+  public long insert(NewTransaction t) {
     return jdbc.sql(
-            "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, description,"
-                + " effective_at, created_by_api_key_id, external_reference, metadata)"
-                + " VALUES (:id, :ledgerId, :status, :description, :effectiveAt, :createdBy,"
-                + " :externalReference, CAST(:metadata AS jsonb))"
+            "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, kind, description,"
+                + " effective_at, created_by_api_key_id, external_reference, metadata,"
+                + " reverses_transaction_id, adjusts_transaction_id, reason)"
+                + " VALUES (:id, :ledgerId, :status, :kind, :description, :effectiveAt, :createdBy,"
+                + " :externalReference, CAST(:metadata AS jsonb), :reverses, :adjusts, :reason)"
                 + " RETURNING booking_seq")
-        .param("id", id.value())
-        .param("ledgerId", ledgerId.value())
-        .param("status", status.name())
-        .param("description", description)
-        .param("effectiveAt", SqlTime.toSql(effectiveAt))
-        .param("createdBy", createdBy.value())
-        .param("externalReference", externalReference)
-        .param("metadata", metadataJson)
+        .param("id", t.id().value())
+        .param("ledgerId", t.ledgerId().value())
+        .param("status", t.status().name())
+        .param("kind", t.kind().name())
+        .param("description", t.description())
+        .param("effectiveAt", SqlTime.toSql(t.effectiveAt()))
+        .param("createdBy", t.createdBy().value())
+        .param("externalReference", t.externalReference())
+        .param("metadata", t.metadataJson())
+        .param("reverses", uuid(t.reversesTransactionId()))
+        .param("adjusts", uuid(t.adjustsTransactionId()))
+        .param("reason", t.reason())
         .query(Long.class)
         .single();
+  }
+
+  /** The reversal of a transaction, if it has been reversed. */
+  /**
+   * Serializes reversals of one target for the rest of the transaction. A concurrent reverser waits
+   * here, before it locks any period or balance, and then sees the committed reversal.
+   */
+  public void lockReversalsOf(TransactionId target) {
+    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+        .param("key", "ledgerline.reversal:" + target.value())
+        .query((rs, n) -> 1)
+        .single();
+  }
+
+  public Optional<TransactionId> findReversalOf(TransactionId target) {
+    return jdbc.sql(
+            "SELECT id FROM ledger.ledger_transactions WHERE reverses_transaction_id = :target")
+        .param("target", target.value())
+        .query((rs, n) -> TransactionId.of(rs.getObject("id", UUID.class)))
+        .optional();
+  }
+
+  public Optional<LedgerId> ledgerOf(TransactionId id) {
+    return jdbc.sql("SELECT ledger_id FROM ledger.ledger_transactions WHERE id = :id")
+        .param("id", id.value())
+        .query((rs, n) -> LedgerId.of(rs.getObject("ledger_id", UUID.class)))
+        .optional();
+  }
+
+  private static UUID uuid(TransactionId id) {
+    return id == null ? null : id.value();
   }
 
   public Optional<LedgerTransaction> find(TransactionId id) {
@@ -68,8 +112,9 @@ public class TransactionRepository {
             .query(TransactionRepository::mapEntry)
             .list();
     return jdbc.sql(
-            "SELECT id, ledger_id, status, description, external_reference, metadata::text AS"
-                + " metadata, effective_at, created_at, booking_seq, created_by_api_key_id"
+            "SELECT id, ledger_id, status, kind, description, external_reference,"
+                + " metadata::text AS metadata, effective_at, created_at, booking_seq,"
+                + " created_by_api_key_id, reverses_transaction_id, adjusts_transaction_id, reason"
                 + " FROM ledger.ledger_transactions WHERE id = :id")
         .param("id", id.value())
         .query((rs, n) ->
@@ -77,6 +122,7 @@ public class TransactionRepository {
                 TransactionId.of(rs.getObject("id", UUID.class)),
                 LedgerId.of(rs.getObject("ledger_id", UUID.class)),
                 TransactionStatus.valueOf(rs.getString("status")),
+                TransactionKind.valueOf(rs.getString("kind")),
                 rs.getString("description"),
                 rs.getString("external_reference"),
                 rs.getString("metadata"),
@@ -84,8 +130,17 @@ public class TransactionRepository {
                 SqlTime.instant(rs, "created_at"),
                 rs.getLong("booking_seq"),
                 PrincipalId.of(rs.getObject("created_by_api_key_id", UUID.class)),
+                optionalId(rs, "reverses_transaction_id"),
+                optionalId(rs, "adjusts_transaction_id"),
+                Optional.ofNullable(rs.getString("reason")),
                 entries))
         .optional();
+  }
+
+  private static Optional<TransactionId> optionalId(ResultSet rs, String column)
+      throws SQLException {
+    UUID value = rs.getObject(column, UUID.class);
+    return value == null ? Optional.empty() : Optional.of(TransactionId.of(value));
   }
 
   static LedgerEntry mapEntry(ResultSet rs, int rowNum) throws SQLException {
@@ -102,12 +157,26 @@ public class TransactionRepository {
   /**
    * Runs the deferred balancing triggers now instead of at commit, so a violation surfaces inside
    * the transactional method where it can be translated. Other deferred checks, such as idempotency
-   * key completion, stay deferred to commit.
+   * key completion and the hold and reversal links, stay deferred.
    */
   public void checkDeferredConstraints() {
     jdbc.sql(
             "SET CONSTRAINTS ledger.entries_transaction_balanced,"
                 + " ledger.ledger_transactions_has_entries IMMEDIATE")
+        .update();
+  }
+
+  /**
+   * Runs the deferred hold and reversal consistency triggers now. Call once the hold row and every
+   * transaction of the operation have been written; checks queued earlier in the transaction run
+   * immediately, and later statements are checked as they execute.
+   */
+  public void checkLinkConstraints() {
+    jdbc.sql(
+            "SET CONSTRAINTS ledger.ledger_transactions_reversal_mirrors_target,"
+                + " ledger.holds_consistent_with_transactions,"
+                + " ledger.ledger_transactions_hold_linked,"
+                + " ledger.entries_linked_transaction_consistent IMMEDIATE")
         .update();
   }
 }

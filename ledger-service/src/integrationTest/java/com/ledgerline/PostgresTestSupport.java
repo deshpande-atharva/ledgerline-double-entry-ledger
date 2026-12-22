@@ -96,7 +96,8 @@ public abstract class PostgresTestSupport {
         "--spring.datasource.hikari.minimum-idle=1",
         "--spring.flyway.user=" + OWNER_USER,
         "--spring.flyway.password=" + OWNER_PASSWORD,
-        "--ledgerline.verification.schedule.enabled=false");
+        "--ledgerline.verification.schedule.enabled=false",
+        "--ledgerline.holds.expiry.enabled=false");
   }
 
   private static String requiredProperty(String name) {

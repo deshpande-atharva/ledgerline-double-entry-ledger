@@ -74,6 +74,7 @@ class OpenApiConfiguration {
                               "401", "Missing, malformed, unknown or revoked API key",
                               "403", "The API key lacks the required scope",
                               "404", "Not found, or outside the API key's ledger",
+                              "409", "Conflicts with the current state of the resource",
                               "422", "A ledger rule rejected the request",
                               "503", "Transient lock failures persisted after retries");
                       errors.entrySet().stream()
@@ -91,25 +92,36 @@ class OpenApiConfiguration {
   }
 
   /**
-   * The posting endpoint reads its body as a JSON tree, so that the idempotency fingerprint covers
-   * exactly what was sent; the documented schema is the request record it is validated against.
+   * Endpoints that require an Idempotency-Key read their body as a JSON tree, so that the
+   * fingerprint covers exactly what was sent; the documented schema is the request record each body
+   * is validated against.
    */
   @Bean
-  OpenApiCustomizer transactionRequestSchema() {
+  OpenApiCustomizer idempotentRequestSchemas() {
+    Map<String, Class<?>> bodies =
+        Map.of(
+            "/v1/ledgers/{ledgerId}/transactions", PostTransactionRequest.class,
+            "/v1/transactions/{transactionId}/reversal", ReverseTransactionRequest.class,
+            "/v1/ledgers/{ledgerId}/holds", AuthorizeHoldRequest.class,
+            "/v1/holds/{holdId}/capture", CaptureHoldRequest.class,
+            "/v1/holds/{holdId}/release", ReleaseHoldRequest.class);
     return openApi -> {
       ModelConverters converters = new ModelConverters(true);
       converters.addConverter(new JsonTreeModelConverter());
-      converters
-          .readAll(new AnnotatedType(PostTransactionRequest.class))
-          .forEach(openApi.getComponents()::addSchemas);
-      openApi
-          .getPaths()
-          .get("/v1/ledgers/{ledgerId}/transactions")
-          .getPost()
-          .getRequestBody()
-          .getContent()
-          .get(org.springframework.http.MediaType.APPLICATION_JSON_VALUE)
-          .setSchema(new Schema<>().$ref("#/components/schemas/PostTransactionRequest"));
+      bodies.forEach((path, type) -> {
+        converters.readAll(new AnnotatedType(type)).forEach(openApi.getComponents()::addSchemas);
+        Schema<?> reference = new Schema<>().$ref("#/components/schemas/" + type.getSimpleName());
+        io.swagger.v3.oas.models.Operation post = openApi.getPaths().get(path).getPost();
+        if (post.getRequestBody() == null) {
+          post.setRequestBody(new io.swagger.v3.oas.models.parameters.RequestBody());
+        }
+        post.getRequestBody()
+            .content(
+                new Content()
+                    .addMediaType(
+                        org.springframework.http.MediaType.APPLICATION_JSON_VALUE,
+                        new MediaType().schema(reference)));
+      });
     };
   }
 

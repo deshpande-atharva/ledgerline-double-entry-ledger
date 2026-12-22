@@ -51,6 +51,28 @@ public record BalanceSums(
   }
 
   /**
+   * Removes a discarded pending entry from the pending sums. Posted sums are unchanged: discarding
+   * never alters posted history.
+   */
+  public BalanceSums discard(Direction direction, long amountMinor) {
+    if (amountMinor <= 0) {
+      throw new IllegalArgumentException("Entry amount must be positive: " + amountMinor);
+    }
+    long debits = direction == Direction.DEBIT ? amountMinor : 0;
+    long credits = direction == Direction.CREDIT ? amountMinor : 0;
+    if (debits > pendingDebits || credits > pendingCredits) {
+      throw new IllegalStateException(
+          "Discarding %s %d exceeds pending sums pd=%d pc=%d"
+              .formatted(direction, amountMinor, pendingDebits, pendingCredits));
+    }
+    return new BalanceSums(
+        postedDebits,
+        postedCredits,
+        MoneyMath.subtract(pendingDebits, debits),
+        MoneyMath.subtract(pendingCredits, credits));
+  }
+
+  /**
    * Derives posted, pending and available balances, signed so that a positive value is on the
    * account's normal side.
    *

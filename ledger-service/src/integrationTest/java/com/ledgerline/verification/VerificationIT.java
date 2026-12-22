@@ -181,11 +181,15 @@ class VerificationIT extends SpringIntegrationTest {
                         Money.of(1, USD)))));
     ownerUpdate(
         "INSERT INTO ledger.idempotency_keys (api_key_id, idempotency_key, ledger_id,"
-            + " request_fingerprint, transaction_id, response_status, response_body, completed_at)"
-            + " VALUES (?, 'cross-ledger', ?, decode(repeat('cd', 32), 'hex'), ?, 201, '{}', now())",
+            + " operation, request_fingerprint, transaction_id, response_status, response_body,"
+            + " completed_at, resource_type, resource_id, response_location)"
+            + " VALUES (?, 'cross-ledger', ?, 'POST_TRANSACTION', decode(repeat('cd', 32), 'hex'),"
+            + " ?, 201, '{}', now(), 'TRANSACTION', ?, ?)",
         TestPrincipals.SYSTEM_KEY_ID,
         chart.ledger().id().value(),
-        foreign.transactionId().value());
+        foreign.transactionId().value(),
+        foreign.transactionId().value(),
+        "/v1/transactions/" + foreign.transactionId().value());
 
     VerificationRun run = verify();
 

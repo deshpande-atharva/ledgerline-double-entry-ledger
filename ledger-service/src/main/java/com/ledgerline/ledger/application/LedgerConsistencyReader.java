@@ -1,6 +1,7 @@
 package com.ledgerline.ledger.application;
 
 import com.ledgerline.ledger.domain.AccountState;
+import com.ledgerline.ledger.domain.ConsistencyIssue;
 import com.ledgerline.ledger.domain.EntryTotals;
 import com.ledgerline.ledger.domain.IdempotencyKeyIssue;
 import com.ledgerline.ledger.domain.LedgerId;
@@ -8,6 +9,7 @@ import com.ledgerline.ledger.domain.TransactionId;
 import com.ledgerline.ledger.domain.TransactionIssue;
 import com.ledgerline.ledger.persistence.ConsistencyQueries;
 import com.ledgerline.shared.money.CurrencyCode;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -62,5 +64,25 @@ public class LedgerConsistencyReader {
 
   public List<TransactionId> unattributedPostedTransactions(LedgerId ledgerId, int limit) {
     return queries.unattributedPostedTransactions(ledgerId, limit);
+  }
+
+  public void setStatementTimeout(Duration timeout) {
+    queries.setStatementTimeout(timeout);
+  }
+
+  public List<ConsistencyIssue> holdIssues(LedgerId ledgerId, int limit) {
+    return queries.holdIssues(ledgerId, limit);
+  }
+
+  public List<ConsistencyIssue> reversalIssues(LedgerId ledgerId, int limit) {
+    return queries.reversalIssues(ledgerId, limit);
+  }
+
+  public List<ConsistencyIssue> closedPeriodIssues(LedgerId ledgerId, int limit) {
+    return queries.closedPeriodIssues(ledgerId, limit);
+  }
+
+  public List<ConsistencyIssue> closingBalanceIssues(LedgerId ledgerId, int limit) {
+    return queries.closingBalanceIssues(ledgerId, limit);
   }
 }

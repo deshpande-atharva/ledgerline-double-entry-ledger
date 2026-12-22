@@ -13,6 +13,11 @@ final class RawLedgerSql {
 
   static final OffsetDateTime EFFECTIVE = OffsetDateTime.parse("2026-12-01T10:00:00Z");
 
+  /** Raw ledgers get one open period wide enough for every fixture date. */
+  static final OffsetDateTime OPEN_FROM = OffsetDateTime.parse("2020-01-01T00:00:00Z");
+
+  static final OffsetDateTime OPEN_UNTIL = OffsetDateTime.parse("2030-01-01T00:00:00Z");
+
   private final Connection connection;
 
   RawLedgerSql(Connection connection) {
@@ -20,12 +25,30 @@ final class RawLedgerSql {
   }
 
   UUID ledger(String currency) throws SQLException {
+    UUID id = ledgerWithoutPeriods(currency);
+    period(id, OPEN_FROM, OPEN_UNTIL);
+    return id;
+  }
+
+  UUID ledgerWithoutPeriods(String currency) throws SQLException {
     UUID id = UUID.randomUUID();
     update(
         "INSERT INTO ledger.ledgers (id, name, default_currency) VALUES (?, ?, ?)",
         id,
         "raw " + id,
         currency);
+    return id;
+  }
+
+  UUID period(UUID ledgerId, OffsetDateTime startsAt, OffsetDateTime endsAt) throws SQLException {
+    UUID id = UUID.randomUUID();
+    update(
+        "INSERT INTO ledger.accounting_periods (id, ledger_id, starts_at, ends_at)"
+            + " VALUES (?, ?, ?, ?)",
+        id,
+        ledgerId,
+        startsAt,
+        endsAt);
     return id;
   }
 
@@ -61,6 +84,24 @@ final class RawLedgerSql {
         ledgerId,
         status,
         EFFECTIVE,
+        SYSTEM_PRINCIPAL);
+    return id;
+  }
+
+  UUID transaction(
+      UUID ledgerId, String status, String kind, UUID reverses, OffsetDateTime effectiveAt)
+      throws SQLException {
+    UUID id = UUID.randomUUID();
+    update(
+        "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, kind,"
+            + " reverses_transaction_id, effective_at, created_by_api_key_id)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        id,
+        ledgerId,
+        status,
+        kind,
+        reverses,
+        effectiveAt,
         SYSTEM_PRINCIPAL);
     return id;
   }
@@ -122,6 +163,15 @@ final class RawLedgerSql {
         statement.setObject(i + 1, params[i]);
       }
       return statement.executeUpdate();
+    }
+  }
+
+  void execute(String sql, Object... params) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        statement.setObject(i + 1, params[i]);
+      }
+      statement.execute();
     }
   }
 }
