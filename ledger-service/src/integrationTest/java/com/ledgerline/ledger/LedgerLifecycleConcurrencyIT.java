@@ -46,6 +46,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Races between operations on holds, periods and reversals against the real database. Every
@@ -70,6 +72,7 @@ class LedgerLifecycleConcurrencyIT extends SpringIntegrationTest {
   @Autowired ReversalService reversals;
   @Autowired VerificationService verification;
   @Autowired JdbcClient jdbc;
+  @Autowired PlatformTransactionManager transactionManager;
 
   private LedgerScenario s;
   private ExecutorService pool;
@@ -203,26 +206,37 @@ class LedgerLifecycleConcurrencyIT extends SpringIntegrationTest {
     }
     started.await();
     Thread.sleep(150);
-    int postedBeforeClose = posted.get();
+    int[] counts = new int[2];
     long closeStarted = System.nanoTime();
-    AccountingPeriod closed = periods.close(TestPrincipals.SYSTEM, period.id());
+    AccountingPeriod closed =
+        new TransactionTemplate(transactionManager)
+            .execute(status -> {
+              jdbc.sql("SELECT ledger.lock_period_administration(:ledger)")
+                  .param("ledger", s.ledgerId().value())
+                  .query((rs, n) -> 1)
+                  .single();
+              counts[0] = posted.get();
+              jdbc.sql("SELECT ledger.lock_period_gate(:period, true)")
+                  .param("period", period.id().value())
+                  .query((rs, n) -> 1)
+                  .single();
+              counts[1] = posted.get();
+              return periods.close(TestPrincipals.SYSTEM, period.id());
+            });
     long closeMillis = (System.nanoTime() - closeStarted) / 1_000_000;
-    int postedAtClose = posted.get();
+    int postedBeforeGate = counts[0];
+    int postedWhileGateWaited = counts[1] - counts[0];
     for (Future<?> writer : writers) {
       writer.get(2, TimeUnit.MINUTES);
     }
 
     System.out.printf(
-        "period close race: posted=%d rejected=%d postedBeforeClose=%d postedWhileClosing=%d"
+        "period close race: posted=%d rejected=%d postedBeforeGate=%d postedWhileGateWaited=%d"
             + " closeMillis=%d%n",
-        posted.get(),
-        rejected.get(),
-        postedBeforeClose,
-        postedAtClose - postedBeforeClose,
-        closeMillis);
+        posted.get(), rejected.get(), postedBeforeGate, postedWhileGateWaited, closeMillis);
     assertThat(unexpected).isEmpty();
     assertThat(posted.get()).isPositive();
-    assertThat(postedAtClose - postedBeforeClose)
+    assertThat(postedWhileGateWaited)
         .as("postings admitted while the close waited; at most the writers already in flight")
         .isLessThanOrEqualTo(8);
     assertThat(
