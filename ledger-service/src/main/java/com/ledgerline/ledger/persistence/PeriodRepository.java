@@ -23,10 +23,6 @@ public class PeriodRepository {
   private static final String COLUMNS =
       "id, ledger_id, starts_at, ends_at, status, closed_at, closed_by_api_key_id";
 
-  /**
-   * The covering period of an effective time, locked FOR SHARE: the same lock the posting trigger
-   * takes, taken first so that the period comes before balance rows in the lock order.
-   */
   static final String FIND_COVERING =
       "SELECT id FROM ledger.accounting_periods"
           + " WHERE ledger_id = :ledgerId"
