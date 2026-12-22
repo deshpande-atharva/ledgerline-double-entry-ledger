@@ -25,10 +25,18 @@ See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) for the full sc
 
 ## Status
 
-Foundation only: there is no ledger functionality yet. The repository currently contains the
-build, a Spring Boot service skeleton, a PostgreSQL environment with separate migration and
-runtime roles, a baseline migration, integration tests against real PostgreSQL, and design
-documentation. See [CHANGELOG.md](CHANGELOG.md) and
+The ledger core exists as a service-layer capability; there is no HTTP API yet. Implemented:
+
+- money and currency types with integer minor units and exponent-aware parsing;
+- ledgers, accounts, transactions, entries and materialized balances in PostgreSQL;
+- database-enforced balancing, entry immutability, currency and ledger isolation, and a
+  no-negative backstop, which hold even for raw SQL that bypasses the application;
+- a posting engine with deterministic row locking and atomic balance updates;
+- current and historical balance queries, trial balance and balance-drift checks;
+- a payments-platform chart of accounts.
+
+Holds, reversals, accounting periods, FX, messaging, settlement, reconciliation, authentication
+and the UI are not built yet. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
@@ -39,7 +47,7 @@ documentation. See [CHANGELOG.md](CHANGELOG.md) and
 | Framework | Spring Boot 4.1 |
 | Persistence | PostgreSQL 18, Spring JDBC (`JdbcClient`), Flyway |
 | Build | Gradle (Kotlin DSL, version catalog, wrapper) |
-| Tests | JUnit 5, AssertJ, Testcontainers |
+| Tests | JUnit 5, AssertJ, jqwik, ArchUnit, Testcontainers |
 | Local environment | Docker Compose |
 
 The reasons for these choices are recorded in [docs/adr](docs/adr).
@@ -48,8 +56,8 @@ The reasons for these choices are recorded in [docs/adr](docs/adr).
 
 - Docker with Docker Compose v2, running. Integration tests use Testcontainers and need a
   reachable Docker daemon.
-- A JDK of version 17 or later to launch Gradle. The build compiles and tests with Java 21; if
-  no Java 21 installation is found, Gradle downloads one through its toolchain resolver.
+- A JDK of version 17 or later to launch the Gradle wrapper. The Gradle daemon, compilation and
+  tests all run on Java 21; if no Java 21 installation is found, Gradle downloads one.
 - No global Gradle installation is needed; use the wrapper.
 
 ## Build and test
@@ -90,8 +98,10 @@ again on the next start.
 | `ledgerline_owner` | Flyway migrations | owns database `ledgerline` and schema `ledger` |
 | `ledgerline_app` | application runtime | `CONNECT`, `USAGE` on `ledger`, `SELECT` and `INSERT` on tables created by the owner; no DDL, no `UPDATE`/`DELETE` unless a migration grants it for a specific table |
 
-The application refuses to start if its datasource cannot connect or is connected as a
-superuser.
+Migrations grant each ledger table's privileges explicitly. Journal tables
+(`ledger_transactions`, `entries`) are append-only for the runtime role, and only
+`account_balances` can be updated. The application refuses to start if its datasource cannot
+connect or is connected as a superuser.
 
 ## Repository layout
 
@@ -106,4 +116,4 @@ docs/                      requirements, invariants, architecture, research, ADR
 
 ## License
 
-No license has been chosen yet.
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).

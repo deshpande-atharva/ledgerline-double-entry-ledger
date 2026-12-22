@@ -26,14 +26,52 @@ Kafka) can run independently of fast unit tests.
 
 | Layer | Purpose | Tools | Status |
 |---|---|---|---|
-| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit 5, AssertJ | One test (configuration consistency) |
-| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Planned |
-| Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test | In place for the foundation |
-| Architecture | Module boundaries and dependency rules. | ArchUnit | Planned |
-| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Planned |
+| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit 5, AssertJ | Money, parsing, balance formulas, posting rules |
+| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database |
+| Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test | Ledger schema, triggers, privileges, services |
+| Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; integration-test conventions |
+| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests for lock ordering and the no-negative rule; full study planned |
 | Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Toxiproxy, Testcontainers | Planned |
 | Load and performance | Posting throughput and latency under contention; validation of the locking strategy. | k6 | Planned |
 | End-to-end UI | Breaks investigation workflows. | Playwright | Planned |
+
+## Test isolation and the container guard
+
+Every integration test extends `PostgresTestSupport`, and every Spring test extends
+`SpringIntegrationTest`, which checks before each test that the datasource points at the
+Testcontainers-mapped host and port and not at a local PostgreSQL (5432) or the Compose
+environment (55432). Tests that start the application directly (jqwik properties) get the same
+check. An ArchUnit test (`IntegrationTestConventionsTest`) fails the build if an integration test
+does not follow these rules or opens raw JDBC connections outside the support class.
+
+Tests never delete data. Each test creates its own ledger and asserts only on that ledger, so
+tests are independent of order and of each other.
+
+## Database-level tests
+
+`LedgerDatabaseInvariantsIT` connects as the schema owner, which has every table privilege, and
+uses raw SQL that bypasses the application. A violation must therefore be stopped by a trigger or
+constraint, and each test asserts the specific SQLSTATE and message. `LedgerPrivilegesIT` checks
+the runtime role's exact table privileges and that it cannot alter history or reference data.
+
+## Property tests
+
+- `BalanceModelProperties` (unit, 300 tries): random accounts on both normal sides and in
+  several currencies, random balanced posted and pending transactions; domain balances must equal
+  a naive reference computed by signed summation, and the trial balance must be zero.
+- `PostingPropertiesIT` (integration, 100 tries, up to 15 operations each): random sequences of
+  valid and deliberately invalid postings through `PostingService`. Results must match a reference
+  model, including which postings are rejected for insufficient balance; rejected postings must
+  leave the database unchanged; at the end balances, every historical version, drift and trial
+  balance are checked.
+
+jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
+
+## Mutation checks
+
+Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
+confirming the tests fail, for example removing the deferred balance trigger or the `ORDER BY` in
+the lock query.
 
 ## What the foundation tests prove today
 

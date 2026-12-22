@@ -35,6 +35,24 @@ that the decision depends on is read under a row lock.
 - Any code path that locks balance rows in a different order risks deadlocks; this is enforced by
   routing all balance locking through one component.
 
+## Implementation
+
+- `AccountBalanceRepository.LOCK_FOR_UPDATE` locks all balance rows of a posting in one statement:
+  `SELECT ... FROM ledger.account_balances WHERE account_id IN (...) ORDER BY account_id FOR UPDATE`.
+  PostgreSQL locks rows as the sorted result is produced, so every posting acquires its locks in
+  ascending account id order.
+- `PostingService.post` runs at `READ COMMITTED` (stated explicitly). The no-negative check and
+  the new sums are computed from the locked rows, and each balance update is conditional on the
+  locked version.
+- The ordering must come from the query. A mutation test that removed `ORDER BY account_id`
+  produced `deadlock detected` errors even for postings that always list the same two accounts in
+  the same order: without `ORDER BY`, rows are returned (and locked) in scan order, which changes
+  as row versions move.
+- A concurrency smoke test (16 threads, 3,200 postings over five shared accounts, half listing
+  the accounts in reverse order) completed with no failures, no new deadlocks in
+  `pg_stat_database`, zero trial balance and no drift. This is evidence of correctness, not of
+  performance; the comparison with the alternatives below is still outstanding.
+
 ## Validation plan
 
 Concurrency tests against real PostgreSQL racing debits against a single no-negative account and

@@ -46,6 +46,41 @@ A pending entry has exactly two possible futures: it is posted (as a new posted 
 single permitted state transition) or it is discarded. Once posted or discarded it never changes
 again. This keeps history immutable while still letting holds reserve funds.
 
+## Balance formulas
+
+Each account keeps four non-negative sums: posted debits (PD), posted credits (PC), and the
+pending-only debits (pd) and credits (pc). Pending sums cover entries that are still pending; they
+are not cumulative with the posted sums. Balances are signed so that a positive value is on the
+account's normal side:
+
+| Normal balance | Posted | Pending | Available |
+|---|---|---|---|
+| Credit | PC − PD | (PC + pc) − (PD + pd) | PC − (PD + pd) |
+| Debit | PD − PC | (PD + pd) − (PC + pc) | PD − (PC + pc) |
+
+Available balance counts pending entries against the account (a hold on a wallet is a pending
+debit) but not pending entries in its favour, so funds are reserved before they move and are not
+spendable before they arrive. The formulas are implemented once, in `BalanceSums.balances`, with
+overflow-checked arithmetic.
+
+Historical balances (as of an account version, or as of an effective time) are computed from
+posted entries only. Pending amounts are not reconstructed for past points in time.
+
+## Booking order is not commit order
+
+Every transaction gets a `booking_seq` from a PostgreSQL identity column when it is inserted.
+Values increase in the order transactions are *booked*, but they are not a commit order:
+
+- a transaction that takes a lower value can commit after one that took a higher value, because
+  values are assigned at insert time and commits happen later;
+- values can have gaps, because a rolled-back transaction still consumes its value.
+
+A reader that has seen everything up to `booking_seq = N` may later find a newly committed
+transaction with a value below `N`. `booking_seq` must therefore never be used as a commit
+watermark, for example to page through "new" transactions for event publication. Per-account
+ordering uses `account_version`, which is assigned under the account row lock and is therefore
+gap-free and in commit order for that account.
+
 ## Authorization, capture and settlement
 
 For card acquiring:
@@ -65,6 +100,59 @@ returns the unused amount.
 
 The invariant for holds is that captured plus released never exceeds authorized, and every hold
 ends in exactly one terminal state (INV-07).
+
+## Chart of accounts and money flows
+
+Every ledger starts with this chart, in the ledger's currency:
+
+| Code | Type | Normal | No-negative | Purpose |
+|---|---|---|---|---|
+| `BANK_CASH` | Asset | Debit | No | Cash held at the settlement bank |
+| `PROCESSOR_RECEIVABLE` | Asset | Debit | No | Captured card volume the processor owes the platform |
+| `SETTLEMENT_CLEARING` | Asset | Debit | No | Settled volume expected to arrive in the bank |
+| `MERCHANT_PAYABLE` | Liability | Credit | No | Amounts owed to merchants |
+| `CUSTOMER_WALLETS` | Liability | Credit | Yes | Stored value owed to wallet customers |
+| `FEE_REVENUE` | Revenue | Credit | No | Fees charged to merchants |
+| `FX_POSITION_<CCY>` | Asset | Debit | No | Currency position used by FX conversions |
+| `SUSPENSE` | Liability | Credit | No | Money received that cannot yet be attributed |
+| `WRITE_OFF_EXPENSE` | Expense | Debit | No | Amounts written off |
+
+Only customer wallets forbid negative balances: the platform must never let a customer spend
+money it does not hold. Asset and clearing accounts may go negative transiently (for example, when
+a payout leaves the bank before a settlement arrives). Further accounts, such as per-customer
+wallets, are opened with `LedgerSetupService.openAccount`.
+
+### Worked example (USD, amounts in cents)
+
+| # | Event | Debit | Credit |
+|---|---|---|---|
+| 1 | Card capture of $100.00 for a merchant; the platform keeps a $2.90 fee | `PROCESSOR_RECEIVABLE` 10000 | `MERCHANT_PAYABLE` 9710, `FEE_REVENUE` 290 |
+| 2 | End-of-day settlement: the processor confirms the capture for payout | `SETTLEMENT_CLEARING` 10000 | `PROCESSOR_RECEIVABLE` 10000 |
+| 3 | The processor payout arrives at the bank | `BANK_CASH` 10000 | `SETTLEMENT_CLEARING` 10000 |
+| 4 | Merchant payout | `MERCHANT_PAYABLE` 9710 | `BANK_CASH` 9710 |
+| 5 | Customer tops up a wallet with $50.00 by bank transfer | `BANK_CASH` 5000 | `CUSTOMER_WALLETS` 5000 |
+| 6 | Customer spends $20.00 from the wallet at a merchant | `CUSTOMER_WALLETS` 2000 | `MERCHANT_PAYABLE` 2000 |
+| 7 | An unidentified $7.00 bank credit arrives | `BANK_CASH` 700 | `SUSPENSE` 700 |
+
+Resulting balances (positive on the normal side):
+
+| Account | Balance |
+|---|---|
+| `BANK_CASH` | 5990 |
+| `PROCESSOR_RECEIVABLE` | 0 |
+| `SETTLEMENT_CLEARING` | 0 |
+| `MERCHANT_PAYABLE` | 2000 |
+| `CUSTOMER_WALLETS` | 3000 |
+| `FEE_REVENUE` | 290 |
+| `SUSPENSE` | 700 |
+
+Assets (5990) equal liabilities (2000 + 3000 + 700) plus revenue (290), and the trial balance is
+zero. A spend of more than $30.00 from the wallet after step 6 would be rejected with
+`INSUFFICIENT_AVAILABLE_BALANCE`. The example is executed as an integration test
+(`PostingServiceIT.documentedMoneyFlowsProduceDocumentedBalances`).
+
+Processor fees charged *to* the platform, chargebacks and refunds are not modelled yet; they will
+need their own expense and receivable accounts.
 
 ## Value date and booking order
 

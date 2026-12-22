@@ -13,3 +13,4 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0005](0005-ordered-pessimistic-locking.md) | Pessimistic ordered locking at Read Committed | Proposed |
 | [0006](0006-transactional-outbox-and-inbox.md) | Transactional outbox and inbox dedupe for effectively-once processing | Proposed |
 | [0007](0007-version-pins.md) | Version pins: Spring Boot 4.1, PostgreSQL 18, Java 21 | Accepted |
+| [0008](0008-application-maintained-balances.md) | Application-maintained materialized balances | Accepted |
