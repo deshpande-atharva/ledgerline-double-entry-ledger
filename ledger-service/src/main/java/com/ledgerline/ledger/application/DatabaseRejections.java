@@ -40,7 +40,7 @@ public class DatabaseRejections {
     }
     if (rejection.get().backstop() && firstTime(e)) {
       Rejection r = rejection.get();
-      counter(r.constraint()).increment();
+      counter(r.constraint(), r.code().isPresent()).increment();
       log.warn(
           "Database backstop rejected a write: constraint={} sqlState={} ledgerError={}",
           r.constraint(),
@@ -56,15 +56,21 @@ public class DatabaseRejections {
     }
   }
 
-  private Counter counter(String constraint) {
+  /**
+   * The counter of one constraint. {@code mapped} says whether the rejection became a ledger error
+   * (a domain rule the application should have caught) or was returned unchanged (a violation with
+   * no single domain meaning, which surfaces as a server error).
+   */
+  private Counter counter(String constraint, boolean mapped) {
     return counters.computeIfAbsent(
-        constraint,
-        c ->
+        constraint + '|' + mapped,
+        key ->
             Counter.builder("ledger.database.backstop.rejections")
                 .description(
                     "Writes rejected by a database constraint or trigger after passing the"
                         + " application's own checks")
-                .tag("constraint", c)
+                .tag("constraint", constraint)
+                .tag("mapped", Boolean.toString(mapped))
                 .register(meterRegistry));
   }
 }

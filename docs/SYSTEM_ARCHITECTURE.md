@@ -429,8 +429,9 @@ database rejection goes through one translation (`LedgerSqlErrors.classify`, use
   missing account from a currency or ledger mismatch, or the `LL08x` FX checks, whose inputs are
   computed by the server) is returned unchanged and answered with 500.
 - Either way, a rejection of a rule Java should have caught first increments
-  `ledger_database_backstop_rejections_total{constraint}` (the constraint name, or the SQLSTATE
-  for a trigger) and logs one WARN line with the constraint, SQLSTATE and ledger error only, no
+  `ledger_database_backstop_rejections_total{constraint,mapped}` (the constraint name, or the
+  SQLSTATE for a trigger; `mapped` is `true` when the rejection became a ledger error and `false`
+  when it was returned unchanged) and logs one WARN line with the constraint, SQLSTATE and ledger error only, no
   values. Rules the database is meant to detect first (`accounts_ledger_code_key`,
   `accounts_ledger_currency_system_role_key`, `accounting_periods_no_overlap`) are translated but
   not counted.
@@ -728,7 +729,7 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_verification_violations_total` | counter | none |
 | `ledger_invariant_violations` | gauge | `ledger` |
 | `ledger_holds_expired_total` | counter | none |
-| `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE) |
+| `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE), `mapped` (`true` if translated to a ledger error, `false` if returned unchanged) |
 
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
 only transaction posting; their names are kept for continuity.

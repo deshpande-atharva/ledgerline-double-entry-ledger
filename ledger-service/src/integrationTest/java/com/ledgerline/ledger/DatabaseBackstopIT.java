@@ -59,7 +59,7 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
 
   @Test
   void mappedBackstopBecomesItsLedgerErrorAndIsCountedOnce() {
-    double before = count("accounting_periods_range_valid");
+    double before = count("accounting_periods_range_valid", true);
     DataAccessException violation =
         violate(
             "INSERT INTO ledger.accounting_periods (id, ledger_id, starts_at, ends_at)"
@@ -72,7 +72,8 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
         .isInstanceOfSatisfying(
             LedgerException.class,
             e -> assertThat(e.code()).isEqualTo(LedgerErrorCode.INVALID_PERIOD));
-    assertThat(count("accounting_periods_range_valid")).isEqualTo(before + 1);
+    assertThat(count("accounting_periods_range_valid", true)).isEqualTo(before + 1);
+    assertThat(count("accounting_periods_range_valid", false)).isZero();
     assertThat(logs.list)
         .singleElement()
         .satisfies(event -> {
@@ -88,7 +89,7 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
 
   @Test
   void unmappedViolationIsReturnedUnchangedAndCounted() {
-    double before = count("entries_account_fk");
+    double before = count("entries_account_fk", false);
     UUID transaction = UUID.randomUUID();
     DataAccessException violation =
         violate(
@@ -106,7 +107,8 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
     RuntimeException translated = rejections.translate(violation);
 
     assertThat(translated).isSameAs(violation);
-    assertThat(count("entries_account_fk")).isEqualTo(before + 1);
+    assertThat(count("entries_account_fk", false)).isEqualTo(before + 1);
+    assertThat(count("entries_account_fk", true)).isZero();
     assertThat(logs.list)
         .singleElement()
         .extracting(ILoggingEvent::getFormattedMessage)
@@ -116,7 +118,7 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
 
   @Test
   void ruleTheDatabaseDetectsFirstIsTranslatedWithoutCounting() {
-    double before = count("accounts_ledger_code_key");
+    double before = count("accounts_ledger_code_key", true);
     DataAccessException violation =
         violate(
             "INSERT INTO ledger.accounts (id, ledger_id, code, name, type, normal_balance,"
@@ -129,7 +131,8 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
         .isInstanceOfSatisfying(
             LedgerException.class,
             e -> assertThat(e.code()).isEqualTo(LedgerErrorCode.DUPLICATE_ACCOUNT_CODE));
-    assertThat(count("accounts_ledger_code_key")).isEqualTo(before);
+    assertThat(count("accounts_ledger_code_key", true)).isEqualTo(before);
+    assertThat(count("accounts_ledger_code_key", false)).isZero();
     assertThat(logs.list).isEmpty();
   }
 
@@ -143,11 +146,12 @@ class DatabaseBackstopIT extends SpringIntegrationTest {
                 .update());
   }
 
-  private double count(String constraint) {
+  private double count(String constraint, boolean mapped) {
     Counter counter =
         registry
             .find("ledger.database.backstop.rejections")
             .tag("constraint", constraint)
+            .tag("mapped", Boolean.toString(mapped))
             .counter();
     return counter == null ? 0 : counter.count();
   }
