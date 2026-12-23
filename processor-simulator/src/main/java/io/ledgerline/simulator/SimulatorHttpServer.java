@@ -1,0 +1,224 @@
+package io.ledgerline.simulator;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Serves the processor API and a separate admin API on the loopback interface, using the JDK HTTP
+ * server, which can close a connection without answering: closing an exchange before sending
+ * response headers drops the connection, which is how {@link FaultMode#DROP_AFTER} is simulated.
+ *
+ * <p>Processor API: {@code POST /authorizations}, {@code POST /captures}, {@code POST /cancels}
+ * (each with an Idempotency-Key header) and {@code GET /operations/{idempotencyKey}}.
+ *
+ * <p>Admin API: {@code GET|PUT /admin/settings}, {@code POST /admin/faults}, {@code POST
+ * /admin/refuse}, {@code POST /admin/reset}, {@code GET /admin/stats} and {@code GET
+ * /admin/keys/{idempotencyKey}}.
+ */
+@Component
+public class SimulatorHttpServer implements SmartLifecycle {
+
+  private final ProcessorEngine engine;
+  private final JsonMapper json;
+  private final SimulatorProperties properties;
+  private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+  private HttpServer api;
+  private HttpServer admin;
+  private int apiPort;
+  private volatile boolean running;
+
+  SimulatorHttpServer(ProcessorEngine engine, JsonMapper json, SimulatorProperties properties) {
+    this.engine = engine;
+    this.json = json;
+    this.properties = properties;
+  }
+
+  public int apiPort() {
+    return apiPort;
+  }
+
+  public int adminPort() {
+    return admin.getAddress().getPort();
+  }
+
+  @Override
+  public synchronized void start() {
+    startApi(properties.port());
+    admin = bind(properties.adminPort());
+    admin.createContext("/admin/", this::handleAdmin);
+    admin.start();
+    running = true;
+  }
+
+  @Override
+  public synchronized void stop() {
+    running = false;
+    if (api != null) {
+      api.stop(0);
+    }
+    if (admin != null) {
+      admin.stop(0);
+    }
+    executor.shutdownNow();
+  }
+
+  @Override
+  public boolean isRunning() {
+    return running;
+  }
+
+  /**
+   * Stops or resumes listening on the API port. While refusing, connection attempts to the API port
+   * fail; the admin API stays available.
+   */
+  public synchronized void refuseConnections(boolean refuse) {
+    if (refuse && api != null) {
+      api.stop(0);
+      api = null;
+    } else if (!refuse && api == null) {
+      startApi(apiPort);
+    }
+  }
+
+  public synchronized boolean refusingConnections() {
+    return api == null;
+  }
+
+  private void startApi(int port) {
+    api = bind(port);
+    api.createContext("/", this::handleApi);
+    api.start();
+    apiPort = api.getAddress().getPort();
+  }
+
+  private HttpServer bind(int port) {
+    try {
+      HttpServer server =
+          HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 64);
+      server.setExecutor(executor);
+      return server;
+    } catch (IOException e) {
+      throw new UncheckedIOException("Cannot listen on port " + port, e);
+    }
+  }
+
+  private void handleApi(HttpExchange exchange) throws IOException {
+    try (exchange) {
+      String method = exchange.getRequestMethod();
+      String path = exchange.getRequestURI().getPath();
+      String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
+      Reply reply;
+      if ("POST".equals(method) && "/authorizations".equals(path)) {
+        reply = engine.submit(Operation.AUTHORIZE, key, body(exchange));
+      } else if ("POST".equals(method) && "/captures".equals(path)) {
+        reply = engine.submit(Operation.CAPTURE, key, body(exchange));
+      } else if ("POST".equals(method) && "/cancels".equals(path)) {
+        reply = engine.submit(Operation.CANCEL, key, body(exchange));
+      } else if ("GET".equals(method) && path.startsWith("/operations/")) {
+        reply = engine.inquire(path.substring("/operations/".length()));
+      } else {
+        reply = Reply.of(404, "{\"error\":\"not_found\"}");
+      }
+      send(exchange, reply);
+    }
+  }
+
+  private void handleAdmin(HttpExchange exchange) throws IOException {
+    try (exchange) {
+      String method = exchange.getRequestMethod();
+      String path = exchange.getRequestURI().getPath();
+      try {
+        send(exchange, Reply.of(200, admin(method, path, body(exchange))));
+      } catch (IllegalArgumentException | JacksonException e) {
+        send(exchange, Reply.of(400, "{\"error\":\"invalid_admin_request\"}"));
+      }
+    }
+  }
+
+  private String admin(String method, String path, String body) {
+    switch (method + " " + path) {
+      case "GET /admin/settings" -> {
+        return json.writeValueAsString(engine.settings());
+      }
+      case "PUT /admin/settings" -> {
+        engine.configure(json.readValue(body, SimulatorSettings.class));
+        return json.writeValueAsString(engine.settings());
+      }
+      case "POST /admin/faults" -> {
+        JsonNode fault = json.readTree(body);
+        engine.script(
+            Operation.valueOf(fault.path("operation").asString("")),
+            FaultMode.valueOf(fault.path("mode").asString("")),
+            fault.path("count").asInt(1));
+        return "{}";
+      }
+      case "POST /admin/refuse" -> {
+        refuseConnections(json.readTree(body).path("refusing").asBoolean(false));
+        return "{\"refusing\":" + refusingConnections() + "}";
+      }
+      case "POST /admin/reset" -> {
+        engine.reset();
+        refuseConnections(false);
+        return "{}";
+      }
+      case "GET /admin/stats" -> {
+        ObjectNode stats = json.createObjectNode();
+        ObjectNode received = stats.putObject("received");
+        ObjectNode processed = stats.putObject("processed");
+        for (Operation op : Operation.values()) {
+          received.put(op.name(), engine.received(op));
+          processed.put(op.name(), engine.processed(op));
+        }
+        stats.put("replays", engine.replays());
+        return json.writeValueAsString(stats);
+      }
+      default -> {
+        if ("GET".equals(method) && path.startsWith("/admin/keys/")) {
+          String key = path.substring("/admin/keys/".length());
+          return json.writeValueAsString(
+              Map.of("received", engine.receivedWithKey(key), "recorded", engine.hasRecord(key)));
+        }
+        throw new IllegalArgumentException("unknown admin request");
+      }
+    }
+  }
+
+  private static String body(HttpExchange exchange) throws IOException {
+    return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+  }
+
+  private static void send(HttpExchange exchange, Reply reply) throws IOException {
+    if (reply.drop()) {
+      return;
+    }
+    if (!reply.delay().isZero()) {
+      try {
+        Thread.sleep(reply.delay());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+    byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set("Content-Type", "application/json");
+    exchange.sendResponseHeaders(reply.status(), bytes.length == 0 ? -1 : bytes.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(bytes);
+    }
+  }
+}

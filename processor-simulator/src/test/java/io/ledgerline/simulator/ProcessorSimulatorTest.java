@@ -1,0 +1,387 @@
+package io.ledgerline.simulator;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.ConfigurableApplicationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class ProcessorSimulatorTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  private final List<ConfigurableApplicationContext> started = new ArrayList<>();
+  private final HttpClient client =
+      HttpClient.newBuilder()
+          .version(HttpClient.Version.HTTP_1_1)
+          .connectTimeout(Duration.ofSeconds(2))
+          .build();
+
+  @AfterEach
+  void stop() {
+    started.forEach(ConfigurableApplicationContext::close);
+  }
+
+  private Simulator start(String... extra) {
+    List<String> args =
+        new ArrayList<>(
+            List.of(
+                "--simulator.port=0",
+                "--simulator.admin-port=0",
+                "--simulator.timeout-after-delay=1500ms"));
+    args.addAll(List.of(extra));
+    ConfigurableApplicationContext context =
+        ProcessorSimulatorApplication.startEmbedded(args.toArray(String[]::new));
+    started.add(context);
+    return new Simulator(
+        context.getBean(ProcessorEngine.class), context.getBean(SimulatorHttpServer.class));
+  }
+
+  private record Simulator(ProcessorEngine engine, SimulatorHttpServer server) {}
+
+  private record Answer(int status, JsonNode body) {}
+
+  private Answer post(Simulator sim, String path, String key, String body) throws Exception {
+    return post(sim, path, key, body, Duration.ofSeconds(5));
+  }
+
+  private Answer post(Simulator sim, String path, String key, String body, Duration timeout)
+      throws Exception {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + sim.server().apiPort() + path))
+            .timeout(timeout)
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+    if (key != null) {
+      request.header("Idempotency-Key", key);
+    }
+    HttpResponse<String> response =
+        client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    return new Answer(response.statusCode(), parse(response.body()));
+  }
+
+  private Answer inquire(Simulator sim, String key) throws Exception {
+    HttpResponse<String> response =
+        client.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + sim.server().apiPort() + "/operations/" + key))
+                .timeout(Duration.ofSeconds(5))
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    return new Answer(response.statusCode(), parse(response.body()));
+  }
+
+  private Answer admin(Simulator sim, String method, String path, String body) throws Exception {
+    HttpResponse<String> response =
+        client.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + sim.server().adminPort() + path))
+                .timeout(Duration.ofSeconds(5))
+                .method(
+                    method,
+                    body == null
+                        ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    return new Answer(response.statusCode(), parse(response.body()));
+  }
+
+  private static JsonNode parse(String body) {
+    try {
+      return JSON.readTree(body);
+    } catch (RuntimeException e) {
+      return JSON.missingNode();
+    }
+  }
+
+  private static String authorization(long amount, String token) {
+    return "{\"amountMinor\":" + amount + ",\"currency\":\"USD\",\"cardToken\":\"" + token + "\"}";
+  }
+
+  private static String capture(String reference, long amount) {
+    return "{\"authorizationReference\":\"" + reference + "\",\"amountMinor\":" + amount + "}";
+  }
+
+  private static String key() {
+    return "k-" + UUID.randomUUID();
+  }
+
+  @Test
+  void repeatedKeyReturnsTheRecordedResultWithoutProcessingAgain() throws Exception {
+    Simulator sim = start();
+    String key = key();
+
+    Answer first = post(sim, "/authorizations", key, authorization(1_000, "tok_visa"));
+    Answer second = post(sim, "/authorizations", key, authorization(1_000, "tok_visa"));
+
+    assertThat(first.status()).isEqualTo(200);
+    assertThat(first.body().path("status").asString()).isEqualTo("AUTHORIZED");
+    assertThat(second.body()).isEqualTo(first.body());
+    assertThat(sim.engine().processed(Operation.AUTHORIZE)).isEqualTo(1);
+    assertThat(sim.engine().replays()).isEqualTo(1);
+  }
+
+  @Test
+  void repeatedKeyWithADifferentRequestIsRejected() throws Exception {
+    Simulator sim = start();
+    String key = key();
+    post(sim, "/authorizations", key, authorization(1_000, "tok_visa"));
+
+    Answer reused = post(sim, "/authorizations", key, authorization(2_000, "tok_visa"));
+
+    assertThat(reused.status()).isEqualTo(422);
+    assertThat(reused.body().path("error").asString()).isEqualTo("idempotency_key_reused");
+  }
+
+  @Test
+  void missingIdempotencyKeyIsRejected() throws Exception {
+    Simulator sim = start();
+
+    assertThat(post(sim, "/authorizations", null, authorization(1, "tok")).status()).isEqualTo(400);
+  }
+
+  @Test
+  void captureAndCancelFollowTheAuthorizationState() throws Exception {
+    Simulator sim = start();
+    String reference =
+        post(sim, "/authorizations", key(), authorization(1_000, "tok_visa"))
+            .body()
+            .path("reference")
+            .asString();
+
+    assertThat(post(sim, "/captures", key(), capture(reference, 1_001)).status()).isEqualTo(422);
+    Answer captured = post(sim, "/captures", key(), capture(reference, 600));
+    Answer again = post(sim, "/captures", key(), capture(reference, 100));
+    Answer cancel =
+        post(sim, "/cancels", key(), "{\"authorizationReference\":\"" + reference + "\"}");
+
+    assertThat(captured.status()).isEqualTo(200);
+    assertThat(captured.body().path("status").asString()).isEqualTo("CAPTURED");
+    assertThat(captured.body().path("amountMinor").asLong()).isEqualTo(600);
+    assertThat(again.status()).isEqualTo(409);
+    assertThat(cancel.status()).isEqualTo(409);
+    assertThat(post(sim, "/captures", key(), capture("auth_missing", 1)).status()).isEqualTo(404);
+  }
+
+  @Test
+  void inquiryReturnsTheRecordedOperationOrNotFound() throws Exception {
+    Simulator sim = start();
+    String key = key();
+    Answer authorized = post(sim, "/authorizations", key, authorization(500, "tok"));
+
+    Answer found = inquire(sim, key);
+    Answer missing = inquire(sim, key());
+
+    assertThat(found.status()).isEqualTo(200);
+    assertThat(found.body().path("operation").asString()).isEqualTo("AUTHORIZE");
+    assertThat(found.body().path("httpStatus").asInt()).isEqualTo(200);
+    assertThat(found.body().path("response")).isEqualTo(authorized.body());
+    assertThat(missing.status()).isEqualTo(404);
+  }
+
+  @Test
+  void errorBeforeProcessingRecordsNothing() throws Exception {
+    Simulator sim = start();
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.ERROR_BEFORE, 1);
+    String key = key();
+
+    Answer failed = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(failed.status()).isEqualTo(500);
+    assertThat(sim.engine().hasRecord(key)).isFalse();
+    assertThat(inquire(sim, key).status()).isEqualTo(404);
+    assertThat(post(sim, "/authorizations", key, authorization(100, "tok")).status())
+        .isEqualTo(200);
+    assertThat(sim.engine().processed(Operation.AUTHORIZE)).isEqualTo(1);
+  }
+
+  @Test
+  void errorAfterProcessingRecordsTheResult() throws Exception {
+    Simulator sim = start();
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.ERROR_AFTER, 1);
+    String key = key();
+
+    Answer failed = post(sim, "/authorizations", key, authorization(100, "tok"));
+    Answer retried = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(failed.status()).isEqualTo(500);
+    assertThat(inquire(sim, key).body().path("response").path("status").asString())
+        .isEqualTo("AUTHORIZED");
+    assertThat(retried.status()).isEqualTo(200);
+    assertThat(sim.engine().processed(Operation.AUTHORIZE)).isEqualTo(1);
+  }
+
+  @Test
+  void timeoutAfterProcessingAnswersOnlyAfterTheClientGaveUp() throws Exception {
+    Simulator sim = start();
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.TIMEOUT_AFTER, 1);
+    String key = key();
+
+    assertThatThrownBy(() ->
+            post(sim, "/authorizations", key, authorization(100, "tok"), Duration.ofMillis(300)))
+        .isInstanceOf(HttpTimeoutException.class);
+
+    assertThat(sim.engine().hasRecord(key)).isTrue();
+    assertThat(sim.engine().processed(Operation.AUTHORIZE)).isEqualTo(1);
+  }
+
+  @Test
+  void dropAfterProcessingClosesTheConnectionWithoutAnswering() throws Exception {
+    Simulator sim = start();
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.DROP_AFTER, 1);
+    String key = key();
+
+    assertThatThrownBy(() -> post(sim, "/authorizations", key, authorization(100, "tok")))
+        .isInstanceOf(IOException.class)
+        .isNotInstanceOf(HttpTimeoutException.class);
+
+    assertThat(sim.engine().hasRecord(key)).isTrue();
+  }
+
+  @Test
+  void malformedAfterProcessingAnswersWithInvalidJson() throws Exception {
+    Simulator sim = start();
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.MALFORMED_AFTER, 1);
+    String key = key();
+
+    Answer answer = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(answer.status()).isEqualTo(200);
+    assertThat(answer.body().isMissingNode()).isTrue();
+    assertThat(sim.engine().hasRecord(key)).isTrue();
+  }
+
+  @Test
+  void rejectRecordsADefiniteRejectionWithoutEffect() throws Exception {
+    Simulator sim = start();
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.REJECT, 1);
+    String key = key();
+
+    Answer rejected = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(rejected.status()).isEqualTo(422);
+    assertThat(inquire(sim, key).body().path("httpStatus").asInt()).isEqualTo(422);
+  }
+
+  @Test
+  void refusingConnectionsFailsToConnectUntilResumed() throws Exception {
+    Simulator sim = start();
+    int port = sim.server().apiPort();
+    assertThat(admin(sim, "POST", "/admin/refuse", "{\"refusing\":true}").status()).isEqualTo(200);
+
+    assertThatThrownBy(() -> post(sim, "/authorizations", key(), authorization(1, "tok")))
+        .isInstanceOf(ConnectException.class);
+
+    admin(sim, "POST", "/admin/refuse", "{\"refusing\":false}");
+    assertThat(sim.server().apiPort()).isEqualTo(port);
+    assertThat(post(sim, "/authorizations", key(), authorization(1, "tok")).status())
+        .isEqualTo(200);
+  }
+
+  @Test
+  void declineRatesAreReproducibleForTheSameSeed() throws Exception {
+    List<String> firstRun = declines(start("--simulator.seed=42"));
+    List<String> secondRun = declines(start("--simulator.seed=42"));
+
+    assertThat(firstRun).isEqualTo(secondRun);
+    assertThat(firstRun).contains("AUTHORIZED", "DECLINED");
+  }
+
+  private List<String> declines(Simulator sim) throws Exception {
+    admin(
+        sim,
+        "PUT",
+        "/admin/settings",
+        JSON.writeValueAsString(new SimulatorSettings(0.3, 0.2, 0, 0, 0, 0, 0, 0, true)));
+    List<String> outcomes = new ArrayList<>();
+    for (int i = 0; i < 30; i++) {
+      JsonNode body = post(sim, "/authorizations", "seeded-" + i, authorization(10, "tok")).body();
+      outcomes.add(body.path("status").asString() + ":" + body.path("declineCode").asString(""));
+    }
+    return outcomes.stream().map(o -> o.substring(0, o.indexOf(':'))).toList();
+  }
+
+  @Test
+  void withoutDuplicateProtectionARepeatedKeyIsProcessedAgain() throws Exception {
+    Simulator sim = start();
+    sim.engine().configure(SimulatorSettings.DEFAULT.withDuplicateProtection(false));
+    String key = key();
+
+    Answer first = post(sim, "/authorizations", key, authorization(100, "tok"));
+    Answer second = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(sim.engine().processed(Operation.AUTHORIZE)).isEqualTo(2);
+    assertThat(second.body().path("reference").asString())
+        .isNotEqualTo(first.body().path("reference").asString());
+  }
+
+  @Test
+  void cardTokensSelectAScenarioOnlyWhenEnabled() throws Exception {
+    Simulator enabled = start("--simulator.scenario-selection=true");
+    Simulator disabled = start();
+
+    Answer declined =
+        post(enabled, "/authorizations", key(), authorization(10, "tok_sim_authorize_decline"));
+    Answer ignored =
+        post(disabled, "/authorizations", key(), authorization(10, "tok_sim_authorize_decline"));
+    String reference =
+        post(enabled, "/authorizations", key(), authorization(10, "tok_sim_capture_error_before"))
+            .body()
+            .path("reference")
+            .asString();
+    Answer captureFailed = post(enabled, "/captures", key(), capture(reference, 10));
+
+    assertThat(declined.body().path("status").asString()).isEqualTo("DECLINED");
+    assertThat(declined.body().path("declineCode").asString()).isEqualTo("do_not_honor");
+    assertThat(ignored.body().path("status").asString()).isEqualTo("AUTHORIZED");
+    assertThat(captureFailed.status()).isEqualTo(500);
+  }
+
+  @Test
+  void adminApiQueuesFaultsAndReportsStatistics() throws Exception {
+    Simulator sim = start();
+    admin(
+        sim,
+        "POST",
+        "/admin/faults",
+        "{\"operation\":\"CAPTURE\",\"mode\":\"REJECT\",\"count\":2}");
+    String key = key();
+    post(sim, "/authorizations", key, authorization(10, "tok"));
+
+    JsonNode stats = admin(sim, "GET", "/admin/stats", null).body();
+    JsonNode perKey = admin(sim, "GET", "/admin/keys/" + key, null).body();
+
+    assertThat(stats.path("processed").path("AUTHORIZE").asLong()).isEqualTo(1);
+    assertThat(perKey.path("received").asLong()).isEqualTo(1);
+    assertThat(perKey.path("recorded").asBoolean()).isTrue();
+    assertThat(admin(sim, "POST", "/admin/faults", "{\"operation\":\"NOPE\"}").status())
+        .isEqualTo(400);
+  }
+
+  @Test
+  void latencyDelaysEveryAnswer() throws Exception {
+    Simulator sim = start();
+    sim.engine().configure(new SimulatorSettings(0, 0, 0, 0, 0, 0, 200, 250, true));
+
+    long started = System.nanoTime();
+    post(sim, "/authorizations", key(), authorization(10, "tok"));
+
+    assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThan(Duration.ofMillis(190));
+  }
+}

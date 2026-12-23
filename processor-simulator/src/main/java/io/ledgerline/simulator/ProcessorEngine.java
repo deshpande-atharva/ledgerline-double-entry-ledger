@@ -1,0 +1,377 @@
+package io.ledgerline.simulator;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * The simulated processor: authorizations, captures and cancels, each idempotent by its
+ * Idempotency-Key, plus status inquiry by key. All state is in memory.
+ *
+ * <p>A fault mode is chosen per request: a scripted fault queued through the admin API comes first,
+ * then (when scenario selection is enabled) a fault named by the card token, then the configured
+ * failure rates. A repeated key is answered from the recorded result without processing again,
+ * unless duplicate protection is off; scripted faults still apply to repeats.
+ */
+@Component
+public class ProcessorEngine {
+
+  private static final String SCENARIO_PREFIX = "tok_sim_";
+
+  private record Recorded(Operation operation, String requestSignature, int status, String body) {}
+
+  private static final class Authorization {
+    final long amountMinor;
+    final String currency;
+    final String cardToken;
+    String state = "AUTHORIZED";
+
+    Authorization(long amountMinor, String currency, String cardToken) {
+      this.amountMinor = amountMinor;
+      this.currency = currency;
+      this.cardToken = cardToken;
+    }
+  }
+
+  private final JsonMapper json;
+  private final SimulatorProperties properties;
+  private final Map<String, Object> keyLocks = new ConcurrentHashMap<>();
+  private final Map<String, Recorded> recorded = new ConcurrentHashMap<>();
+  private final Map<String, Authorization> authorizations = new ConcurrentHashMap<>();
+  private final Map<String, AtomicLong> receivedByKey = new ConcurrentHashMap<>();
+  private final Map<Operation, AtomicLong> received = new EnumMap<>(Operation.class);
+  private final Map<Operation, AtomicLong> processed = new EnumMap<>(Operation.class);
+  private final AtomicLong replays = new AtomicLong();
+  private final Map<Operation, Deque<FaultMode>> scripted = new EnumMap<>(Operation.class);
+  private volatile SimulatorSettings settings = SimulatorSettings.DEFAULT;
+  private Random random;
+
+  ProcessorEngine(JsonMapper json, SimulatorProperties properties) {
+    this.json = json;
+    this.properties = properties;
+    reset();
+  }
+
+  /** Clears all recorded operations, counters, scripted faults and settings. */
+  public synchronized void reset() {
+    recorded.clear();
+    authorizations.clear();
+    receivedByKey.clear();
+    replays.set(0);
+    for (Operation op : Operation.values()) {
+      received.put(op, new AtomicLong());
+      processed.put(op, new AtomicLong());
+      scripted.put(op, new ArrayDeque<>());
+    }
+    settings = SimulatorSettings.DEFAULT;
+    random = new Random(properties.seed());
+  }
+
+  public SimulatorSettings settings() {
+    return settings;
+  }
+
+  public void configure(SimulatorSettings newSettings) {
+    settings = newSettings;
+  }
+
+  /** Applies {@code mode} to the next {@code count} requests of {@code operation}. */
+  public synchronized void script(Operation operation, FaultMode mode, int count) {
+    for (int i = 0; i < count; i++) {
+      scripted.get(operation).addLast(mode);
+    }
+  }
+
+  public long received(Operation operation) {
+    return received.get(operation).get();
+  }
+
+  public long processed(Operation operation) {
+    return processed.get(operation).get();
+  }
+
+  public long replays() {
+    return replays.get();
+  }
+
+  /** How many requests (of any operation, inquiries included) carried this idempotency key. */
+  public long receivedWithKey(String key) {
+    AtomicLong count = receivedByKey.get(key);
+    return count == null ? 0 : count.get();
+  }
+
+  public boolean hasRecord(String key) {
+    return recorded.containsKey(key);
+  }
+
+  /** Handles an authorization, capture or cancel request. */
+  public Reply submit(Operation operation, String idempotencyKey, String body) {
+    received.get(operation).incrementAndGet();
+    if (idempotencyKey == null || idempotencyKey.isBlank()) {
+      return error(400, "idempotency_key_required");
+    }
+    receivedByKey.computeIfAbsent(idempotencyKey, k -> new AtomicLong()).incrementAndGet();
+    JsonNode request;
+    try {
+      request = json.readTree(body == null ? "" : body);
+    } catch (JacksonException e) {
+      return error(400, "malformed_request");
+    }
+    if (request == null || !request.isObject()) {
+      return error(400, "malformed_request");
+    }
+    String signature = operation + ":" + canonical(request);
+    synchronized (keyLocks.computeIfAbsent(idempotencyKey, k -> new Object())) {
+      Recorded existing = recorded.get(idempotencyKey);
+      if (existing != null && settings.duplicateProtection()) {
+        if (existing.operation() != operation || !existing.requestSignature().equals(signature)) {
+          return error(422, "idempotency_key_reused");
+        }
+        replays.incrementAndGet();
+        FaultMode mode = nextScripted(operation).orElse(FaultMode.NONE);
+        if (mode == FaultMode.ERROR_BEFORE) {
+          return error(500, "internal_error");
+        }
+        return deliver(Reply.of(existing.status(), existing.body()), mode);
+      }
+      FaultMode mode = chooseMode(operation, request);
+      pause();
+      if (!mode.processes()) {
+        return error(500, "internal_error");
+      }
+      Reply result =
+          mode == FaultMode.REJECT ? error(422, "rejected") : process(operation, request, mode);
+      recorded.put(
+          idempotencyKey, new Recorded(operation, signature, result.status(), result.body()));
+      processed.get(operation).incrementAndGet();
+      return deliver(result, mode);
+    }
+  }
+
+  /** Answers a status inquiry: the recorded result of the operation sent with this key. */
+  public Reply inquire(String idempotencyKey) {
+    received.get(Operation.INQUIRY).incrementAndGet();
+    receivedByKey.computeIfAbsent(idempotencyKey, k -> new AtomicLong()).incrementAndGet();
+    FaultMode mode = nextScripted(Operation.INQUIRY).orElse(FaultMode.NONE);
+    pause();
+    if (mode == FaultMode.ERROR_BEFORE || mode == FaultMode.ERROR_AFTER) {
+      return error(500, "internal_error");
+    }
+    Recorded found = recorded.get(idempotencyKey);
+    if (found == null) {
+      return deliver(error(404, "operation_not_found"), mode);
+    }
+    ObjectNode answer = json.createObjectNode();
+    answer.put("idempotencyKey", idempotencyKey);
+    answer.put("operation", found.operation().name());
+    answer.put("httpStatus", found.status());
+    answer.set("response", json.readTree(found.body()));
+    return deliver(Reply.of(200, json.writeValueAsString(answer)), mode);
+  }
+
+  private Reply deliver(Reply result, FaultMode mode) {
+    return switch (mode) {
+      case ERROR_AFTER -> error(500, "internal_error");
+      case TIMEOUT_AFTER -> result.delayed(properties.timeoutAfterDelay());
+      case DROP_AFTER -> Reply.dropped();
+      case MALFORMED_AFTER -> Reply.of(200, "{\"status\": \"AUTHOR");
+      default -> result;
+    };
+  }
+
+  private Reply process(Operation operation, JsonNode request, FaultMode mode) {
+    return switch (operation) {
+      case AUTHORIZE -> authorize(request, mode);
+      case CAPTURE -> capture(request);
+      case CANCEL -> cancel(request);
+      case INQUIRY -> throw new IllegalArgumentException("inquiries are not submitted");
+    };
+  }
+
+  private Reply authorize(JsonNode request, FaultMode mode) {
+    long amount = request.path("amountMinor").asLong(0);
+    String currency = request.path("currency").asString("");
+    String token = request.path("cardToken").asString("");
+    if (amount <= 0 || !currency.matches("[A-Z]{3}") || token.isBlank()) {
+      return error(400, "invalid_authorization_request");
+    }
+    String reference = reference("auth");
+    ObjectNode body = json.createObjectNode();
+    body.put("reference", reference);
+    if (mode == FaultMode.DECLINE || mode == FaultMode.INSUFFICIENT_FUNDS) {
+      body.put("status", "DECLINED");
+      body.put("declineCode", mode == FaultMode.DECLINE ? "do_not_honor" : "insufficient_funds");
+      return Reply.of(200, json.writeValueAsString(body));
+    }
+    authorizations.put(reference, new Authorization(amount, currency, token));
+    body.put("status", "AUTHORIZED");
+    body.put("amountMinor", amount);
+    body.put("currency", currency);
+    return Reply.of(200, json.writeValueAsString(body));
+  }
+
+  private Reply capture(JsonNode request) {
+    Authorization authorization =
+        authorizations.get(request.path("authorizationReference").asString(""));
+    long amount = request.path("amountMinor").asLong(0);
+    if (authorization == null) {
+      return error(404, "authorization_not_found");
+    }
+    synchronized (authorization) {
+      if (!"AUTHORIZED".equals(authorization.state)) {
+        return error(409, "authorization_not_capturable");
+      }
+      if (amount <= 0 || amount > authorization.amountMinor) {
+        return error(422, "amount_exceeds_authorization");
+      }
+      authorization.state = "CAPTURED";
+    }
+    ObjectNode body = json.createObjectNode();
+    body.put("reference", reference("cap"));
+    body.put("status", "CAPTURED");
+    body.put("amountMinor", amount);
+    body.put("currency", authorization.currency);
+    return Reply.of(200, json.writeValueAsString(body));
+  }
+
+  private Reply cancel(JsonNode request) {
+    Authorization authorization =
+        authorizations.get(request.path("authorizationReference").asString(""));
+    if (authorization == null) {
+      return error(404, "authorization_not_found");
+    }
+    synchronized (authorization) {
+      if (!"AUTHORIZED".equals(authorization.state)) {
+        return error(409, "authorization_not_cancelable");
+      }
+      authorization.state = "CANCELED";
+    }
+    ObjectNode body = json.createObjectNode();
+    body.put("reference", reference("can"));
+    body.put("status", "CANCELED");
+    return Reply.of(200, json.writeValueAsString(body));
+  }
+
+  private FaultMode chooseMode(Operation operation, JsonNode request) {
+    Optional<FaultMode> queued = nextScripted(operation);
+    if (queued.isPresent()) {
+      return queued.get();
+    }
+    if (properties.scenarioSelection()) {
+      Optional<FaultMode> fromToken = scenario(operation, request);
+      if (fromToken.isPresent()) {
+        return fromToken.get();
+      }
+    }
+    SimulatorSettings s = settings;
+    double draw = draw();
+    double[] rates = {
+      operation == Operation.AUTHORIZE ? s.declineRate() : 0,
+      operation == Operation.AUTHORIZE ? s.insufficientFundsRate() : 0,
+      s.errorBeforeRate(),
+      s.errorAfterRate(),
+      s.timeoutAfterRate(),
+      s.dropAfterRate()
+    };
+    FaultMode[] modes = {
+      FaultMode.DECLINE,
+      FaultMode.INSUFFICIENT_FUNDS,
+      FaultMode.ERROR_BEFORE,
+      FaultMode.ERROR_AFTER,
+      FaultMode.TIMEOUT_AFTER,
+      FaultMode.DROP_AFTER
+    };
+    double cumulative = 0;
+    for (int i = 0; i < rates.length; i++) {
+      cumulative += rates[i];
+      if (draw < cumulative) {
+        return modes[i];
+      }
+    }
+    return FaultMode.NONE;
+  }
+
+  /**
+   * A fault named by a card token {@code tok_sim_<operation>_<mode>}, for example {@code
+   * tok_sim_capture_timeout_after}. Captures and cancels use the token of their authorization.
+   */
+  private Optional<FaultMode> scenario(Operation operation, JsonNode request) {
+    String token =
+        switch (operation) {
+          case AUTHORIZE -> request.path("cardToken").asString("");
+          case CAPTURE, CANCEL -> {
+            Authorization a =
+                authorizations.get(request.path("authorizationReference").asString(""));
+            yield a == null ? "" : a.cardToken;
+          }
+          case INQUIRY -> "";
+        };
+    String prefix = SCENARIO_PREFIX + operation.name().toLowerCase(Locale.ROOT) + "_";
+    if (!token.startsWith(prefix)) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(
+          FaultMode.valueOf(token.substring(prefix.length()).toUpperCase(Locale.ROOT)));
+    } catch (IllegalArgumentException e) {
+      return Optional.empty();
+    }
+  }
+
+  private synchronized Optional<FaultMode> nextScripted(Operation operation) {
+    return Optional.ofNullable(scripted.get(operation).pollFirst());
+  }
+
+  private synchronized double draw() {
+    return random.nextDouble();
+  }
+
+  private synchronized String reference(String prefix) {
+    return prefix
+        + "_"
+        + new UUID(random.nextLong(), random.nextLong()).toString().replace("-", "");
+  }
+
+  private void pause() {
+    SimulatorSettings s = settings;
+    long millis = s.latencyMinMillis();
+    if (s.latencyMaxMillis() > s.latencyMinMillis()) {
+      synchronized (this) {
+        millis += (long) (random.nextDouble() * (s.latencyMaxMillis() - s.latencyMinMillis()));
+      }
+    }
+    if (millis > 0) {
+      try {
+        Thread.sleep(Duration.ofMillis(millis));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  private String canonical(JsonNode request) {
+    Map<String, String> fields = new HashMap<>();
+    request.properties().forEach(p -> fields.put(p.getKey(), p.getValue().toString()));
+    return new java.util.TreeMap<>(fields).toString();
+  }
+
+  private Reply error(int status, String code) {
+    ObjectNode body = json.createObjectNode();
+    body.put("error", code);
+    return Reply.of(status, json.writeValueAsString(body));
+  }
+}

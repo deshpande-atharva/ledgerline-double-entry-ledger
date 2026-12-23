@@ -6,6 +6,8 @@ postgres = "18.7"
 jqwik = "1.10.2"
 archunit = "1.5.1"
 springdoc = "3.2.0"
+resilience4j = "2.4.0"
+wiremock = "3.13.3"
 
 [libraries]
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
@@ -19,6 +21,11 @@ spring-boot-starter-security = { module = "org.springframework.boot:spring-boot-
 micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus" }
 springdoc-openapi-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
+spring-boot-starter = { module = "org.springframework.boot:spring-boot-starter" }
+jackson-databind = { module = "tools.jackson.core:jackson-databind" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker", version.ref = "resilience4j" }
+resilience4j-micrometer = { module = "io.github.resilience4j:resilience4j-micrometer", version.ref = "resilience4j" }
+wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
 
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }

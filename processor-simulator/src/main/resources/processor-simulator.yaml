@@ -1,0 +1,6 @@
+simulator:
+  port: 8090
+  admin-port: 8091
+  seed: 1
+  scenario-selection: false
+  timeout-after-delay: 10s
