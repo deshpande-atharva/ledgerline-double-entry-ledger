@@ -733,6 +733,29 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
 only transaction posting; their names are kept for continuity.
 
+## Planned evolution
+
+Not built. This section records the direction approved in
+[ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
+documented in detail when its phase is implemented.
+
+- **Payments** (P4, P4B): a `payments` module with merchants, processors, payment intents and
+  attempts, calling simulated processors outside database transactions and posting to the ledger
+  only on confirmed outcomes; a separate processor simulator application; refunds, processor
+  callbacks and authorization expiry.
+- **Event backbone** (P5): events written to an outbox in the same transaction as the state change,
+  published to a broker with Avro schemas in a schema registry, consumed through an inbox;
+  merchant webhooks, dead-letter handling, replay and projection rebuild.
+- **Settlement and payouts** (P6): batch jobs over a settlement calendar producing settlement
+  items, fee postings and payouts.
+- **Reconciliation** (P7): ingestion of processor reports and camt.053-subset statements,
+  deterministic matching, an exception queue and maker-checker resolution.
+- **Operations and cloud** (P11 to P15): merchant platform and treasury, an operations console,
+  observability, an Azure deployment with Terraform and CI/CD, and an optional read-only assistant.
+
+The ledger stays the only writer of money: every new module posts through the ledger's
+application services.
+
 ## Current state
 
 Implemented: the ledger core, holds, reversals and adjustments, accounting periods, FX conversion

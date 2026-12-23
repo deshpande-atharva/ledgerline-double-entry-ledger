@@ -22,3 +22,4 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0014](0014-period-enforcement.md) | Accounting period enforcement and race-free close | Accepted |
 | [0015](0015-database-timeout-defaults.md) | Database session timeout defaults | Accepted |
 | [0016](0016-fx-conversion.md) | FX conversion through role-identified position accounts with database-verified rounding | Accepted |
+| [0017](0017-scope-expansion-to-payments-infrastructure.md) | Scope expansion to payments infrastructure | Accepted |

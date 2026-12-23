@@ -47,6 +47,32 @@ every difference is explained.
 | FR-18 | Scoped API authentication and an audit trail. | Core |
 | FR-19 | Breaks-investigation UI. | Supporting |
 
+### Planned requirements
+
+Added by the scope expansion to payments infrastructure ([ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md)).
+Each becomes implemented in its phase; none is built yet unless its status says so.
+
+| ID | Requirement | Phase | Status |
+|---|---|---|---|
+| FR-20 | Merchants (a payable account, a fee schedule of basis points plus a fixed amount, a currency) and processors (code, base URL, receivable account, priority, enabled flag), configured through admin endpoints. | P4 | Planned |
+| FR-21 | Payment intents for CARD (through a processor) and WALLET (through ledger holds) with authorize, capture (once, partial allowed) and cancel, automatic or manual capture, and a full attempt and event history. | P4 | Planned |
+| FR-22 | Uncertain processor outcomes: a timeout or ambiguous failure leaves the payment in an UNKNOWN state, resolved by status inquiry or a retry with the same processor idempotency key, never by another processor; operations interrupted by a crash are recovered. Ledger money moves only on confirmed outcomes. | P4 | Planned |
+| FR-23 | Processor routing by priority with a circuit breaker per processor; a payment whose processor is set never changes processor. | P4 | Planned |
+| FR-24 | Fees computed at capture from the merchant's schedule and posted with the capture. | P4 | Planned |
+| FR-25 | Rebuild of materialized balances from the journal: verify by default, repair only on explicit request, audited. | P4 | Planned |
+| FR-26 | Refunds of captured payments, full or partial. | P4B | Planned |
+| FR-27 | Processor callbacks (asynchronous outcome notifications), authenticated and idempotent. | P4B | Planned |
+| FR-28 | Expiry of uncaptured authorizations. | P4B | Planned |
+| FR-29 | Event backbone: transactional outbox and inbox, Avro schemas in a schema registry, a real broker, dead-letter handling, replay and projection rebuild. Refines FR-09 and FR-10. | P5 | Planned |
+| FR-30 | Signed merchant webhooks as the first event consumer, with retries and replay. | P5 | Planned |
+| FR-31 | Settlement, fees and payouts as batch jobs with a settlement calendar. Refines FR-11. | P6 | Planned |
+| FR-32 | File ingestion and reconciliation with an exception queue and maker-checker resolution. Refines FR-12 to FR-15. | P7 | Planned |
+| FR-33 | Merchant platform and treasury operations. | P11 | Planned |
+| FR-34 | Operations console. Refines FR-19. | P12 | Planned |
+| FR-35 | Observability: dashboards, alerts and tracing for the money path. | P13 | Planned |
+| FR-36 | Cloud deployment on Azure with Terraform and CI/CD. | P14 | Planned |
+| FR-37 | Optional read-only assistant over operational data; never in the money path. | P15 | Planned |
+
 ## Non-functional requirements
 
 | ID | Requirement |
