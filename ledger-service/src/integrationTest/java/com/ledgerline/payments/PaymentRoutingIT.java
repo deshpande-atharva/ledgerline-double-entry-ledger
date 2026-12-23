@@ -50,7 +50,7 @@ class PaymentRoutingIT extends PaymentsApiTest {
     JsonNode inquiry = stillUnknown.path("attempts").get(1);
     assertThat(inquiry.path("kind").asString()).isEqualTo("INQUIRY");
     assertThat(inquiry.path("processorId").asString()).isEqualTo(f.simA().toString());
-    assertThat(inquiry.path("errorClass").asString()).isEqualTo("CIRCUIT_OPEN");
+    assertThat(inquiry.path("errorClass").asString()).isEqualTo("CONNECT_FAILED");
 
     Response replay = createPayment(unknownKey, unknownBody);
     assertThat(replay.status()).isEqualTo(202);

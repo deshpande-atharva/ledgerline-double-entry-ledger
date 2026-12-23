@@ -59,6 +59,24 @@ public final class PaymentRules {
         : NoRecordAction.RETRY_SAME_KEY;
   }
 
+  /**
+   * The wait before the next resolution attempt after {@code attempts} earlier ones: the base delay
+   * doubled per attempt, capped at {@code max}, then scaled by {@code jitter} in [0, 1) into the
+   * upper half of that range, so payments that became unknown together spread out.
+   */
+  public static Duration backoff(Duration base, Duration max, int attempts, double jitter) {
+    if (attempts < 0 || jitter < 0 || jitter >= 1) {
+      throw new IllegalArgumentException("attempts must be non-negative and jitter in [0, 1)");
+    }
+    long cap = max.toMillis();
+    long delay = base.toMillis();
+    for (int i = 0; i < attempts && delay < cap; i++) {
+      delay = Math.min(cap, delay * 2);
+    }
+    delay = Math.min(cap, delay);
+    return Duration.ofMillis(delay / 2 + (long) (jitter * (delay - delay / 2)));
+  }
+
   /** The failure code recorded with a DECLINED or FAILED payment. */
   public static String failureCode(ProcessorResult result) {
     return switch (result.outcome()) {

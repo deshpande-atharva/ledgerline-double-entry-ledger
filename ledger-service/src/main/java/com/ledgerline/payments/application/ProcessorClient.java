@@ -33,4 +33,10 @@ public interface ProcessorClient {
 
   /** False while the processor's circuit is open, so new payments are routed elsewhere. */
   boolean accepting(Processor processor);
+
+  /**
+   * False while the processor's inquiry circuit is open; resolution of unknown outcomes is then
+   * deferred, never sent to another processor.
+   */
+  boolean acceptingInquiries(Processor processor);
 }

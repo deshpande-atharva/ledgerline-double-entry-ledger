@@ -76,11 +76,18 @@ ledgerline:
       minimum-calls: 10
       wait-in-open: 10s
       half-open-calls: 2
+    inquiry-circuit-breaker:
+      failure-rate-threshold: 50
+      sliding-window-size: 20
+      minimum-calls: 10
+      wait-in-open: 30s
+      half-open-calls: 2
     recovery:
       margin: 5s
     resolver:
       settle-window: 30s
       retry-delay: 10s
+      max-delay: 5m
       lease: 30s
     jobs:
       enabled: true

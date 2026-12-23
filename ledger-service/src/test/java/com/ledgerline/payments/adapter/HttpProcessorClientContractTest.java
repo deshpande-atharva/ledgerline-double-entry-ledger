@@ -315,6 +315,7 @@ class HttpProcessorClientContractTest {
             Duration.ofMillis(500),
             Duration.ofSeconds(2),
             Duration.ofMillis(100),
+            Duration.ofSeconds(1),
             Duration.ofSeconds(5),
             Duration.ofSeconds(5),
             Duration.ofDays(7));
@@ -322,11 +323,8 @@ class HttpProcessorClientContractTest {
         settings,
         JsonMapper.builder().build(),
         new SimpleMeterRegistry(),
-        50,
-        minimumCalls,
-        minimumCalls,
-        Duration.ofSeconds(60),
-        1);
+        new BreakerSettings(50, minimumCalls, minimumCalls, Duration.ofSeconds(60), 1),
+        new BreakerSettings(50, minimumCalls, minimumCalls, Duration.ofSeconds(60), 1));
   }
 
   private static Processor processor(String baseUrl) {

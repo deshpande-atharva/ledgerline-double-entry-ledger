@@ -9,7 +9,6 @@ import com.ledgerline.payments.domain.ProcessorId;
 import com.ledgerline.payments.domain.ProcessorResult;
 import com.ledgerline.shared.money.CurrencyCode;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -24,22 +23,25 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Processor requests over HTTP/1.1 with explicit connect and read timeouts, behind one circuit
- * breaker per processor. Failures to reach a processor and answers that leave the outcome unknown
- * count as breaker failures; definite answers, declines and rejections count as successes.
+ * Processor requests over HTTP/1.1 with explicit connect and read timeouts, behind two circuit
+ * breakers per processor: one for operations and one for status inquiries. An open operation
+ * breaker keeps new requests away from a failing processor while inquiries about earlier requests
+ * continue; an open inquiry breaker only defers resolution. Failures to reach a processor and
+ * answers that leave the outcome unknown count as breaker failures; definite answers, declines,
+ * rejections and "no record" count as successes.
  */
-@Component
 public class HttpProcessorClient implements ProcessorClient {
+
+  private static final String INQUIRY_CONFIG = "inquiry";
 
   private final HttpClient http;
   private final Duration readTimeout;
@@ -50,12 +52,8 @@ public class HttpProcessorClient implements ProcessorClient {
       PaymentSettings settings,
       JsonMapper json,
       MeterRegistry meterRegistry,
-      @Value("${ledgerline.payments.circuit-breaker.failure-rate-threshold:50}")
-          float failureRateThreshold,
-      @Value("${ledgerline.payments.circuit-breaker.sliding-window-size:20}") int slidingWindow,
-      @Value("${ledgerline.payments.circuit-breaker.minimum-calls:10}") int minimumCalls,
-      @Value("${ledgerline.payments.circuit-breaker.wait-in-open:10s}") Duration waitInOpen,
-      @Value("${ledgerline.payments.circuit-breaker.half-open-calls:2}") int halfOpenCalls) {
+      BreakerSettings operationBreaker,
+      BreakerSettings inquiryBreaker) {
     this.http =
         HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -66,15 +64,8 @@ public class HttpProcessorClient implements ProcessorClient {
     this.json = json;
     this.breakers =
         CircuitBreakerRegistry.of(
-            CircuitBreakerConfig.custom()
-                .failureRateThreshold(failureRateThreshold)
-                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
-                .slidingWindowSize(slidingWindow)
-                .minimumNumberOfCalls(minimumCalls)
-                .waitDurationInOpenState(waitInOpen)
-                .permittedNumberOfCallsInHalfOpenState(halfOpenCalls)
-                .automaticTransitionFromOpenToHalfOpenEnabled(true)
-                .build());
+            Map.of(
+                "default", operationBreaker.toConfig(), INQUIRY_CONFIG, inquiryBreaker.toConfig()));
     TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(breakers).bindTo(meterRegistry);
   }
 
@@ -120,18 +111,32 @@ public class HttpProcessorClient implements ProcessorClient {
             .timeout(readTimeout)
             .GET()
             .build();
-    return exchange(processor, request, response -> classifyInquiry(operation, response));
+    return exchange(
+        inquiryBreaker(processor.id()), request, response -> classifyInquiry(operation, response));
   }
 
   @Override
   public boolean accepting(Processor processor) {
-    CircuitBreaker.State state = breaker(processor.id()).getState();
-    return state != CircuitBreaker.State.OPEN && state != CircuitBreaker.State.FORCED_OPEN;
+    return admits(breaker(processor.id()).getState());
   }
 
-  /** The state of a processor's circuit breaker. */
+  @Override
+  public boolean acceptingInquiries(Processor processor) {
+    return admits(inquiryBreaker(processor.id()).getState());
+  }
+
+  /** The state of a processor's operation circuit breaker. */
   public CircuitBreaker.State circuitState(ProcessorId processor) {
     return breaker(processor).getState();
+  }
+
+  /** The state of a processor's inquiry circuit breaker. */
+  public CircuitBreaker.State inquiryCircuitState(ProcessorId processor) {
+    return inquiryBreaker(processor).getState();
+  }
+
+  private static boolean admits(CircuitBreaker.State state) {
+    return state != CircuitBreaker.State.OPEN && state != CircuitBreaker.State.FORCED_OPEN;
   }
 
   private ProcessorResult send(
@@ -148,7 +153,7 @@ public class HttpProcessorClient implements ProcessorClient {
             .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
             .build();
     return exchange(
-        processor,
+        breaker(processor.id()),
         request,
         response -> classify(operation, response.statusCode(), response.body()));
   }
@@ -158,8 +163,7 @@ public class HttpProcessorClient implements ProcessorClient {
   }
 
   private ProcessorResult exchange(
-      Processor processor, HttpRequest request, Classifier classifier) {
-    CircuitBreaker breaker = breaker(processor.id());
+      CircuitBreaker breaker, HttpRequest request, Classifier classifier) {
     if (!breaker.tryAcquirePermission()) {
       return ProcessorResult.of(AttemptOutcome.FAILED_NOT_SENT, null, "CIRCUIT_OPEN");
     }
@@ -289,6 +293,10 @@ public class HttpProcessorClient implements ProcessorClient {
 
   private CircuitBreaker breaker(ProcessorId processor) {
     return breakers.circuitBreaker(processor.toString());
+  }
+
+  private CircuitBreaker inquiryBreaker(ProcessorId processor) {
+    return breakers.circuitBreaker(processor + ":inquiry", INQUIRY_CONFIG);
   }
 
   private static URI uri(Processor processor, String path) {

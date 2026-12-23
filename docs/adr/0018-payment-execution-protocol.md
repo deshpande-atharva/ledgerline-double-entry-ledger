@@ -34,7 +34,9 @@ Option 3. For every processor operation:
    attempt carrying a deterministic processor idempotency key, append a timeline event, commit.
    The in-flight state is a mutex: a conflicting request gets 409 `PAYMENT_OPERATION_IN_PROGRESS`.
 2. **The call**, outside any transaction, with explicit connect and read timeouts, through a
-   circuit breaker per processor.
+   circuit breaker per processor. Status inquiries pass through a second breaker of their own (see
+   below), so failing operations do not stop resolution and failing inquiries do not stop new
+   payments.
 3. **Classification.** `SUCCEEDED` and `DECLINED` are definite. `FAILED_NOT_SENT` means the
    request provably never reached the processor (connection refused, connect timeout, open
    circuit). `FAILED_DEFINITE` is a 4xx other than 408: rejected without effect. Everything else
@@ -64,8 +66,20 @@ logic. If the processor has no record:
   is never authorized late; a capture or cancel is re-sent under the same key, which the processor
   applies at most once.
 
-An inconclusive inquiry, including one blocked by an open circuit, schedules another. A client
-replaying the request triggers the same resolution. Resolution never contacts another processor.
+An inconclusive inquiry schedules another. The wait before each new inquiry is the configured
+retry delay doubled per inquiry already made, capped at `resolver.max-delay` (default 5 minutes),
+and drawn at random from the upper half of that range, so payments left unknown by one outage do
+not all return to a recovering processor at the same moment. The resolver leases at most one batch
+(`jobs.batch-size`) per run. A client replaying the request triggers the same resolution.
+Resolution never contacts another processor.
+
+**Inquiry circuit breaker.** Each processor has two breakers: one for authorizations, captures and
+cancels (`circuit-breaker.*`), and one used only for status inquiries (`inquiry-circuit-breaker.*`,
+with its own thresholds and a longer default open period). An open operation breaker stops new
+payments being routed to the processor but no longer blocks inquiries, so unknown outcomes keep
+resolving while the processor is failing operations. While the inquiry breaker is open, the
+resolver defers the payment to its next backoff time without recording an attempt; it never turns
+to another processor. Once the breaker half-opens, the trial inquiries resolve as usual.
 
 **Crash recovery.** A `PENDING` attempt older than connect timeout + read timeout + a margin
 belongs to a request whose process is presumed gone. Recovery completes it as `UNKNOWN`
@@ -87,7 +101,8 @@ its hold, and every payment transaction to be recorded by a captured payment.
 - No database transaction spans a remote call; payment locks are held for milliseconds.
 - A payment can stay in an unknown state until its processor answers an inquiry; the API answers
   202 for in-flight and unknown payments and the verifier reports payments stuck in flight.
-- While a processor's circuit is open, its unknown payments wait: inquiries are not sent either.
+- While a processor's inquiry circuit is open, its unknown payments wait; an open operation circuit
+  does not hold them back.
 - A capture posting needs an open accounting period at capture time; without one, Transaction B
   fails, the attempt stays pending and recovery resolves it once a period is open.
 - The guarantee depends on the processor honouring idempotency keys and answering inquiries;
@@ -97,5 +112,6 @@ its hold, and every payment transaction to be recorded by a captured payment.
 
 - Processors that push outcomes asynchronously (callbacks, planned next) add a second source of
   Transaction B; the same attempt-completion rule applies.
-- If inquiries are rate-limited by real processors, resolution needs backoff per processor.
+- If real processors rate-limit inquiries per account rather than per request, the per-payment
+  backoff needs a per-processor budget on top.
 - Multiple captures per authorization would need per-capture keys and attempts.

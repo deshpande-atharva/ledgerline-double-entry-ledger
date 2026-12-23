@@ -11,7 +11,9 @@ import java.time.Duration;
  *     interrupted
  * @param settleWindow time after sending during which a processor with no record of a request may
  *     still be processing it
- * @param resolutionDelay wait before the next attempt to resolve an unknown outcome
+ * @param resolutionDelay base wait before the next attempt to resolve an unknown outcome; doubled
+ *     after each attempt, with jitter
+ * @param resolutionMaxDelay upper bound of that wait
  * @param resolutionLease how long a resolver owns a payment it is resolving
  * @param idempotencyLockTimeout bound on waiting for a concurrent request holding the same key
  * @param walletHoldExpiry lifetime of the hold that authorizes a wallet payment
@@ -22,6 +24,7 @@ public record PaymentSettings(
     Duration recoveryMargin,
     Duration settleWindow,
     Duration resolutionDelay,
+    Duration resolutionMaxDelay,
     Duration resolutionLease,
     Duration idempotencyLockTimeout,
     Duration walletHoldExpiry) {
@@ -34,6 +37,7 @@ public record PaymentSettings(
           recoveryMargin,
           settleWindow,
           resolutionDelay,
+          resolutionMaxDelay,
           resolutionLease,
           idempotencyLockTimeout,
           walletHoldExpiry
@@ -41,6 +45,9 @@ public record PaymentSettings(
       if (d == null || d.isNegative() || d.isZero()) {
         throw new IllegalArgumentException("payment timings must be positive");
       }
+    }
+    if (resolutionMaxDelay.compareTo(resolutionDelay) < 0) {
+      throw new IllegalArgumentException("resolver max-delay must not be below retry-delay");
     }
   }
 

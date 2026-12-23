@@ -715,8 +715,11 @@ Resolution (`PaymentJobs.resolveDue`, leased with `FOR UPDATE SKIP LOCKED`), cra
 the automatic-capture sweep run on a schedule (`ledgerline.payments.jobs.*`) and are disabled in
 tests, which run them explicitly.
 
-Routing picks the highest-priority enabled processor of the ledger and currency whose circuit is
-not open; with none, the payment is recorded `FAILED` (`NO_PROCESSOR_AVAILABLE`) and the request
+Each processor has two circuit breakers: one for operations and one for status inquiries, so an
+open operation circuit does not stop unknown outcomes from resolving. The resolver backs off
+exponentially per payment, with jitter, and defers (recording no attempt) while the inquiry
+circuit is open. Routing picks the highest-priority enabled processor of the ledger and currency
+whose operation circuit is not open; with none, the payment is recorded `FAILED` (`NO_PROCESSOR_AVAILABLE`) and the request
 answered 503. Fees are `round_half_even(amount x fee_bps / 10000) + fee_fixed`, capped at the
 captured amount, computed in the domain (`Fees`) and stored on the payment.
 
@@ -893,7 +896,7 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_payments_unknown_oldest_age_seconds` | gauge | none |
 | `ledger_payments_resolutions_total` | counter | `result` |
 | `ledger_payments_recovered_total` | counter | none (interrupted requests moved to unknown) |
-| `resilience4j_circuitbreaker_*` | gauges and counters | `name` (processor id), `state` or `kind` |
+| `resilience4j_circuitbreaker_*` | gauges and counters | `name` (processor id for operations, `<processor id>:inquiry` for status inquiries), `state` or `kind` |
 | `ledger_balance_repairs_total` | counter | none |
 | `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE), `mapped` (`true` if translated to a ledger error, `false` if returned unchanged) |
 

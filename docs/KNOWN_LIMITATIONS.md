@@ -10,9 +10,10 @@
   stays `AUTHORIZED` and a later capture is rejected because the hold expired.
 - One capture per payment; the uncaptured remainder of a card authorization is recorded but has
   no ledger effect.
-- A payment's outcome can remain unknown while its processor does not answer inquiries. While a
-  processor's circuit is open, inquiries for its unknown payments are not sent either; resolution
-  resumes when the breaker half-opens.
+- A payment's outcome can remain unknown while its processor does not answer inquiries. Inquiries
+  have their own circuit breaker; while it is open, resolution is deferred (with exponential
+  backoff per payment, capped by `ledgerline.payments.resolver.max-delay`) and resumes when the
+  breaker half-opens. There is no per-processor inquiry budget beyond the resolver's batch size.
 - An authorization of which the processor has no record after the settle window (default 30s) is
   failed, never re-sent. If the processor applied it later than that, the authorization exists at
   the processor without a payment; detecting that is reconciliation's job (not built).

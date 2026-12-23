@@ -39,6 +39,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -240,6 +241,21 @@ public class PaymentSteps {
   }
 
   /**
+   * When to try resolving again: backs off exponentially in the number of inquiries already made,
+   * with jitter, so payments left unknown by one processor outage do not all return together.
+   */
+  private Instant retryAt(List<Attempt> attempts) {
+    int inquiries = (int) attempts.stream().filter(a -> a.kind() == AttemptKind.INQUIRY).count();
+    return now()
+        .plus(
+            PaymentRules.backoff(
+                settings.resolutionDelay(),
+                settings.resolutionMaxDelay(),
+                inquiries,
+                ThreadLocalRandom.current().nextDouble()));
+  }
+
+  /**
    * Starts resolving an unknown outcome: records a PENDING inquiry, to the payment's own processor,
    * about the last request sent for the pending operation, under that request's key. Returns empty
    * if the payment's outcome is no longer unknown or another resolution is already in progress.
@@ -254,6 +270,12 @@ public class PaymentSteps {
     if (attempts.stream().anyMatch(a -> a.outcome() == AttemptOutcome.PENDING)) {
       return Optional.empty();
     }
+    Processor processor = processorOf(payment);
+    if (!processors.acceptingInquiries(processor)) {
+      payments.update(payment.withNextResolutionAt(retryAt(attempts)));
+      metrics.resolution("DEFERRED");
+      return Optional.empty();
+    }
     PaymentOperation operation = PaymentOperation.pendingIn(payment.status()).orElseThrow();
     Attempt sent = lastSent(attempts, operation);
     Attempt inquiry =
@@ -261,7 +283,7 @@ public class PaymentSteps {
     payments.insertAttempt(inquiry);
     Payment leased =
         payments.update(payment.withNextResolutionAt(now().plus(settings.resolutionLease())));
-    return Optional.of(new Send(leased, inquiry, processorOf(payment)));
+    return Optional.of(new Send(leased, inquiry, processor));
   }
 
   /**
@@ -296,7 +318,7 @@ public class PaymentSteps {
         switch (PaymentRules.afterNoRecord(
             inquiry.operation(), sent.sentAt(), now(), settings.settleWindow())) {
           case WAIT -> {
-            payments.update(payment.withNextResolutionAt(now().plus(settings.resolutionDelay())));
+            payments.update(payment.withNextResolutionAt(retryAt(attempts)));
             metrics.resolution("WAITING");
             return Optional.empty();
           }
@@ -330,7 +352,7 @@ public class PaymentSteps {
         }
       }
       default -> {
-        payments.update(payment.withNextResolutionAt(now().plus(settings.resolutionDelay())));
+        payments.update(payment.withNextResolutionAt(retryAt(payments.attempts(payment.id()))));
         metrics.resolution("INCONCLUSIVE");
         return Optional.empty();
       }
@@ -487,7 +509,8 @@ public class PaymentSteps {
     PaymentOperation operation = attempt.operation();
     PaymentStatus next = PaymentRules.after(operation, result.outcome());
     if (next == payment.status()) {
-      return payments.update(payment.withNextResolutionAt(now().plus(settings.resolutionDelay())));
+      return payments.update(
+          payment.withNextResolutionAt(retryAt(payments.attempts(payment.id()))));
     }
     Payment changed =
         switch (next) {
@@ -506,7 +529,7 @@ public class PaymentSteps {
           case CAPTURED -> captureCard(payment, attempt.amountMinor().orElseThrow(), principal);
           case CANCELED -> payment.withStatus(next);
           case AUTH_UNKNOWN, CAPTURE_UNKNOWN, CANCEL_UNKNOWN ->
-              payment.withStatus(next).withNextResolutionAt(now().plus(settings.resolutionDelay()));
+              payment.withStatus(next).withNextResolutionAt(retryAt(List.of()));
           default -> throw new IllegalStateException(operation + " cannot lead to " + next);
         };
     if (!next.unknown()) {

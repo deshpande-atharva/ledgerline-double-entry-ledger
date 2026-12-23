@@ -15,6 +15,7 @@ class PaymentConfiguration {
       @Value("${ledgerline.payments.recovery.margin:5s}") Duration recoveryMargin,
       @Value("${ledgerline.payments.resolver.settle-window:30s}") Duration settleWindow,
       @Value("${ledgerline.payments.resolver.retry-delay:10s}") Duration resolutionDelay,
+      @Value("${ledgerline.payments.resolver.max-delay:5m}") Duration resolutionMaxDelay,
       @Value("${ledgerline.payments.resolver.lease:30s}") Duration resolutionLease,
       @Value("${ledgerline.payments.idempotency-lock-timeout:5s}") Duration lockTimeout,
       @Value("${ledgerline.payments.wallet-hold-expiry:7d}") Duration walletHoldExpiry) {
@@ -24,6 +25,7 @@ class PaymentConfiguration {
         recoveryMargin,
         settleWindow,
         resolutionDelay,
+        resolutionMaxDelay,
         resolutionLease,
         lockTimeout,
         walletHoldExpiry);

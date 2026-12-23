@@ -36,10 +36,15 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
     registry.add("ledgerline.payments.recovery.margin", () -> "500ms");
     registry.add("ledgerline.payments.resolver.settle-window", () -> "2s");
     registry.add("ledgerline.payments.resolver.retry-delay", () -> "100ms");
+    registry.add("ledgerline.payments.resolver.max-delay", () -> "400ms");
     registry.add("ledgerline.payments.resolver.lease", () -> "5s");
     registry.add("ledgerline.payments.circuit-breaker.minimum-calls", () -> "4");
     registry.add("ledgerline.payments.circuit-breaker.sliding-window-size", () -> "4");
     registry.add("ledgerline.payments.circuit-breaker.wait-in-open", () -> "60s");
+    registry.add("ledgerline.payments.inquiry-circuit-breaker.minimum-calls", () -> "4");
+    registry.add("ledgerline.payments.inquiry-circuit-breaker.sliding-window-size", () -> "4");
+    registry.add("ledgerline.payments.inquiry-circuit-breaker.wait-in-open", () -> "2s");
+    registry.add("ledgerline.payments.inquiry-circuit-breaker.half-open-calls", () -> "1");
   }
 
   @Autowired protected PaymentJobs jobs;

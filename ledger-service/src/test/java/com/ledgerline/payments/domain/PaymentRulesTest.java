@@ -175,4 +175,39 @@ class PaymentRulesTest {
         Optional.ofNullable(declineCode),
         0);
   }
+
+  @Test
+  void backoffDoublesPerAttemptUpToTheCap() {
+    Duration base = Duration.ofSeconds(10);
+    Duration max = Duration.ofMinutes(5);
+    double top = Math.nextDown(1.0);
+    assertThat(PaymentRules.backoff(base, max, 0, top)).isBetween(base.minusMillis(1), base);
+    assertThat(PaymentRules.backoff(base, max, 1, top))
+        .isBetween(Duration.ofMillis(19_999), Duration.ofSeconds(20));
+    assertThat(PaymentRules.backoff(base, max, 3, top))
+        .isBetween(Duration.ofMillis(79_999), Duration.ofSeconds(80));
+    assertThat(PaymentRules.backoff(base, max, 5, top)).isBetween(max.minusMillis(1), max);
+    assertThat(PaymentRules.backoff(base, max, 1_000, top)).isBetween(max.minusMillis(1), max);
+  }
+
+  @Test
+  void backoffJitterStaysInTheUpperHalfOfTheDelay() {
+    Duration base = Duration.ofSeconds(10);
+    Duration max = Duration.ofMinutes(5);
+    assertThat(PaymentRules.backoff(base, max, 2, 0.0)).isEqualTo(Duration.ofSeconds(20));
+    assertThat(PaymentRules.backoff(base, max, 2, 0.5)).isEqualTo(Duration.ofSeconds(30));
+    assertThat(PaymentRules.backoff(base, max, 2, Math.nextDown(1.0)))
+        .isLessThanOrEqualTo(Duration.ofSeconds(40));
+  }
+
+  @Test
+  void backoffRejectsInvalidArguments() {
+    Duration base = Duration.ofSeconds(1);
+    assertThatThrownBy(() -> PaymentRules.backoff(base, base, -1, 0.0))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> PaymentRules.backoff(base, base, 0, 1.0))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> PaymentRules.backoff(base, base, 0, -0.1))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
 }
