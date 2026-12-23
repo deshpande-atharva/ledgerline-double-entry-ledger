@@ -187,6 +187,9 @@ public class SimulatorHttpServer implements SmartLifecycle {
           applied.put(op.name(), engine.applied(op));
         }
         stats.put("replays", engine.replays());
+        stats.put("fences", engine.fences());
+        stats.put("voidedByFence", engine.voidedByFence());
+        stats.put("rejectedAsFenced", engine.rejectedAsFenced());
         return json.writeValueAsString(stats);
       }
       default -> {

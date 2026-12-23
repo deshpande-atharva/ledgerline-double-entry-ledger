@@ -894,7 +894,7 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_payments_processor_calls_seconds` | timer | `processor` (processor code), `operation`, `kind` (send or inquiry), `outcome` |
 | `ledger_payments_unknown` | gauge | none (payments in an unknown state) |
 | `ledger_payments_unknown_oldest_age_seconds` | gauge | none |
-| `ledger_payments_resolutions_total` | counter | `result` |
+| `ledger_payments_resolutions_total` | counter | `result` (`RESOLVED`, `WAITING`, `RESENT`, `FAILED_NO_RECORD`, `INCONCLUSIVE`, `DEFERRED`, `FENCED`, `FENCE_RETRY`, `FENCE_REJECTED`) |
 | `ledger_payments_recovered_total` | counter | none (interrupted requests moved to unknown) |
 | `resilience4j_circuitbreaker_*` | gauges and counters | `name` (processor id for operations, `<processor id>:inquiry` for status inquiries), `state` or `kind` |
 | `ledger_balance_repairs_total` | counter | none |

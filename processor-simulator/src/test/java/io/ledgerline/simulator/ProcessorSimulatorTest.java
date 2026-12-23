@@ -416,4 +416,60 @@ class ProcessorSimulatorTest {
 
     assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThan(Duration.ofMillis(190));
   }
+
+  @Test
+  void aFenceOfAnUnknownKeyTombstonesItAndALaterAuthorizationIsRejected() throws Exception {
+    Simulator sim = start();
+    String key = key();
+
+    Answer fence = post(sim, "/cancels", key, "{}");
+    Answer again = post(sim, "/cancels", key, "{}");
+    Answer late = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(fence.status()).isEqualTo(200);
+    assertThat(fence.body().path("status").asString()).isEqualTo("CANCELED");
+    assertThat(fence.body().path("voided").asBoolean()).isFalse();
+    assertThat(again.status()).isEqualTo(200);
+    assertThat(late.status()).isEqualTo(422);
+    assertThat(late.body().path("error").asString()).isEqualTo("authorization_fenced");
+    assertThat(sim.engine().isFenced(key)).isTrue();
+    assertThat(sim.engine().applied(Operation.AUTHORIZE)).isZero();
+    assertThat(sim.engine().rejectedAsFenced()).isEqualTo(1);
+    assertThat(sim.engine().fences()).isEqualTo(2);
+  }
+
+  @Test
+  void aFenceVoidsAnAuthorizationAlreadyCreatedUnderItsKey() throws Exception {
+    Simulator sim = start();
+    String key = key();
+    String reference =
+        post(sim, "/authorizations", key, authorization(100, "tok"))
+            .body()
+            .path("reference")
+            .asString();
+
+    Answer fence = post(sim, "/cancels", key, "{}");
+    Answer capture = post(sim, "/captures", key(), capture(reference, 100));
+    Answer replay = post(sim, "/authorizations", key, authorization(100, "tok"));
+
+    assertThat(fence.body().path("voided").asBoolean()).isTrue();
+    assertThat(capture.status()).isEqualTo(409);
+    assertThat(replay.status()).isEqualTo(422);
+    assertThat(sim.engine().voidedByFence()).isEqualTo(1);
+    assertThat(sim.engine().openAuthorizations()).isZero();
+  }
+
+  @Test
+  void aLateArrivalIsHeldBeforeProcessing() throws Exception {
+    Simulator sim = start("--simulator.late-arrival-delay=300ms");
+    sim.engine().script(Operation.AUTHORIZE, FaultMode.LATE_ARRIVAL, 1);
+
+    long started = System.nanoTime();
+    Answer answer = post(sim, "/authorizations", key(), authorization(100, "tok"));
+
+    assertThat(Duration.ofNanos(System.nanoTime() - started))
+        .isGreaterThanOrEqualTo(Duration.ofMillis(300));
+    assertThat(answer.body().path("status").asString()).isEqualTo("AUTHORIZED");
+    assertThat(sim.engine().applied(Operation.AUTHORIZE)).isEqualTo(1);
+  }
 }

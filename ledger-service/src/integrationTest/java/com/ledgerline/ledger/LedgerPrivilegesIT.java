@@ -93,6 +93,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                     "fee_account_id",
                     "fee_minor",
                     "fee_transaction_id",
+                    "fence_state",
                     "hold_id",
                     "next_resolution_at",
                     "processor_id",

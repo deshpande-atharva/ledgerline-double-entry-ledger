@@ -15,8 +15,9 @@
   backoff per payment, capped by `ledgerline.payments.resolver.max-delay`) and resumes when the
   breaker half-opens. There is no per-processor inquiry budget beyond the resolver's batch size.
 - An authorization of which the processor has no record after the settle window (default 30s) is
-  failed, never re-sent. If the processor applied it later than that, the authorization exists at
-  the processor without a payment; detecting that is reconciliation's job (not built).
+  failed, never re-sent, and fenced with a cancel under its key. This relies on the processor
+  treating a cancel of an unknown key as a tombstone; a processor that cannot would leave a late
+  authorization without a payment, for reconciliation (not built) to find.
 - A capture posting needs an open accounting period at capture time. Without one, the capture's
   outcome cannot be recorded, the attempt stays pending and crash recovery resolves it once a
   period is open.

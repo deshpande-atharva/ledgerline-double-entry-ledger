@@ -415,6 +415,104 @@ class PaymentDatabaseIT extends PostgresTestSupport {
     assertSqlState(() -> processor(sql, "SIM-C", payable), "LL090", "processor receivable");
   }
 
+  @Test
+  void fenceStateMovesOnlyFromPendingToDoneOrRejected() throws SQLException {
+    UUID payment = failedCardPayment();
+    sql.update(
+        "UPDATE ledger.payment_intents SET fence_state = 'PENDING', version = version + 1"
+            + " WHERE id = ?",
+        payment);
+    sql.update(
+        "UPDATE ledger.payment_intents SET fence_state = 'DONE', version = version + 1"
+            + " WHERE id = ?",
+        payment);
+
+    assertSqlState(
+        () ->
+            sql.update(
+                "UPDATE ledger.payment_intents SET fence_state = 'PENDING',"
+                    + " version = version + 1 WHERE id = ?",
+                payment),
+        "LL108",
+        "fence may not move from DONE to PENDING");
+  }
+
+  @Test
+  void onlyAFailedCardPaymentCanBeFenced() throws SQLException {
+    UUID payment = authorizedCardPayment(1_000);
+
+    assertSqlState(
+        () ->
+            sql.update(
+                "UPDATE ledger.payment_intents SET fence_state = 'PENDING',"
+                    + " version = version + 1 WHERE id = ?",
+                payment),
+        "23514",
+        "payment_intents_fence_failed_card");
+  }
+
+  @Test
+  void aFenceMustReuseTheAuthorizationKey() throws SQLException {
+    UUID payment = failedCardPayment();
+    sql.update(
+        "UPDATE ledger.payment_intents SET fence_state = 'PENDING', version = version + 1"
+            + " WHERE id = ?",
+        payment);
+
+    assertSqlState(
+        () -> fence(payment, "pay_" + payment + "_authorize_2", 2),
+        "LL108",
+        "must reuse an authorization key");
+  }
+
+  @Test
+  void aFenceNeedsAPendingFenceState() throws SQLException {
+    UUID payment = failedCardPayment();
+
+    assertSqlState(
+        () -> fence(payment, "pay_" + payment + "_authorize_1", 2),
+        "LL108",
+        "has no pending fence");
+  }
+
+  @Test
+  void aFenceOfAFailedAuthorizationCommits() throws SQLException {
+    UUID payment = failedCardPayment();
+    sql.update(
+        "UPDATE ledger.payment_intents SET fence_state = 'PENDING', version = version + 1"
+            + " WHERE id = ?",
+        payment);
+    fence(payment, "pay_" + payment + "_authorize_1", 2);
+
+    assertThatCode(connection::commit).doesNotThrowAnyException();
+  }
+
+  private UUID failedCardPayment() throws SQLException {
+    UUID payment = cardPayment(1_000);
+    move(payment, "AUTHORIZING", "processor_id = '" + processorA + "'");
+    UUID sent = attempt(payment, processorA, 1, "PENDING");
+    sql.update(
+        "UPDATE ledger.payment_attempts SET outcome = 'UNKNOWN', completed_at = now()"
+            + " WHERE id = ?",
+        sent);
+    move(payment, "AUTH_UNKNOWN", null);
+    move(payment, "FAILED", "failure_code = 'PROCESSOR_NO_RECORD'");
+    return payment;
+  }
+
+  private void fence(UUID payment, String key, int number) throws SQLException {
+    sql.update(
+        "INSERT INTO ledger.payment_attempts (id, payment_id, processor_id, operation,"
+            + " request_kind, processor_idempotency_key, attempt_no, sent_at, outcome)"
+            + " VALUES (?, ?, ?, 'FENCE', 'SEND', ?, ?, ?, 'PENDING')",
+        UUID.randomUUID(),
+        payment,
+        processorA,
+        key,
+        number,
+        Timestamp.from(Instant.now()));
+  }
+
   private UUID authorizedCardPayment(long amount) throws SQLException {
     UUID payment = cardPayment(amount);
     move(payment, "AUTHORIZING", "processor_id = '" + processorA + "'");

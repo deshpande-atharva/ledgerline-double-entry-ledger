@@ -56,6 +56,7 @@ class PaymentViews {
         p.method(),
         p.status(),
         p.failureCode().orElse(null),
+        p.fenceState().orElse(null),
         money.format(p.amountMinor(), p.currency()),
         p.captureMode(),
         p.walletAccountId().map(AccountId::value).orElse(null),

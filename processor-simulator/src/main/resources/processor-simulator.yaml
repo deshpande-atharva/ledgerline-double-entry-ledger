@@ -4,3 +4,4 @@ simulator:
   seed: 1
   scenario-selection: false
   timeout-after-delay: 10s
+  late-arrival-delay: 60s

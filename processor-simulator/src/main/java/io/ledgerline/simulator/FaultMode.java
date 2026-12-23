@@ -22,7 +22,12 @@ public enum FaultMode {
   /** Process and record, then close the connection without answering. */
   DROP_AFTER,
   /** Process and record, then answer 200 with a body that is not valid JSON. */
-  MALFORMED_AFTER;
+  MALFORMED_AFTER,
+  /**
+   * Hold the request in transit for the configured late-arrival delay before processing it, as a
+   * request delayed in the network would be; then process and answer normally.
+   */
+  LATE_ARRIVAL;
 
   boolean processes() {
     return this != ERROR_BEFORE;

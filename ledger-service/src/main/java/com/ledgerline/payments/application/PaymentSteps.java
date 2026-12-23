@@ -15,6 +15,7 @@ import com.ledgerline.payments.domain.AttemptId;
 import com.ledgerline.payments.domain.AttemptKind;
 import com.ledgerline.payments.domain.AttemptOutcome;
 import com.ledgerline.payments.domain.Fees;
+import com.ledgerline.payments.domain.FenceState;
 import com.ledgerline.payments.domain.Merchant;
 import com.ledgerline.payments.domain.Payment;
 import com.ledgerline.payments.domain.PaymentErrorCode;
@@ -41,6 +42,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -61,6 +64,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class PaymentSteps {
+
+  private static final Logger log = LoggerFactory.getLogger(PaymentSteps.class);
 
   /** The outcome of starting an operation. */
   public sealed interface Start permits Replay, Send, Done {}
@@ -137,35 +142,26 @@ public class PaymentSteps {
     validate(merchant, command);
     Instant now = now();
     Payment created =
-        new Payment(
-            id,
-            merchant.ledgerId(),
-            merchant.id(),
-            command.method(),
-            command.amount().amountMinor(),
-            command.amount().currency(),
-            command.captureMode(),
-            Optional.ofNullable(command.cardToken()),
-            Optional.ofNullable(command.walletAccountId()),
-            Optional.empty(),
-            Optional.empty(),
-            Optional.empty(),
-            PaymentStatus.CREATED,
-            Optional.empty(),
-            merchant.feeBps(),
-            merchant.feeFixedMinor(),
-            Optional.empty(),
-            Optional.empty(),
-            Optional.empty(),
-            Optional.empty(),
-            Optional.empty(),
-            Optional.ofNullable(command.description()),
-            Optional.ofNullable(command.externalReference()),
-            Optional.empty(),
-            request.principal(),
-            now,
-            now,
-            0);
+        Payment.builder()
+            .id(id)
+            .ledgerId(merchant.ledgerId())
+            .merchantId(merchant.id())
+            .method(command.method())
+            .amountMinor(command.amount().amountMinor())
+            .currency(command.amount().currency())
+            .captureMode(command.captureMode())
+            .cardToken(Optional.ofNullable(command.cardToken()))
+            .walletAccountId(Optional.ofNullable(command.walletAccountId()))
+            .status(PaymentStatus.CREATED)
+            .feeBps(merchant.feeBps())
+            .feeFixedMinor(merchant.feeFixedMinor())
+            .description(Optional.ofNullable(command.description()))
+            .externalReference(Optional.ofNullable(command.externalReference()))
+            .createdBy(request.principal())
+            .createdAt(now)
+            .updatedAt(now)
+            .version(0)
+            .build();
     payments.insert(created);
     Payment payment = payments.find(id).orElseThrow();
     payments.appendEvent(
@@ -237,7 +233,36 @@ public class PaymentSteps {
       return payment;
     }
     payments.completeAttempt(attemptId, result, now());
+    if (attempt.operation() == PaymentOperation.FENCE) {
+      return completeFence(payment, attempt, result, principal);
+    }
     return apply(payment, attempt, result, principal, attempt.operation() + "_" + result.outcome());
+  }
+
+  private Payment completeFence(
+      Payment payment, Attempt fence, ProcessorResult result, PrincipalId principal) {
+    FenceState state = PaymentRules.afterFence(result.outcome());
+    if (state == FenceState.PENDING) {
+      metrics.resolution("FENCE_RETRY");
+      return payments.update(
+          payment.withNextResolutionAt(retryAt(payments.attempts(payment.id()))));
+    }
+    Payment saved = payments.update(payment.withFenceState(state).withNextResolutionAt(null));
+    payments.appendEvent(
+        saved,
+        payment.status(),
+        saved.status(),
+        state == FenceState.DONE ? "FENCE_CONFIRMED" : "FENCE_REJECTED",
+        fence.id(),
+        principal);
+    if (state == FenceState.REJECTED) {
+      log.warn(
+          "Processor refused the fence of failed payment {} ({}); manual review needed",
+          payment.id(),
+          result.errorClass().orElse("no error class"));
+    }
+    metrics.resolution(state == FenceState.DONE ? "FENCED" : "FENCE_REJECTED");
+    return saved;
   }
 
   /**
@@ -245,7 +270,12 @@ public class PaymentSteps {
    * with jitter, so payments left unknown by one processor outage do not all return together.
    */
   private Instant retryAt(List<Attempt> attempts) {
-    int inquiries = (int) attempts.stream().filter(a -> a.kind() == AttemptKind.INQUIRY).count();
+    int inquiries =
+        (int)
+            attempts.stream()
+                .filter(
+                    a -> a.kind() == AttemptKind.INQUIRY || a.operation() == PaymentOperation.FENCE)
+                .count();
     return now()
         .plus(
             PaymentRules.backoff(
@@ -263,12 +293,21 @@ public class PaymentSteps {
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Optional<Send> startResolution(PaymentId id) {
     Payment payment = lock(id);
-    if (!payment.status().unknown()) {
+    boolean fencing = payment.fenceState().filter(FenceState.PENDING::equals).isPresent();
+    if (!payment.status().unknown() && !fencing) {
       return Optional.empty();
     }
     List<Attempt> attempts = payments.attempts(id);
     if (attempts.stream().anyMatch(a -> a.outcome() == AttemptOutcome.PENDING)) {
       return Optional.empty();
+    }
+    if (fencing) {
+      Attempt fence =
+          fenceAttempt(payment, lastSent(attempts, PaymentOperation.AUTHORIZE), attempts);
+      payments.insertAttempt(fence);
+      Payment leased =
+          payments.update(payment.withNextResolutionAt(now().plus(settings.resolutionLease())));
+      return Optional.of(new Send(leased, fence, processorOf(payment)));
     }
     Processor processor = processorOf(payment);
     if (!processors.acceptingInquiries(processor)) {
@@ -327,10 +366,13 @@ public class PaymentSteps {
                 payments.update(
                     payment
                         .withStatus(PaymentStatus.FAILED, PROCESSOR_NO_RECORD)
-                        .withNextResolutionAt(null));
+                        .withFenceState(FenceState.PENDING)
+                        .withNextResolutionAt(now().plus(settings.resolutionLease())));
             record(payment, failed, "NO_RECORD_AFTER_SETTLE_WINDOW", attemptId, principal);
+            Attempt fence = fenceAttempt(failed, sent, attempts);
+            payments.insertAttempt(fence);
             metrics.resolution("FAILED_NO_RECORD");
-            return Optional.empty();
+            return Optional.of(new Send(failed, fence, processorOf(payment)));
           }
           case RETRY_SAME_KEY -> {
             Attempt resend =
@@ -687,6 +729,25 @@ public class PaymentSteps {
         original.processorKey(),
         nextAttemptNo(attempts),
         original.amountMinor(),
+        now(),
+        Optional.empty(),
+        AttemptOutcome.PENDING,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty());
+  }
+
+  /** A fence: a cancel without amount, to the same processor, under the authorization's key. */
+  private Attempt fenceAttempt(Payment payment, Attempt authorization, List<Attempt> attempts) {
+    return new Attempt(
+        AttemptId.random(),
+        payment.id(),
+        authorization.processorId(),
+        PaymentOperation.FENCE,
+        AttemptKind.SEND,
+        authorization.processorKey(),
+        nextAttemptNo(attempts),
+        Optional.empty(),
         now(),
         Optional.empty(),
         AttemptOutcome.PENDING,

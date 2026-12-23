@@ -2497,6 +2497,7 @@ components:
           - AUTHORIZE
           - CAPTURE
           - CANCEL
+          - FENCE
         outcome:
           type: string
           enum:
@@ -3140,6 +3141,17 @@ components:
           - "null"
           format: uuid
           description: "WALLET: the PAYMENT_FEE transaction"
+        fenceState:
+          type:
+          - string
+          - "null"
+          description: "CARD payments failed for lack of a processor record: progress\
+            \ of the cancel sent under the authorization key so that a late copy of\
+            \ it is never applied"
+          enum:
+          - PENDING
+          - DONE
+          - REJECTED
         holdId:
           type:
           - string

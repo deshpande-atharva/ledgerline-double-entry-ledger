@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -21,6 +22,10 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The simulated processor: authorizations, captures and cancels, each idempotent by its
  * Idempotency-Key, plus status inquiry by key. All state is in memory.
+ *
+ * <p>A cancel without an authorization reference is a fence of its own key: it voids an
+ * authorization created under that key, if any, and tombstones the key so that an authorization
+ * arriving later under it is rejected without effect. A fence is idempotent.
  *
  * <p>A fault mode is chosen per request: a scripted fault queued through the admin API comes first,
  * then (when scenario selection is enabled) a fault named by the card token, then the configured
@@ -56,6 +61,10 @@ public class ProcessorEngine {
   private final Map<String, AtomicLong> submittedByKey = new ConcurrentHashMap<>();
   private final Map<String, AtomicLong> processedByKey = new ConcurrentHashMap<>();
   private final Map<Operation, AtomicLong> applied = new EnumMap<>(Operation.class);
+  private final Set<String> fenced = ConcurrentHashMap.newKeySet();
+  private final AtomicLong fences = new AtomicLong();
+  private final AtomicLong voidedByFence = new AtomicLong();
+  private final AtomicLong rejectedAsFenced = new AtomicLong();
   private final Map<Operation, AtomicLong> received = new EnumMap<>(Operation.class);
   private final Map<Operation, AtomicLong> processed = new EnumMap<>(Operation.class);
   private final AtomicLong replays = new AtomicLong();
@@ -76,6 +85,10 @@ public class ProcessorEngine {
     receivedByKey.clear();
     submittedByKey.clear();
     processedByKey.clear();
+    fenced.clear();
+    fences.set(0);
+    voidedByFence.set(0);
+    rejectedAsFenced.set(0);
     replays.set(0);
     for (Operation op : Operation.values()) {
       received.put(op, new AtomicLong());
@@ -147,6 +160,31 @@ public class ProcessorEngine {
     return count == null ? 0 : count.get();
   }
 
+  /** Whether a fence tombstoned this key. */
+  public boolean isFenced(String key) {
+    return fenced.contains(key);
+  }
+
+  /** Fences processed (repeats included). */
+  public long fences() {
+    return fences.get();
+  }
+
+  /** Authorizations voided because a fence arrived under their key after they were created. */
+  public long voidedByFence() {
+    return voidedByFence.get();
+  }
+
+  /** Authorizations rejected without effect because their key was fenced first. */
+  public long rejectedAsFenced() {
+    return rejectedAsFenced.get();
+  }
+
+  /** Authorizations currently in the AUTHORIZED state. */
+  public long openAuthorizations() {
+    return authorizations.values().stream().filter(a -> "AUTHORIZED".equals(a.state)).count();
+  }
+
   public boolean hasRecord(String key) {
     return recorded.containsKey(key);
   }
@@ -168,8 +206,18 @@ public class ProcessorEngine {
     if (request == null || !request.isObject()) {
       return error(400, "malformed_request");
     }
+    if (nextScriptedIs(operation, FaultMode.LATE_ARRIVAL)) {
+      sleep(properties.lateArrivalDelay());
+    }
+    if (operation == Operation.CANCEL && !request.has("authorizationReference")) {
+      return fence(idempotencyKey);
+    }
     String signature = operation + ":" + canonical(request);
     synchronized (keyLocks.computeIfAbsent(idempotencyKey, k -> new Object())) {
+      if (operation == Operation.AUTHORIZE && fenced.contains(idempotencyKey)) {
+        rejectedAsFenced.incrementAndGet();
+        return error(422, "authorization_fenced");
+      }
       Recorded existing = recorded.get(idempotencyKey);
       if (existing != null && settings.duplicateProtection()) {
         if (existing.operation() != operation || !existing.requestSignature().equals(signature)) {
@@ -194,6 +242,39 @@ public class ProcessorEngine {
           idempotencyKey, new Recorded(operation, signature, result.status(), result.body()));
       processed.get(operation).incrementAndGet();
       return deliver(result, mode);
+    }
+  }
+
+  private Reply fence(String key) {
+    synchronized (keyLocks.computeIfAbsent(key, k -> new Object())) {
+      FaultMode mode = nextScripted(Operation.CANCEL).orElse(FaultMode.NONE);
+      pause();
+      if (!mode.processes()) {
+        return error(500, "internal_error");
+      }
+      processedByKey.computeIfAbsent(key, k -> new AtomicLong()).incrementAndGet();
+      fenced.add(key);
+      fences.incrementAndGet();
+      boolean voided = false;
+      Recorded authorization = recorded.get(key);
+      if (authorization != null && authorization.operation() == Operation.AUTHORIZE) {
+        Authorization created =
+            authorizations.get(json.readTree(authorization.body()).path("reference").asString(""));
+        if (created != null) {
+          synchronized (created) {
+            if ("AUTHORIZED".equals(created.state)) {
+              created.state = "VOIDED";
+              voided = true;
+              voidedByFence.incrementAndGet();
+            }
+          }
+        }
+      }
+      ObjectNode body = json.createObjectNode();
+      body.put("status", "CANCELED");
+      body.put("fenced", true);
+      body.put("voided", voided);
+      return deliver(Reply.of(200, json.writeValueAsString(body)), mode);
     }
   }
 
@@ -370,6 +451,15 @@ public class ProcessorEngine {
     }
   }
 
+  /** Consumes the next scripted fault of {@code operation} if it is {@code mode}. */
+  private synchronized boolean nextScriptedIs(Operation operation, FaultMode mode) {
+    if (scripted.get(operation).peekFirst() == mode) {
+      scripted.get(operation).pollFirst();
+      return true;
+    }
+    return false;
+  }
+
   private synchronized Optional<FaultMode> nextScripted(Operation operation) {
     return Optional.ofNullable(scripted.get(operation).pollFirst());
   }
@@ -393,11 +483,15 @@ public class ProcessorEngine {
       }
     }
     if (millis > 0) {
-      try {
-        Thread.sleep(Duration.ofMillis(millis));
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-      }
+      sleep(Duration.ofMillis(millis));
+    }
+  }
+
+  private static void sleep(Duration duration) {
+    try {
+      Thread.sleep(duration);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 

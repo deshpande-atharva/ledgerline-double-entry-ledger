@@ -26,3 +26,4 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0018](0018-payment-execution-protocol.md) | Payment execution protocol and uncertain outcomes | Accepted |
 | [0019](0019-payment-idempotency.md) | Payment idempotency | Accepted |
 | [0020](0020-processor-simulator-and-resilience.md) | Processor simulator, circuit breaker and contract tests | Accepted |
+| [0021](0021-authorization-fencing.md) | Fencing failed authorizations | Accepted |

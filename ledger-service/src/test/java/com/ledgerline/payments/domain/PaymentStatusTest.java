@@ -1,11 +1,13 @@
 package com.ledgerline.payments.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -87,11 +89,22 @@ class PaymentStatusTest {
   @Test
   void eachOperationHasItsOwnInFlightAndUnknownState() {
     for (PaymentOperation op : PaymentOperation.values()) {
+      if (op == PaymentOperation.FENCE) {
+        assertThat(op.changesStatus()).isFalse();
+        assertThatThrownBy(op::inFlight).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(op::unknown).isInstanceOf(IllegalStateException.class);
+        continue;
+      }
+      assertThat(op.changesStatus()).isTrue();
       assertThat(op.inFlight().inFlight()).isTrue();
       assertThat(op.unknown().unknown()).isTrue();
       assertThat(PaymentOperation.pendingIn(op.inFlight())).contains(op);
       assertThat(PaymentOperation.pendingIn(op.unknown())).contains(op);
     }
     assertThat(PaymentOperation.pendingIn(PaymentStatus.AUTHORIZED)).isEmpty();
+    for (PaymentStatus status : PaymentStatus.values()) {
+      assertThat(PaymentOperation.pendingIn(status))
+          .isNotEqualTo(Optional.of(PaymentOperation.FENCE));
+    }
   }
 }

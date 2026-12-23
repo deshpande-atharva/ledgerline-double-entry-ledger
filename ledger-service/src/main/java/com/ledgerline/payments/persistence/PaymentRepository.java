@@ -10,6 +10,7 @@ import com.ledgerline.payments.domain.AttemptId;
 import com.ledgerline.payments.domain.AttemptKind;
 import com.ledgerline.payments.domain.AttemptOutcome;
 import com.ledgerline.payments.domain.CaptureMode;
+import com.ledgerline.payments.domain.FenceState;
 import com.ledgerline.payments.domain.MerchantId;
 import com.ledgerline.payments.domain.Payment;
 import com.ledgerline.payments.domain.PaymentEvent;
@@ -42,7 +43,8 @@ public class PaymentRepository {
           + " wallet_account_id, hold_id, processor_id, processor_reference, status, failure_code,"
           + " fee_bps, fee_fixed_minor, captured_amount_minor, fee_minor, fee_account_id,"
           + " capture_transaction_id, fee_transaction_id, description, external_reference,"
-          + " next_resolution_at, created_by_api_key_id, created_at, updated_at, version";
+          + " next_resolution_at, fence_state, created_by_api_key_id, created_at, updated_at,"
+          + " version";
 
   private static final String ATTEMPT_COLUMNS =
       "id, payment_id, processor_id, operation, request_kind, processor_idempotency_key,"
@@ -109,7 +111,8 @@ public class PaymentRepository {
                     + " fee_account_id = :feeAccountId,"
                     + " capture_transaction_id = :captureTransactionId,"
                     + " fee_transaction_id = :feeTransactionId,"
-                    + " next_resolution_at = :nextResolutionAt, updated_at = now(),"
+                    + " next_resolution_at = :nextResolutionAt, fence_state = :fenceState,"
+                    + " updated_at = now(),"
                     + " version = version + 1"
                     + " WHERE id = :id AND version = :version")
             .param("status", p.status().name())
@@ -126,6 +129,7 @@ public class PaymentRepository {
             .param("feeTransactionId", p.feeTransactionId().map(TransactionId::value).orElse(null))
             .param(
                 "nextResolutionAt", p.nextResolutionAt().map(PaymentRepository::sql).orElse(null))
+            .param("fenceState", p.fenceState().map(FenceState::name).orElse(null))
             .param("id", p.id().value())
             .param("version", p.version())
             .update();
@@ -247,16 +251,17 @@ public class PaymentRepository {
   }
 
   /**
-   * Leases up to {@code limit} payments whose outcome is unknown and whose next resolution time has
-   * come: their next resolution time moves to {@code leaseUntil}, so concurrent resolvers skip
-   * them.
+   * Leases up to {@code limit} payments whose outcome is unknown or whose fence is unconfirmed, and
+   * whose next resolution time has come: their next resolution time moves to {@code leaseUntil}, so
+   * concurrent resolvers skip them.
    */
   public List<PaymentId> leaseUnknown(Instant now, Instant leaseUntil, int limit) {
     return jdbc.sql(
             "UPDATE ledger.payment_intents SET next_resolution_at = :leaseUntil,"
                 + " updated_at = now(), version = version + 1"
                 + " WHERE id IN (SELECT id FROM ledger.payment_intents"
-                + "   WHERE status IN ('AUTH_UNKNOWN', 'CAPTURE_UNKNOWN', 'CANCEL_UNKNOWN')"
+                + "   WHERE (status IN ('AUTH_UNKNOWN', 'CAPTURE_UNKNOWN', 'CANCEL_UNKNOWN')"
+                + "          OR fence_state = 'PENDING')"
                 + "   AND next_resolution_at <= :now ORDER BY next_resolution_at LIMIT :limit"
                 + "   FOR UPDATE SKIP LOCKED)"
                 + " RETURNING id")
@@ -363,35 +368,37 @@ public class PaymentRepository {
   }
 
   static Payment mapPayment(ResultSet rs, int rowNum) throws SQLException {
-    return new Payment(
-        PaymentId.of(rs.getObject("id", UUID.class)),
-        LedgerId.of(rs.getObject("ledger_id", UUID.class)),
-        MerchantId.of(rs.getObject("merchant_id", UUID.class)),
-        PaymentMethod.valueOf(rs.getString("method")),
-        rs.getLong("amount_minor"),
-        CurrencyCode.of(rs.getString("currency")),
-        CaptureMode.valueOf(rs.getString("capture_mode")),
-        Optional.ofNullable(rs.getString("card_token")),
-        optional(rs, "wallet_account_id", AccountId::of),
-        optional(rs, "hold_id", HoldId::of),
-        optional(rs, "processor_id", ProcessorId::of),
-        Optional.ofNullable(rs.getString("processor_reference")),
-        PaymentStatus.valueOf(rs.getString("status")),
-        Optional.ofNullable(rs.getString("failure_code")),
-        rs.getInt("fee_bps"),
-        rs.getLong("fee_fixed_minor"),
-        optionalLong(rs, "captured_amount_minor"),
-        optionalLong(rs, "fee_minor"),
-        optional(rs, "fee_account_id", AccountId::of),
-        optional(rs, "capture_transaction_id", TransactionId::of),
-        optional(rs, "fee_transaction_id", TransactionId::of),
-        Optional.ofNullable(rs.getString("description")),
-        Optional.ofNullable(rs.getString("external_reference")),
-        Optional.ofNullable(instant(rs, "next_resolution_at")),
-        PrincipalId.of(rs.getObject("created_by_api_key_id", UUID.class)),
-        instant(rs, "created_at"),
-        instant(rs, "updated_at"),
-        rs.getLong("version"));
+    return Payment.builder()
+        .id(PaymentId.of(rs.getObject("id", UUID.class)))
+        .ledgerId(LedgerId.of(rs.getObject("ledger_id", UUID.class)))
+        .merchantId(MerchantId.of(rs.getObject("merchant_id", UUID.class)))
+        .method(PaymentMethod.valueOf(rs.getString("method")))
+        .amountMinor(rs.getLong("amount_minor"))
+        .currency(CurrencyCode.of(rs.getString("currency")))
+        .captureMode(CaptureMode.valueOf(rs.getString("capture_mode")))
+        .cardToken(Optional.ofNullable(rs.getString("card_token")))
+        .walletAccountId(optional(rs, "wallet_account_id", AccountId::of))
+        .holdId(optional(rs, "hold_id", HoldId::of))
+        .processorId(optional(rs, "processor_id", ProcessorId::of))
+        .processorReference(Optional.ofNullable(rs.getString("processor_reference")))
+        .status(PaymentStatus.valueOf(rs.getString("status")))
+        .failureCode(Optional.ofNullable(rs.getString("failure_code")))
+        .feeBps(rs.getInt("fee_bps"))
+        .feeFixedMinor(rs.getLong("fee_fixed_minor"))
+        .capturedAmountMinor(optionalLong(rs, "captured_amount_minor"))
+        .feeMinor(optionalLong(rs, "fee_minor"))
+        .feeAccountId(optional(rs, "fee_account_id", AccountId::of))
+        .captureTransactionId(optional(rs, "capture_transaction_id", TransactionId::of))
+        .feeTransactionId(optional(rs, "fee_transaction_id", TransactionId::of))
+        .description(Optional.ofNullable(rs.getString("description")))
+        .externalReference(Optional.ofNullable(rs.getString("external_reference")))
+        .nextResolutionAt(Optional.ofNullable(instant(rs, "next_resolution_at")))
+        .fenceState(Optional.ofNullable(rs.getString("fence_state")).map(FenceState::valueOf))
+        .createdBy(PrincipalId.of(rs.getObject("created_by_api_key_id", UUID.class)))
+        .createdAt(instant(rs, "created_at"))
+        .updatedAt(instant(rs, "updated_at"))
+        .version(rs.getLong("version"))
+        .build();
   }
 
   static Attempt mapAttempt(ResultSet rs, int rowNum) throws SQLException {

@@ -15,35 +15,24 @@ final class Payments {
 
   static Payment card(PaymentStatus status, long amountMinor) {
     Instant now = Instant.parse("2026-12-01T10:00:00Z");
-    return new Payment(
-        PaymentId.of(new UUID(1, 1)),
-        LedgerId.of(new UUID(2, 2)),
-        MerchantId.of(new UUID(3, 3)),
-        PaymentMethod.CARD,
-        amountMinor,
-        CurrencyCode.of("USD"),
-        CaptureMode.MANUAL,
-        Optional.of("tok_visa_ok"),
-        Optional.empty(),
-        Optional.empty(),
-        Optional.of(ProcessorId.of(new UUID(4, 4))),
-        Optional.empty(),
-        status,
-        Optional.empty(),
-        250,
-        30,
-        Optional.empty(),
-        Optional.empty(),
-        Optional.empty(),
-        Optional.empty(),
-        Optional.empty(),
-        Optional.empty(),
-        Optional.empty(),
-        Optional.empty(),
-        PrincipalId.of(new UUID(0, 0)),
-        now,
-        now,
-        0);
+    return Payment.builder()
+        .id(PaymentId.of(new UUID(1, 1)))
+        .ledgerId(LedgerId.of(new UUID(2, 2)))
+        .merchantId(MerchantId.of(new UUID(3, 3)))
+        .method(PaymentMethod.CARD)
+        .amountMinor(amountMinor)
+        .currency(CurrencyCode.of("USD"))
+        .captureMode(CaptureMode.MANUAL)
+        .cardToken(Optional.of("tok_visa_ok"))
+        .processorId(Optional.of(ProcessorId.of(new UUID(4, 4))))
+        .status(status)
+        .feeBps(250)
+        .feeFixedMinor(30)
+        .createdBy(PrincipalId.of(new UUID(0, 0)))
+        .createdAt(now)
+        .updatedAt(now)
+        .version(0)
+        .build();
   }
 
   static Attempt attempt(

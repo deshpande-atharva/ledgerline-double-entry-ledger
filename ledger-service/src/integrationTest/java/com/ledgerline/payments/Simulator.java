@@ -18,7 +18,10 @@ final class Simulator {
     this.server = context.getBean(SimulatorHttpServer.class);
   }
 
-  /** Starts an instance whose TIMEOUT_AFTER answers arrive well after the client's read timeout. */
+  /**
+   * Starts an instance whose TIMEOUT_AFTER answers arrive well after the client's read timeout and
+   * whose LATE_ARRIVAL requests are processed after the settle window has passed.
+   */
   static Simulator start(long seed) {
     return new Simulator(
         ProcessorSimulatorApplication.startEmbedded(
@@ -26,7 +29,8 @@ final class Simulator {
             "--simulator.admin-port=0",
             "--simulator.seed=" + seed,
             "--simulator.scenario-selection=true",
-            "--simulator.timeout-after-delay=3s"));
+            "--simulator.timeout-after-delay=3s",
+            "--simulator.late-arrival-delay=5s"));
   }
 
   String url() {

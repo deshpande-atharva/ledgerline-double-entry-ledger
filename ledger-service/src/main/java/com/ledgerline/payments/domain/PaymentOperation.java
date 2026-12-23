@@ -1,10 +1,15 @@
 package com.ledgerline.payments.domain;
 
-/** The operations performed on a payment, each with its in-flight and unknown status. */
+/**
+ * The operations sent to a processor for a payment. Authorize, capture and cancel each have an
+ * in-flight and an unknown status; a fence (a cancel under a failed authorization's key) leaves the
+ * payment's status unchanged and has neither.
+ */
 public enum PaymentOperation {
   AUTHORIZE(PaymentStatus.AUTHORIZING, PaymentStatus.AUTH_UNKNOWN),
   CAPTURE(PaymentStatus.CAPTURING, PaymentStatus.CAPTURE_UNKNOWN),
-  CANCEL(PaymentStatus.CANCELING, PaymentStatus.CANCEL_UNKNOWN);
+  CANCEL(PaymentStatus.CANCELING, PaymentStatus.CANCEL_UNKNOWN),
+  FENCE(null, null);
 
   private final PaymentStatus inFlight;
   private final PaymentStatus unknown;
@@ -14,18 +19,29 @@ public enum PaymentOperation {
     this.unknown = unknown;
   }
 
+  /** Whether the operation moves the payment through in-flight and unknown states. */
+  public boolean changesStatus() {
+    return inFlight != null;
+  }
+
   public PaymentStatus inFlight() {
+    if (inFlight == null) {
+      throw new IllegalStateException(this + " has no in-flight status");
+    }
     return inFlight;
   }
 
   public PaymentStatus unknown() {
+    if (unknown == null) {
+      throw new IllegalStateException(this + " has no unknown status");
+    }
     return unknown;
   }
 
   /** The operation whose outcome is pending or unknown in {@code status}, if any. */
   public static java.util.Optional<PaymentOperation> pendingIn(PaymentStatus status) {
     for (PaymentOperation op : values()) {
-      if (op.inFlight == status || op.unknown == status) {
+      if (op.changesStatus() && (op.inFlight == status || op.unknown == status)) {
         return java.util.Optional.of(op);
       }
     }

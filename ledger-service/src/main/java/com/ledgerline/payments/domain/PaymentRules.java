@@ -20,6 +20,7 @@ public final class PaymentRules {
             case AUTHORIZE -> PaymentStatus.AUTHORIZED;
             case CAPTURE -> PaymentStatus.CAPTURED;
             case CANCEL -> PaymentStatus.CANCELED;
+            case FENCE -> throw new IllegalArgumentException("a fence leaves the status unchanged");
           };
       case DECLINED ->
           operation == PaymentOperation.AUTHORIZE
@@ -30,6 +31,20 @@ public final class PaymentRules {
       case UNKNOWN -> operation.unknown();
       case PENDING, NOT_FOUND ->
           throw new IllegalArgumentException(outcome + " does not decide a payment's status");
+    };
+  }
+
+  /**
+   * The fence state after a fence's outcome: confirmed, definitively refused, or still pending (the
+   * processor may not have received it, so it is sent again).
+   */
+  public static FenceState afterFence(AttemptOutcome outcome) {
+    return switch (outcome) {
+      case SUCCEEDED -> FenceState.DONE;
+      case DECLINED, FAILED_DEFINITE -> FenceState.REJECTED;
+      case UNKNOWN, FAILED_NOT_SENT -> FenceState.PENDING;
+      case PENDING, NOT_FOUND ->
+          throw new IllegalArgumentException(outcome + " is not an outcome of a fence");
     };
   }
 
@@ -46,8 +61,9 @@ public final class PaymentRules {
   /**
    * After the settle window has passed since the request was sent, a missing record means the
    * request never took effect. An authorization is then failed rather than re-sent, so a customer
-   * who has already gone is never authorized late; a capture or cancel is re-sent with the same
-   * key, which the processor applies at most once.
+   * who has already gone is never authorized late, and fenced, so a copy still in transit is never
+   * applied; a capture or cancel is re-sent with the same key, which the processor applies at most
+   * once.
    */
   public static NoRecordAction afterNoRecord(
       PaymentOperation operation, Instant sentAt, Instant now, Duration settleWindow) {

@@ -12,14 +12,24 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param scenarioSelection whether card tokens of the form {@code tok_sim_<operation>_<mode>}
  *     select a fault for one request; for tests only, off by default
  * @param timeoutAfterDelay how long a {@link FaultMode#TIMEOUT_AFTER} answer is held back
+ * @param lateArrivalDelay how long a {@link FaultMode#LATE_ARRIVAL} request is held before
+ *     processing
  */
 @ConfigurationProperties("simulator")
 public record SimulatorProperties(
-    int port, int adminPort, long seed, boolean scenarioSelection, Duration timeoutAfterDelay) {
+    int port,
+    int adminPort,
+    long seed,
+    boolean scenarioSelection,
+    Duration timeoutAfterDelay,
+    Duration lateArrivalDelay) {
 
   public SimulatorProperties {
     if (timeoutAfterDelay == null) {
       timeoutAfterDelay = Duration.ofSeconds(10);
+    }
+    if (lateArrivalDelay == null) {
+      lateArrivalDelay = Duration.ofSeconds(60);
     }
   }
 }

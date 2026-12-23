@@ -31,6 +31,13 @@ public interface ProcessorClient {
    */
   ProcessorResult inquire(Processor processor, String idempotencyKey, PaymentOperation operation);
 
+  /**
+   * Fences an authorization key: a cancel without an authorization reference, sent under the key of
+   * an authorization the processor had no record of. The processor voids any authorization created
+   * under the key and rejects any later one.
+   */
+  ProcessorResult fence(Processor processor, String idempotencyKey);
+
   /** False while the processor's circuit is open, so new payments are routed elsewhere. */
   boolean accepting(Processor processor);
 

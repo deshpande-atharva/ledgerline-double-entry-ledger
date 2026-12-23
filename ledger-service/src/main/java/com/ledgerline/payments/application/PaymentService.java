@@ -97,6 +97,10 @@ public class PaymentService {
     if (inquiry.isEmpty()) {
       return false;
     }
+    if (inquiry.get().attempt().kind() == AttemptKind.SEND) {
+      execute(inquiry.get(), principal);
+      return true;
+    }
     ProcessorResult answer = call(inquiry.get());
     Optional<Send> resend;
     try {
@@ -204,6 +208,7 @@ public class PaymentService {
             case CANCEL ->
                 processors.cancel(
                     processor, attempt.processorKey(), payment.processorReference().orElseThrow());
+            case FENCE -> processors.fence(processor, attempt.processorKey());
           };
     }
     metrics.processorCall(processor.code(), attempt.operation(), attempt.kind().name(), result);

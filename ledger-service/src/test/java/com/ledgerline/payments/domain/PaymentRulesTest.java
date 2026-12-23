@@ -48,7 +48,9 @@ class PaymentRulesTest {
   }
 
   @ParameterizedTest
-  @EnumSource(PaymentOperation.class)
+  @EnumSource(
+      value = PaymentOperation.class,
+      names = {"AUTHORIZE", "CAPTURE", "CANCEL"})
   void everyOutcomeIsALegalTransitionFromBothTheInFlightAndUnknownState(PaymentOperation op) {
     for (AttemptOutcome outcome : AttemptOutcome.values()) {
       if (outcome == PENDING || outcome == NOT_FOUND) {
@@ -208,6 +210,25 @@ class PaymentRulesTest {
     assertThatThrownBy(() -> PaymentRules.backoff(base, base, 0, 1.0))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> PaymentRules.backoff(base, base, 0, -0.1))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void aFenceIsDoneWhenConfirmedRejectedWhenRefusedAndOtherwiseSentAgain() {
+    assertThat(PaymentRules.afterFence(SUCCEEDED)).isEqualTo(FenceState.DONE);
+    assertThat(PaymentRules.afterFence(FAILED_DEFINITE)).isEqualTo(FenceState.REJECTED);
+    assertThat(PaymentRules.afterFence(DECLINED)).isEqualTo(FenceState.REJECTED);
+    assertThat(PaymentRules.afterFence(UNKNOWN)).isEqualTo(FenceState.PENDING);
+    assertThat(PaymentRules.afterFence(FAILED_NOT_SENT)).isEqualTo(FenceState.PENDING);
+    assertThatThrownBy(() -> PaymentRules.afterFence(PENDING))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> PaymentRules.afterFence(NOT_FOUND))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void aFenceNeverDecidesAPaymentStatus() {
+    assertThatThrownBy(() -> PaymentRules.after(PaymentOperation.FENCE, SUCCEEDED))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

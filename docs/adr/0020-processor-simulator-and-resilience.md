@@ -25,8 +25,11 @@ authorization's state), and, per idempotency key, requests sent and requests tha
 processing. With scenario selection enabled
 for tests, the card token can also select a fault per request. Modes: decline, insufficient
 funds, 422 rejection, 500 before processing, 500 after processing, timeout after processing,
-connection drop after processing, malformed answer after processing, refused connections, and
-duplicate protection on or off. Randomness is seeded. Integration tests start two instances in
+connection drop after processing, malformed answer after processing, late arrival (the request is
+held for a configured delay before processing, as if delayed in transit), refused connections, and
+duplicate protection on or off. A cancel without an authorization reference fences its key: it
+voids an authorization created under the key and tombstones it, so a later authorization under the
+key is rejected (ADR-0021). Randomness is seeded. Integration tests start two instances in
 the test JVM on random ports.
 
 **Circuit breaker.** Resilience4j `resilience4j-circuitbreaker` and `resilience4j-micrometer`

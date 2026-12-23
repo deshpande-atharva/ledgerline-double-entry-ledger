@@ -101,6 +101,12 @@ public class HttpProcessorClient implements ProcessorClient {
   }
 
   @Override
+  public ProcessorResult fence(Processor processor, String idempotencyKey) {
+    return send(
+        processor, "/cancels", idempotencyKey, json.createObjectNode(), PaymentOperation.FENCE);
+  }
+
+  @Override
   public ProcessorResult inquire(
       Processor processor, String idempotencyKey, PaymentOperation operation) {
     HttpRequest request =
@@ -218,7 +224,7 @@ public class HttpProcessorClient implements ProcessorClient {
         switch (operation) {
           case AUTHORIZE -> "AUTHORIZED";
           case CAPTURE -> "CAPTURED";
-          case CANCEL -> "CANCELED";
+          case CANCEL, FENCE -> "CANCELED";
         };
     if (state.equals(expected)
         && (operation != PaymentOperation.AUTHORIZE || reference.isPresent())) {

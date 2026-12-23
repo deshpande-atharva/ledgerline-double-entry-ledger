@@ -3,6 +3,7 @@ package com.ledgerline.api;
 import com.ledgerline.payments.domain.AttemptKind;
 import com.ledgerline.payments.domain.AttemptOutcome;
 import com.ledgerline.payments.domain.CaptureMode;
+import com.ledgerline.payments.domain.FenceState;
 import com.ledgerline.payments.domain.PaymentMethod;
 import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentStatus;
@@ -24,6 +25,12 @@ record PaymentResponse(
         PaymentStatus status,
     @Schema(nullable = true, description = "Why a DECLINED or FAILED payment ended")
         String failureCode,
+    @Schema(
+            nullable = true,
+            description =
+                "CARD payments failed for lack of a processor record: progress of the cancel sent"
+                    + " under the authorization key so that a late copy of it is never applied")
+        FenceState fenceState,
     MoneyJson amount,
     CaptureMode captureMode,
     @Schema(nullable = true) UUID walletAccountId,

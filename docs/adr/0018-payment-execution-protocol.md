@@ -63,8 +63,9 @@ logic. If the processor has no record:
 
 - within the settle window after sending, wait: the request may still be in transit;
 - after it, an authorization becomes `FAILED` (`PROCESSOR_NO_RECORD`), so a customer who has gone
-  is never authorized late; a capture or cancel is re-sent under the same key, which the processor
-  applies at most once.
+  is never authorized late, and is fenced: a cancel under the same key to the same processor
+  makes sure a copy still in transit is never applied ([ADR-0021](0021-authorization-fencing.md));
+  a capture or cancel is re-sent under the same key, which the processor applies at most once.
 
 An inconclusive inquiry schedules another. The wait before each new inquiry is the configured
 retry delay doubled per inquiry already made, capped at `resolver.max-delay` (default 5 minutes),
@@ -112,7 +113,8 @@ sent twice and processed once; concurrent client retries under one idempotency k
 The residual risk is a processor without deduplication that receives the original after the settle
 window: a capture or cancel would then be applied twice at the processor while Ledgerline records
 one. Reconciliation of processor settlement reports against payments (not built) would detect it
-as a duplicate processor item with no matching ledger effect. Authorizations are never re-sent.
+as a duplicate processor item with no matching ledger effect. Authorizations are never re-sent, and
+a failed authorization is fenced ([ADR-0021](0021-authorization-fencing.md)).
 
 ## Consequences
 
