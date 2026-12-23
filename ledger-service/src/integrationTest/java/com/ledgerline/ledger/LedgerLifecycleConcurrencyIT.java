@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -206,24 +207,46 @@ class LedgerLifecycleConcurrencyIT extends SpringIntegrationTest {
     }
     started.await();
     Thread.sleep(150);
-    int[] counts = new int[2];
+    CompletableFuture<Integer> closerPid = new CompletableFuture<>();
+    AtomicInteger postedAtGateGrant = new AtomicInteger(-1);
     long closeStarted = System.nanoTime();
-    AccountingPeriod closed =
-        new TransactionTemplate(transactionManager)
-            .execute(status -> {
-              jdbc.sql("SELECT ledger.lock_period_administration(:ledger)")
-                  .param("ledger", s.ledgerId().value())
-                  .query((rs, n) -> 1)
-                  .single();
-              counts[0] = posted.get();
-              jdbc.sql("SELECT ledger.lock_period_gate(:period, true)")
-                  .param("period", period.id().value())
-                  .query((rs, n) -> 1)
-                  .single();
-              counts[1] = posted.get();
-              return periods.close(TestPrincipals.SYSTEM, period.id());
-            });
+    Future<AccountingPeriod> closing =
+        pool.submit(() ->
+            new TransactionTemplate(transactionManager)
+                .execute(status -> {
+                  jdbc.sql("SELECT ledger.lock_period_administration(:ledger)")
+                      .param("ledger", s.ledgerId().value())
+                      .query((rs, n) -> 1)
+                      .single();
+                  closerPid.complete(
+                      jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single());
+                  jdbc.sql("SELECT ledger.lock_period_gate(:period, true)")
+                      .param("period", period.id().value())
+                      .query((rs, n) -> 1)
+                      .single();
+                  postedAtGateGrant.set(posted.get());
+                  return periods.close(TestPrincipals.SYSTEM, period.id());
+                }));
+    int pid = closerPid.get(1, TimeUnit.MINUTES);
+    int postedAtGateQueued = -1;
+    while (postedAtGateGrant.get() < 0) {
+      boolean queued =
+          jdbc.sql(
+                  "SELECT count(*) > 0 FROM pg_locks"
+                      + " WHERE pid = :pid AND locktype = 'advisory' AND NOT granted")
+              .param("pid", pid)
+              .query(Boolean.class)
+              .single();
+      if (queued) {
+        postedAtGateQueued = posted.get();
+        break;
+      }
+    }
+    AccountingPeriod closed = closing.get(2, TimeUnit.MINUTES);
     long closeMillis = (System.nanoTime() - closeStarted) / 1_000_000;
+    int[] counts = {
+      postedAtGateQueued < 0 ? postedAtGateGrant.get() : postedAtGateQueued, postedAtGateGrant.get()
+    };
     int postedBeforeGate = counts[0];
     int postedWhileGateWaited = counts[1] - counts[0];
     for (Future<?> writer : writers) {
@@ -232,8 +255,13 @@ class LedgerLifecycleConcurrencyIT extends SpringIntegrationTest {
 
     System.out.printf(
         "period close race: posted=%d rejected=%d postedBeforeGate=%d postedWhileGateWaited=%d"
-            + " closeMillis=%d%n",
-        posted.get(), rejected.get(), postedBeforeGate, postedWhileGateWaited, closeMillis);
+            + " gateQueueObserved=%b closeMillis=%d%n",
+        posted.get(),
+        rejected.get(),
+        postedBeforeGate,
+        postedWhileGateWaited,
+        postedAtGateQueued >= 0,
+        closeMillis);
     assertThat(unexpected).isEmpty();
     assertThat(posted.get()).isPositive();
     assertThat(postedWhileGateWaited)
