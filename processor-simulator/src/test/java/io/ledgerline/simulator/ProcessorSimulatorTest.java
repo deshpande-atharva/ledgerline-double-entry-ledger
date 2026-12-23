@@ -329,6 +329,38 @@ class ProcessorSimulatorTest {
     assertThat(sim.engine().processed(Operation.AUTHORIZE)).isEqualTo(2);
     assertThat(second.body().path("reference").asString())
         .isNotEqualTo(first.body().path("reference").asString());
+    assertThat(sim.engine().applied(Operation.AUTHORIZE)).isEqualTo(2);
+    assertThat(sim.engine().submittedWithKey(key)).isEqualTo(2);
+    assertThat(sim.engine().processedWithKey(key)).isEqualTo(2);
+  }
+
+  @Test
+  void appliedCountsOnlyStateChangesAndPerKeyCountsSeparateSendsFromProcessing() throws Exception {
+    Simulator sim = start();
+    String authKey = key();
+    String reference =
+        post(sim, "/authorizations", authKey, authorization(100, "tok"))
+            .body()
+            .path("reference")
+            .asString();
+    post(sim, "/authorizations", authKey, authorization(100, "tok"));
+    sim.engine().script(Operation.CAPTURE, FaultMode.ERROR_BEFORE, 1);
+    String captureKey = key();
+    Answer failed = post(sim, "/captures", captureKey, capture(reference, 60));
+    Answer captured = post(sim, "/captures", captureKey, capture(reference, 60));
+    Answer again = post(sim, "/captures", key(), capture(reference, 60));
+    inquire(sim, captureKey);
+
+    assertThat(failed.status()).isEqualTo(500);
+    assertThat(captured.body().path("status").asString()).isEqualTo("CAPTURED");
+    assertThat(again.status()).isEqualTo(409);
+    assertThat(sim.engine().applied(Operation.AUTHORIZE)).isEqualTo(1);
+    assertThat(sim.engine().applied(Operation.CAPTURE)).isEqualTo(1);
+    assertThat(sim.engine().submittedWithKey(authKey)).isEqualTo(2);
+    assertThat(sim.engine().processedWithKey(authKey)).isEqualTo(1);
+    assertThat(sim.engine().submittedWithKey(captureKey)).isEqualTo(2);
+    assertThat(sim.engine().processedWithKey(captureKey)).isEqualTo(1);
+    assertThat(sim.engine().receivedWithKey(captureKey)).isEqualTo(3);
   }
 
   @Test

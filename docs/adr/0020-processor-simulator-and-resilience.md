@@ -19,7 +19,10 @@ external system, so it keeps its state in memory; the rule against in-memory dat
 Ledgerline, not to it. The API port exposes `POST /authorizations`, `/captures`, `/cancels` with a
 required `Idempotency-Key`, and `GET /operations/{key}` for inquiries. A separate admin port sets
 failure rates and latency (`/admin/settings`), scripts faults (`/admin/faults`), refuses
-connections (`/admin/refuse`), resets state and reports counts. With scenario selection enabled
+connections (`/admin/refuse`), resets state and reports counts: requests received and processed
+per operation, operations applied (authorizations created, captures and cancels that changed an
+authorization's state), and, per idempotency key, requests sent and requests that reached
+processing. With scenario selection enabled
 for tests, the card token can also select a fault per request. Modes: decline, insufficient
 funds, 422 rejection, 500 before processing, 500 after processing, timeout after processing,
 connection drop after processing, malformed answer after processing, refused connections, and
@@ -27,7 +30,7 @@ duplicate protection on or off. Randomness is seeded. Integration tests start tw
 the test JVM on random ports.
 
 **Circuit breaker.** Resilience4j `resilience4j-circuitbreaker` and `resilience4j-micrometer`
-2.4.0 are used as plain libraries, with one programmatic breaker per processor id, rather than
+2.4.0 are used as plain libraries, with two programmatic breakers per processor id (operations, and status inquiries; see ADR-0018), rather than
 the Spring Boot starter: breakers are created at runtime for processors configured through the
 API, and the classification code decides what counts as a failure (`UNKNOWN` and
 `FAILED_NOT_SENT`; definite answers count as successes). Breaker state is exported through

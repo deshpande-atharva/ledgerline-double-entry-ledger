@@ -53,6 +53,9 @@ public class ProcessorEngine {
   private final Map<String, Recorded> recorded = new ConcurrentHashMap<>();
   private final Map<String, Authorization> authorizations = new ConcurrentHashMap<>();
   private final Map<String, AtomicLong> receivedByKey = new ConcurrentHashMap<>();
+  private final Map<String, AtomicLong> submittedByKey = new ConcurrentHashMap<>();
+  private final Map<String, AtomicLong> processedByKey = new ConcurrentHashMap<>();
+  private final Map<Operation, AtomicLong> applied = new EnumMap<>(Operation.class);
   private final Map<Operation, AtomicLong> received = new EnumMap<>(Operation.class);
   private final Map<Operation, AtomicLong> processed = new EnumMap<>(Operation.class);
   private final AtomicLong replays = new AtomicLong();
@@ -71,10 +74,13 @@ public class ProcessorEngine {
     recorded.clear();
     authorizations.clear();
     receivedByKey.clear();
+    submittedByKey.clear();
+    processedByKey.clear();
     replays.set(0);
     for (Operation op : Operation.values()) {
       received.put(op, new AtomicLong());
       processed.put(op, new AtomicLong());
+      applied.put(op, new AtomicLong());
       scripted.put(op, new ArrayDeque<>());
     }
     settings = SimulatorSettings.DEFAULT;
@@ -104,6 +110,14 @@ public class ProcessorEngine {
     return processed.get(operation).get();
   }
 
+  /**
+   * How many operations of this kind changed processor state: authorizations created, captures and
+   * cancels applied to an authorization. Rejections, declines and replays are not counted.
+   */
+  public long applied(Operation operation) {
+    return applied.get(operation).get();
+  }
+
   public long replays() {
     return replays.get();
   }
@@ -111,6 +125,25 @@ public class ProcessorEngine {
   /** How many requests (of any operation, inquiries included) carried this idempotency key. */
   public long receivedWithKey(String key) {
     AtomicLong count = receivedByKey.get(key);
+    return count == null ? 0 : count.get();
+  }
+
+  /** How many authorization, capture or cancel requests (not inquiries) carried this key. */
+  public long submittedWithKey(String key) {
+    return count(submittedByKey, key);
+  }
+
+  /**
+   * How many requests with this key reached processing rather than being answered from the record
+   * or failing before processing. Above one only when duplicate protection is off and the key was
+   * sent again.
+   */
+  public long processedWithKey(String key) {
+    return count(processedByKey, key);
+  }
+
+  private static long count(Map<String, AtomicLong> counts, String key) {
+    AtomicLong count = counts.get(key);
     return count == null ? 0 : count.get();
   }
 
@@ -125,6 +158,7 @@ public class ProcessorEngine {
       return error(400, "idempotency_key_required");
     }
     receivedByKey.computeIfAbsent(idempotencyKey, k -> new AtomicLong()).incrementAndGet();
+    submittedByKey.computeIfAbsent(idempotencyKey, k -> new AtomicLong()).incrementAndGet();
     JsonNode request;
     try {
       request = json.readTree(body == null ? "" : body);
@@ -153,6 +187,7 @@ public class ProcessorEngine {
       if (!mode.processes()) {
         return error(500, "internal_error");
       }
+      processedByKey.computeIfAbsent(idempotencyKey, k -> new AtomicLong()).incrementAndGet();
       Reply result =
           mode == FaultMode.REJECT ? error(422, "rejected") : process(operation, request, mode);
       recorded.put(
@@ -218,6 +253,7 @@ public class ProcessorEngine {
       return Reply.of(200, json.writeValueAsString(body));
     }
     authorizations.put(reference, new Authorization(amount, currency, token));
+    applied.get(Operation.AUTHORIZE).incrementAndGet();
     body.put("status", "AUTHORIZED");
     body.put("amountMinor", amount);
     body.put("currency", currency);
@@ -240,6 +276,7 @@ public class ProcessorEngine {
       }
       authorization.state = "CAPTURED";
     }
+    applied.get(Operation.CAPTURE).incrementAndGet();
     ObjectNode body = json.createObjectNode();
     body.put("reference", reference("cap"));
     body.put("status", "CAPTURED");
@@ -260,6 +297,7 @@ public class ProcessorEngine {
       }
       authorization.state = "CANCELED";
     }
+    applied.get(Operation.CANCEL).incrementAndGet();
     ObjectNode body = json.createObjectNode();
     body.put("reference", reference("can"));
     body.put("status", "CANCELED");

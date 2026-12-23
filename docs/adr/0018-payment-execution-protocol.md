@@ -96,6 +96,24 @@ identity and recorded outcomes write-once. Deferred checks require a captured ca
 have exactly the matching posted `PAYMENT_CAPTURE` transaction, a wallet payment to agree with
 its hold, and every payment transaction to be recorded by a captured payment.
 
+**Processor contract assumption.** The client sends an operation again only when the processor
+reported no record of it under its key after the settle window; in every other uncertain case it
+asks rather than re-sends. That re-send is safe if either:
+
+- the processor deduplicates by idempotency key, so a delayed original and the re-send are applied
+  once; or
+- no request is delayed in transit for longer than the settle window, so "no record" really means
+  "never arrived".
+
+Tests run with the simulator's duplicate protection off and count, from the simulator's own
+records, the requests sent and processed under the capture key: a capture timing out or failing
+with 5xx after processing is found by inquiry and sent once; a capture lost before processing is
+sent twice and processed once; concurrent client retries under one idempotency key send it once.
+The residual risk is a processor without deduplication that receives the original after the settle
+window: a capture or cancel would then be applied twice at the processor while Ledgerline records
+one. Reconciliation of processor settlement reports against payments (not built) would detect it
+as a duplicate processor item with no matching ledger effect. Authorizations are never re-sent.
+
 ## Consequences
 
 - No database transaction spans a remote call; payment locks are held for milliseconds.

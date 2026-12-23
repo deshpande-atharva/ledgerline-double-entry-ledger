@@ -180,9 +180,11 @@ public class SimulatorHttpServer implements SmartLifecycle {
         ObjectNode stats = json.createObjectNode();
         ObjectNode received = stats.putObject("received");
         ObjectNode processed = stats.putObject("processed");
+        ObjectNode applied = stats.putObject("applied");
         for (Operation op : Operation.values()) {
           received.put(op.name(), engine.received(op));
           processed.put(op.name(), engine.processed(op));
+          applied.put(op.name(), engine.applied(op));
         }
         stats.put("replays", engine.replays());
         return json.writeValueAsString(stats);
@@ -191,7 +193,15 @@ public class SimulatorHttpServer implements SmartLifecycle {
         if ("GET".equals(method) && path.startsWith("/admin/keys/")) {
           String key = path.substring("/admin/keys/".length());
           return json.writeValueAsString(
-              Map.of("received", engine.receivedWithKey(key), "recorded", engine.hasRecord(key)));
+              Map.of(
+                  "received",
+                  engine.receivedWithKey(key),
+                  "submitted",
+                  engine.submittedWithKey(key),
+                  "processed",
+                  engine.processedWithKey(key),
+                  "recorded",
+                  engine.hasRecord(key)));
         }
         throw new IllegalArgumentException("unknown admin request");
       }
