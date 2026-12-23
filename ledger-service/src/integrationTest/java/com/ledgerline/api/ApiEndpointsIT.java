@@ -291,6 +291,22 @@ class ApiEndpointsIT extends ApiIntegrationTest {
     }
 
     @Test
+    void bodyConstraintViolationsOnAdminEndpointsCarryTheValidationCode() {
+      Response response =
+          post(
+              "/v1/ledgers/" + usd.ledgerId() + "/accounts",
+              token,
+              """
+              {"code":"bad code","name":"n","type":"ASSET","normalBalance":"DEBIT",\
+              "currency":"USD","allowNegative":true}\
+              """);
+
+      assertThat(response.status()).isEqualTo(400);
+      assertThat(response.code()).isEqualTo("VALIDATION_FAILED");
+      assertThat(response.json().path("errors").get(0).path("field").asString()).isEqualTo("code");
+    }
+
+    @Test
     void bodiesOverTheSizeLimitAreRejected() {
       String huge = "{\"description\":\"" + "x".repeat(70_000) + "\",\"entries\":[]}";
       Response response = postBody(huge);
