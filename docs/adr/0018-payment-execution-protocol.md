@@ -1,0 +1,101 @@
+# ADR-0018: Payment execution protocol and uncertain outcomes
+
+- Status: Accepted
+- Date: 2026-12-23
+
+## Context
+
+A card payment is authorized, captured or canceled by an external processor over HTTP. The
+processor may act and then fail to answer: the response times out, the connection drops after the
+request was sent, a 5xx arrives after processing, or the answer is malformed. The service may also
+crash between receiving an answer and recording it. Money must still move in the ledger exactly
+once, and only for operations the processor actually applied.
+
+Two shortcuts are wrong. Holding a database transaction open across the HTTP call keeps row locks
+for the length of a remote call and still loses the answer if the process dies before commit.
+Treating every failure as "not applied" double-charges when the processor did act; treating every
+failure as "applied" posts money for operations that never happened.
+
+## Options
+
+1. **One transaction around the HTTP call.** Simple, but holds the payment and balance locks for
+   the duration of a remote call and loses the answer on a crash.
+2. **Optimistic call, then record.** Call first, write afterwards. A crash after the call leaves no
+   trace that a request was sent, so nothing knows to resolve it.
+3. **Two transactions with a durable attempt record.** Record the intent to call before calling,
+   call outside any transaction, record the classified outcome in a second transaction.
+
+## Decision
+
+Option 3. For every processor operation:
+
+1. **Transaction A.** Lock the payment row (`FOR UPDATE`), validate the transition, move it to the
+   operation's in-flight state (`AUTHORIZING`, `CAPTURING`, `CANCELING`), insert a `PENDING`
+   attempt carrying a deterministic processor idempotency key, append a timeline event, commit.
+   The in-flight state is a mutex: a conflicting request gets 409 `PAYMENT_OPERATION_IN_PROGRESS`.
+2. **The call**, outside any transaction, with explicit connect and read timeouts, through a
+   circuit breaker per processor.
+3. **Classification.** `SUCCEEDED` and `DECLINED` are definite. `FAILED_NOT_SENT` means the
+   request provably never reached the processor (connection refused, connect timeout, open
+   circuit). `FAILED_DEFINITE` is a 4xx other than 408: rejected without effect. Everything else
+   (read timeout, connection lost after sending, 408, 5xx, malformed or unexpected answers) is
+   `UNKNOWN`, because the processor may have acted.
+4. **Transaction B.** Lock the payment, complete the attempt once, move the payment to the outcome's
+   state and, for a confirmed capture, post the `PAYMENT_CAPTURE` transaction in the same database
+   transaction as the status change. A late answer for an attempt that is no longer `PENDING` is
+   ignored.
+
+Ledger money moves only on confirmed outcomes: a card authorization moves none; a card capture
+posts gross to the processor receivable, net to the merchant payable and the fee to fee revenue; a
+wallet authorization is a ledger hold and its capture is a hold capture plus a fee posting, both
+inside one database transaction because no external party is involved.
+
+**Processor keys.** The key is `pay_<payment>_<operation>_<generation>`. Every retry and inquiry
+of one operation reuses it, so the processor deduplicates. The generation advances only after the
+processor recorded a definite rejection under the previous key, which it would otherwise replay.
+
+**Resolving unknown outcomes.** A resolver leases due unknown payments (`FOR UPDATE SKIP LOCKED`
+on the payment rows, moving `next_resolution_at` forward) and asks the payment's own processor
+for the recorded result under the original key. The answer is applied by the same Transaction B
+logic. If the processor has no record:
+
+- within the settle window after sending, wait: the request may still be in transit;
+- after it, an authorization becomes `FAILED` (`PROCESSOR_NO_RECORD`), so a customer who has gone
+  is never authorized late; a capture or cancel is re-sent under the same key, which the processor
+  applies at most once.
+
+An inconclusive inquiry, including one blocked by an open circuit, schedules another. A client
+replaying the request triggers the same resolution. Resolution never contacts another processor.
+
+**Crash recovery.** A `PENDING` attempt older than connect timeout + read timeout + a margin
+belongs to a request whose process is presumed gone. Recovery completes it as `UNKNOWN`
+(`INTERRUPTED`), moves its payment to the matching unknown state with the system principal, and
+leaves it to the resolver. Rows locked by a live request are skipped.
+
+**Routing.** A new card payment goes to the highest-priority enabled processor whose circuit is
+not open; with none available it is recorded `FAILED` (`NO_PROCESSOR_AVAILABLE`) and answered 503.
+Once an attempt exists the processor never changes: the row trigger makes `processor_id`
+write-once and a composite foreign key ties every attempt to the payment's processor.
+
+**Database checks.** The row trigger allows only the documented transitions per method and keeps
+identity and recorded outcomes write-once. Deferred checks require a captured card payment to
+have exactly the matching posted `PAYMENT_CAPTURE` transaction, a wallet payment to agree with
+its hold, and every payment transaction to be recorded by a captured payment.
+
+## Consequences
+
+- No database transaction spans a remote call; payment locks are held for milliseconds.
+- A payment can stay in an unknown state until its processor answers an inquiry; the API answers
+  202 for in-flight and unknown payments and the verifier reports payments stuck in flight.
+- While a processor's circuit is open, its unknown payments wait: inquiries are not sent either.
+- A capture posting needs an open accounting period at capture time; without one, Transaction B
+  fails, the attempt stays pending and recovery resolves it once a period is open.
+- The guarantee depends on the processor honouring idempotency keys and answering inquiries;
+  the simulator can switch its duplicate protection off to show which paths rely on it.
+
+## Revisit triggers
+
+- Processors that push outcomes asynchronously (callbacks, planned next) add a second source of
+  Transaction B; the same attempt-completion rule applies.
+- If inquiries are rate-limited by real processors, resolution needs backoff per processor.
+- Multiple captures per authorization would need per-capture keys and attempts.

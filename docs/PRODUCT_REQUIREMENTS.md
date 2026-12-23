@@ -54,12 +54,12 @@ Each becomes implemented in its phase; none is built yet unless its status says 
 
 | ID | Requirement | Phase | Status |
 |---|---|---|---|
-| FR-20 | Merchants (a payable account, a fee schedule of basis points plus a fixed amount, a currency) and processors (code, base URL, receivable account, priority, enabled flag), configured through admin endpoints. | P4 | Planned |
-| FR-21 | Payment intents for CARD (through a processor) and WALLET (through ledger holds) with authorize, capture (once, partial allowed) and cancel, automatic or manual capture, and a full attempt and event history. | P4 | Planned |
-| FR-22 | Uncertain processor outcomes: a timeout or ambiguous failure leaves the payment in an UNKNOWN state, resolved by status inquiry or a retry with the same processor idempotency key, never by another processor; operations interrupted by a crash are recovered. Ledger money moves only on confirmed outcomes. | P4 | Planned |
-| FR-23 | Processor routing by priority with a circuit breaker per processor; a payment whose processor is set never changes processor. | P4 | Planned |
-| FR-24 | Fees computed at capture from the merchant's schedule and posted with the capture. | P4 | Planned |
-| FR-25 | Rebuild of materialized balances from the journal: verify by default, repair only on explicit request, audited. | P4 | Planned |
+| FR-20 | Merchants (a payable account, a fee schedule of basis points plus a fixed amount, a currency) and processors (code, base URL, receivable account, priority, enabled flag), configured through admin endpoints. | P4 | Implemented |
+| FR-21 | Payment intents for CARD (through a processor) and WALLET (through ledger holds) with authorize, capture (once, partial allowed) and cancel, automatic or manual capture, and a full attempt and event history. | P4 | Implemented |
+| FR-22 | Uncertain processor outcomes: a timeout or ambiguous failure leaves the payment in an UNKNOWN state, resolved by status inquiry or a retry with the same processor idempotency key, never by another processor; operations interrupted by a crash are recovered. Ledger money moves only on confirmed outcomes. | P4 | Implemented |
+| FR-23 | Processor routing by priority with a circuit breaker per processor; a payment whose processor is set never changes processor. | P4 | Implemented |
+| FR-24 | Fees computed at capture from the merchant's schedule and posted with the capture. | P4 | Implemented |
+| FR-25 | Rebuild of materialized balances from the journal: verify by default, repair only on explicit request, audited. | P4 | Implemented |
 | FR-26 | Refunds of captured payments, full or partial. | P4B | Planned |
 | FR-27 | Processor callbacks (asynchronous outcome notifications), authenticated and idempotent. | P4B | Planned |
 | FR-28 | Expiry of uncaptured authorizations. | P4B | Planned |

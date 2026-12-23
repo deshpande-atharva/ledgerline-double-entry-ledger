@@ -269,6 +269,100 @@ Reversing a conversion mirrors all four legs at the same amounts; it does not re
 rate. The conversion record stays as the history of the original. Valuing open positions in a
 reporting currency (revaluation) and FX profit and loss are not modelled.
 
+## Payments over processors and wallets
+
+A payment is the merchant-facing view of money movement: a payment intent records what the merchant
+asked for, and each request to a processor is an attempt. Ledgerline posts to the ledger only what
+is known to have happened.
+
+### Card and wallet money movement
+
+| Step | Card (external processor) | Wallet (stored value held by the platform) |
+|---|---|---|
+| Authorize | The processor reserves the cardholder's funds. Nothing is owed yet, so no ledger entry. | A hold moves the amount from the customer's wallet to the merchant payable as pending entries, reducing the wallet's available balance. |
+| Capture | One `PAYMENT_CAPTURE` transaction: debit the processor's receivable account with the gross amount, credit the merchant payable with gross minus fee, credit fee revenue with the fee. | The hold is captured for the captured amount (a posted transaction from wallet to merchant payable). If a fee applies, a `PAYMENT_FEE` transaction moves it from the merchant payable to fee revenue, in the same database transaction. |
+| Cancel | The processor voids the authorization. No ledger entry. | The hold is released; the pending entries are discarded. |
+
+A partial capture charges less than was authorized. The remainder is released at the same time:
+for a wallet through the hold capture, which discards the pending entries; for a card only on the
+payment record, since its authorization never reached the ledger. Each payment is captured at most
+once.
+
+Registering a merchant opens its own payable account, and registering a processor opens its own
+receivable account, both in the ledger and alongside the template chart.
+
+The merchant payable may go negative: later refunds and chargebacks can take back more than the
+merchant is currently owed.
+
+### Authorization versus capture
+
+Authorization asks whether the money can be taken and reserves it; capture takes it. Separating
+them lets a merchant charge on shipment, charge less than reserved, or cancel without a refund.
+Automatic capture mode runs both in one request, still as two processor operations with their
+own attempts, so a failure between them leaves an authorized payment that can still be captured.
+
+### Timeout ambiguity
+
+A request that times out after it was sent may or may not have been processed. Treating it as
+failed risks losing a charge that happened; resending it to another processor risks charging
+twice. Ledgerline therefore distinguishes:
+
+- **definite** answers: success, decline, or a rejection (4xx) without effect;
+- **not sent**: the request provably never reached the processor (connection refused, connect
+  timeout, open circuit breaker);
+- **unknown**: anything after which the processor may have acted (read timeout, connection lost
+  after sending, 5xx, malformed answer).
+
+An unknown outcome is resolved only by the same processor: by asking it about the operation's
+idempotency key, or by resending with the same key, which the processor answers with its recorded
+result instead of processing again. The key is deterministic per payment and operation
+(`pay_<payment>_<operation>_<n>`), so every resend of one operation carries it.
+
+A processor that has no record of a request sent moments ago may still be processing it, so "no
+record" decides nothing until a settle window (30 seconds by default) has passed since the request
+was sent. After it, an unknown authorization fails rather than being resent, so a customer who has
+already left is never authorized late; a capture or cancel is resent with the same key, which the
+processor applies at most once.
+
+If the service stops between sending and recording the answer, the attempt stays pending. A
+recovery job moves such payments to the matching unknown state once the request timeouts plus a
+margin have passed, and the resolver then asks the processor. The ledger effect is written only
+when the outcome is recorded, so an interruption can delay it but never lose or duplicate it.
+
+### Fees
+
+The merchant fee is a rate in basis points plus a fixed amount, applied to the captured amount:
+
+`fee = round_half_even(captured x fee_bps / 10000) + fee_fixed`, capped at the captured amount.
+
+Half-even rounding avoids a systematic bias when many fees fall on an exact half cent: 0.5 cent
+rounds to 0 and 1.5 cents to 2. The cap means a merchant is never charged more than the payment
+itself; the merchant payable can still be reduced to zero by a fixed fee on a tiny payment.
+
+### Worked example (USD, amounts in cents)
+
+A merchant with `fee_bps = 290` and `fee_fixed = 30` takes a card payment of 100.00, authorized and
+then captured in full. The fee is `round_half_even(10000 x 290 / 10000) + 30 = 290 + 30 = 320`.
+
+| Account | Debit | Credit |
+|---|---|---|
+| processor receivable | 10000 | |
+| merchant payable | | 9680 |
+| `FEE_REVENUE` | | 320 |
+
+The same payment from a customer wallet holding 150.00:
+
+1. Authorization: a hold of 10000 makes the wallet's available balance 50.00; its posted balance
+   stays 150.00.
+2. Capture of 60.00: the hold is captured for 6000, the remaining 4000 is released, and the fee
+   `round_half_even(6000 x 290 / 10000) + 30 = 174 + 30 = 204` moves from the merchant payable to
+   fee revenue. The wallet ends at 90.00 posted and available, the merchant payable at 57.96 and
+   fee revenue at 2.04.
+
+Both payments were run against the local environment with the processor simulator: the merchant
+payable ended at 154.76 (96.80 from the card payment plus 57.96) and the verifier and a balance
+rebuild found nothing.
+
 ## Value date and booking order
 
 - **Booking (posting) time** is when the ledger records the transaction. It defines the order of

@@ -2,6 +2,33 @@
 
 ## Functional
 
+- Processors are simulated; there is no integration with a real processor or card network. Card
+  tokens are simulated strings (`tok_...`); a check constraint rejects anything that looks like a
+  card number.
+- Refunds, processor callbacks and expiry of uncaptured card authorizations are not built yet.
+  A wallet payment's hold expires after the configured lifetime (default 7 days); the payment then
+  stays `AUTHORIZED` and a later capture is rejected because the hold expired.
+- One capture per payment; the uncaptured remainder of a card authorization is recorded but has
+  no ledger effect.
+- A payment's outcome can remain unknown while its processor does not answer inquiries. While a
+  processor's circuit is open, inquiries for its unknown payments are not sent either; resolution
+  resumes when the breaker half-opens.
+- An authorization of which the processor has no record after the settle window (default 30s) is
+  failed, never re-sent. If the processor applied it later than that, the authorization exists at
+  the processor without a payment; detecting that is reconciliation's job (not built).
+- A capture posting needs an open accounting period at capture time. Without one, the capture's
+  outcome cannot be recorded, the attempt stays pending and crash recovery resolves it once a
+  period is open.
+- A processor answer that arrives after its attempt was recovered as interrupted is ignored; the
+  resolver's inquiry decides the outcome.
+- The sweep that captures AUTOMATIC payments left authorized by an interrupted request covers card
+  payments only (wallet captures complete inside one database transaction).
+- Merchants and processors are immutable once created: no fee schedule change, disabling or URL
+  change through the API.
+- Payment replays return the current state rather than the first response; the status code can
+  differ between the first request and a replay (ADR-0019).
+- Balance rebuild repairs only accounts whose rows differ, locking them in ascending order; a
+  rebuild of a very large ledger scans all of its entries and has not been measured.
 - FX conversion uses a rate supplied by the caller with its source and quote reference. There is
   no rate feed, no quote expiry or spread, and no check that a rate is plausible beyond being
   positive, below 1e9 and at most 12 fractional digits.

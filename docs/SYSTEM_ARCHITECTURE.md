@@ -82,6 +82,7 @@ them only through `ledger.application`.
 | `api` | REST controllers, request validation, error mapping, idempotency-key handling at the edge. |
 | `security` | Authentication and scope-based authorization for API clients. |
 | `audit` | Recording the principal, time and reason for every state change. |
+| `payments` | Merchants, processors, payment intents and attempts; processor calls outside database transactions; resolution of unknown outcomes; routing with a circuit breaker; fees at capture. Implemented. |
 
 ## Data flow
 
@@ -136,11 +137,17 @@ tests (`ModuleBoundaryTest`).
 | `com.ledgerline.api` | REST controllers, request and response records, JSON strictness, problem-details mapping, request size limit, OpenAPI configuration | `ledger.application`, `ledger.domain`, `security`, `verification`; never `ledger.persistence` or JDBC |
 | `com.ledgerline.security` | API key issuance, token parsing and hashing, the authentication filter, route authorization, the bootstrap runner | `ledger.domain` value types, Spring Security, Spring JDBC (its own `api_keys` table); not `api`, `verification` or the ledger's application and persistence layers |
 | `com.ledgerline.verification` | `VerificationService`, invariant checks, run history, scheduler, violation gauge | `ledger.application`, `ledger.domain`, Spring JDBC (its own `verification_runs` table); not `api`, `security` or `ledger.persistence` |
+| `com.ledgerline.payments.domain` | Payment, attempt and status types, transition table, payment rules, fees | JDK, `ledger.domain`, `shared.money`; no Spring, JDBC or HTTP |
+| `com.ledgerline.payments.application` | `PaymentService`, `PaymentSteps` (one database transaction per step), `PaymentJobs`, the `ProcessorClient` port, metrics | payments domain and persistence, `ledger.application`, Spring |
+| `com.ledgerline.payments.persistence` | `JdbcClient` repositories for payment tables, verifier queries | payments domain, Spring JDBC; used only by `payments.application` |
+| `com.ledgerline.payments.adapter` | `HttpProcessorClient`: JDK HTTP client, Resilience4j circuit breakers, outcome classification | payments domain and application port; the only package using `java.net.http` or Resilience4j; nothing depends on it |
 | `com.ledgerline.config` | Application configuration (clock, startup role check) | anything; nothing in `ledger` or `shared` depends on it |
 
 Only `ledger.application` uses `ledger.persistence`, only persistence uses the PostgreSQL driver,
 nothing depends on `api`, controllers exist only in `api`, the ledger depends on none of the outer
-modules, and there are no package cycles.
+modules (including `payments`), payments reach the ledger only through `ledger.application` and
+`ledger.domain`, verification reaches payments only through `payments.application`, no class
+depends on the simulator, and there are no package cycles.
 
 ## Ledger schema
 
@@ -546,18 +553,22 @@ the row lock alone did not ensure.
 Every operation that takes more than one of these locks takes them in this order, and never in
 the reverse:
 
-1. idempotency key (the claim on `idempotency_keys`);
-2. reversal target (advisory lock, reversals only);
-3. period administration (advisory, opening and closing periods only), then the accounting period
+1. idempotency key (the claim on `idempotency_keys` or `payment_idempotency_keys`);
+2. payment row (`FOR UPDATE`; `FOR UPDATE SKIP LOCKED` in the resolver and crash recovery);
+3. reversal target (advisory lock, reversals only);
+4. period administration (advisory, opening and closing periods only), then the accounting period
    (gate, then row: shared and `FOR SHARE` for postings, exclusive and `FOR UPDATE` for close);
-4. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
-5. `account_balances` rows, in ascending `account_id`, in one statement.
+5. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
+6. `account_balances` rows, in ascending `account_id`, in one statement.
 
 The period close locks the period and then reads entries; it never locks balance rows. Release
 and expiry take no period lock because discarding writes no transaction. The expiry job locks
 all due holds of a batch first, then all their balance rows in one ascending lock.
 An FX conversion takes the idempotency key, the period, then its four balance rows (both
-accounts and both FX position accounts) in one ascending lock, like any posting.
+accounts and both FX position accounts) in one ascending lock, like any posting. A payment step
+takes its key, then the payment row, and only then the ledger locks of the posting or hold
+operation it performs; no payment lock is held during a processor call. A balance rebuild repair
+locks only balance rows, in ascending order.
 
 ## FX conversion
 
@@ -579,6 +590,147 @@ one `READ COMMITTED` transaction:
 The residual is recorded on the conversion, not posted: both currencies' legs balance on their
 own, so there is nothing to post it against. A conversion is reversed through the ordinary
 reversal endpoint, which mirrors all four legs; the record stays as the history of the original.
+
+## Payments
+
+The `com.ledgerline.payments` module orchestrates payments over card processors and wallet holds.
+It posts money only through the ledger's application layer (`PaymentLedger`) and never reads
+ledger tables directly; the ledger does not depend on it. The processor simulator is a separate
+application ([ADR-0020](adr/0020-processor-simulator-and-resilience.md)).
+
+```mermaid
+flowchart LR
+    client[API client] --> api[api: PaymentController]
+    api --> app[payments.application]
+    app --> persistence[payments.persistence]
+    app -->|port ProcessorClient| adapter[payments.adapter: HttpProcessorClient]
+    adapter -->|HTTP, timeouts, circuit breaker| sim[(processor simulator)]
+    app -->|PaymentLedger| ledger[ledger.application]
+    persistence --> db[(PostgreSQL)]
+    ledger --> db
+```
+
+### Payment tables
+
+| Table | Purpose |
+|---|---|
+| `merchants` | Merchant with its payable account (credit-normal liability that may go negative), fee schedule (`fee_bps` 0 to 10000, `fee_fixed_minor`) and currency. Immutable. |
+| `processors` | Processor per ledger and currency: code, base URL, receivable account (debit-normal asset), priority, enabled flag. Immutable. |
+| `payment_intents` | The payment and its state machine: method, amount, capture mode, simulated card token or wallet account, assigned processor, hold, captured amount, fee, capture and fee transactions, `next_resolution_at`, version. |
+| `payment_attempts` | One row per processor request: operation, `SEND` or `INQUIRY`, processor idempotency key, attempt number, outcome, HTTP status, error class, latency. Append-only except completing a pending attempt once. |
+| `payment_events` | Append-only timeline (sequence per payment, from and to status, cause, attempt, principal). Designed to be published through the outbox later. |
+| `payment_idempotency_keys` | Client idempotency keys bound to a payment operation ([ADR-0019](adr/0019-payment-idempotency.md)). |
+| `balance_rebuilds` | Append-only audit of balance rebuild runs. |
+
+Database enforcement: check constraints tie each method and status to the columns it requires
+(a card payment has a processor once authorizing, a wallet payment a hold once authorized,
+capture fields exactly when captured, captured amount at most the authorized amount, fee at most
+the captured amount, card tokens of the form `tok_...` without long digit runs). The row trigger
+`payment_intents_lifecycle` allows only the transitions below, requires the version to increase by
+one, keeps identity columns immutable and processor, references and recorded outcomes write-once,
+and rejects deletes (`LL101`). Attempts reference `(payment_id, processor_id)`, so they can only go
+to the payment's processor, and at most one attempt per payment is pending (`LL104` for illegal
+changes). Events and idempotency keys are immutable (`LL105`, `LL106`); merchants and processors
+are immutable (`LL091`) and their accounts must have the right kind (`LL090`). Deferred triggers
+check at commit that a captured card payment has exactly the matching `PAYMENT_CAPTURE`
+transaction, that a wallet payment agrees with its hold and fee transaction (`LL100`), and that
+every `PAYMENT_CAPTURE` and `PAYMENT_FEE` transaction is recorded by a payment (`LL102`).
+
+### Payment state machine
+
+Card payments go through in-flight and unknown states; wallet payments use the subset
+`CREATED -> AUTHORIZED | DECLINED`, `AUTHORIZED -> CAPTURED | CANCELED`, each step inside one
+database transaction. The Java table (`PaymentStatus`) and the database function
+`payment_transition_allowed` are compared by a unit test.
+
+```mermaid
+stateDiagram-v2
+    [*] --> CREATED
+    CREATED --> AUTHORIZING
+    CREATED --> FAILED: no processor available
+    AUTHORIZING --> AUTHORIZED
+    AUTHORIZING --> DECLINED
+    AUTHORIZING --> FAILED
+    AUTHORIZING --> AUTH_UNKNOWN
+    AUTH_UNKNOWN --> AUTHORIZED
+    AUTH_UNKNOWN --> DECLINED
+    AUTH_UNKNOWN --> FAILED: rejected, or no record after the settle window
+    AUTHORIZED --> CAPTURING
+    AUTHORIZED --> CANCELING
+    CAPTURING --> CAPTURED
+    CAPTURING --> CAPTURE_UNKNOWN
+    CAPTURING --> AUTHORIZED: not applied
+    CAPTURE_UNKNOWN --> CAPTURED
+    CAPTURE_UNKNOWN --> AUTHORIZED: not applied
+    CANCELING --> CANCELED
+    CANCELING --> CANCEL_UNKNOWN
+    CANCELING --> AUTHORIZED: not applied
+    CANCEL_UNKNOWN --> CANCELED
+    CANCEL_UNKNOWN --> AUTHORIZED: not applied
+    DECLINED --> [*]
+    FAILED --> [*]
+    CAPTURED --> [*]
+    CANCELED --> [*]
+```
+
+An AUTOMATIC payment starts its capture, as a separate attempt, right after a successful
+authorization; a sweep captures AUTOMATIC card payments left authorized by an interrupted request.
+In-flight states act as a mutex (409 `PAYMENT_OPERATION_IN_PROGRESS`); unknown states return 409
+`PAYMENT_OUTCOME_UNKNOWN` to new operations.
+
+### Two-transaction protocol
+
+No database transaction is open during a processor call
+([ADR-0018](adr/0018-payment-execution-protocol.md)):
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as PaymentService
+    participant DB as PostgreSQL
+    participant P as Processor
+    C->>S: POST /v1/payments/{id}/capture (Idempotency-Key)
+    S->>DB: Txn A: claim key, lock payment, CAPTURING, PENDING attempt (key pay_<id>_capture_1), event
+    DB-->>S: commit
+    S->>P: POST /captures (Idempotency-Key, connect and read timeouts, circuit breaker)
+    alt answer received
+        P-->>S: CAPTURED / rejected
+        S->>DB: Txn B: lock payment, complete attempt, CAPTURED + PAYMENT_CAPTURE posting (or AUTHORIZED)
+        S-->>C: 201 with current payment
+    else timeout, reset, 5xx, malformed
+        S->>DB: Txn B: attempt UNKNOWN, CAPTURE_UNKNOWN
+        S-->>C: 202 with current payment
+        Note over S,P: resolver or client replay: GET /operations/{key} at the same processor
+        S->>P: inquiry
+        P-->>S: recorded result
+        S->>DB: Txn B logic: CAPTURED + posting, or AUTHORIZED
+    end
+```
+
+Outcome classes: `SUCCEEDED` and `DECLINED` (definite), `FAILED_NOT_SENT` (connection refused,
+connect timeout, open circuit), `FAILED_DEFINITE` (4xx other than 408), `UNKNOWN` (read timeout,
+connection lost after sending, 408, 5xx, malformed answer), and for inquiries `NOT_FOUND`.
+Resolution (`PaymentJobs.resolveDue`, leased with `FOR UPDATE SKIP LOCKED`), crash recovery
+(`PaymentJobs.recoverInterrupted`, pending attempts older than connect + read timeout + margin) and
+the automatic-capture sweep run on a schedule (`ledgerline.payments.jobs.*`) and are disabled in
+tests, which run them explicitly.
+
+Routing picks the highest-priority enabled processor of the ledger and currency whose circuit is
+not open; with none, the payment is recorded `FAILED` (`NO_PROCESSOR_AVAILABLE`) and the request
+answered 503. Fees are `round_half_even(amount x fee_bps / 10000) + fee_fixed`, capped at the
+captured amount, computed in the domain (`Fees`) and stored on the payment.
+
+### Balance rebuild
+
+`POST /v1/ledgers/{ledgerId}/balance-rebuilds` (admin) recomputes every balance row of a ledger
+from its entries: posted and pending-only sums, and a version of one step per entry and per
+discarded entry. `VERIFY` (the default) reads in one REPEATABLE READ snapshot and changes nothing.
+`REPAIR` is rejected with 409 `NO_BALANCE_DRIFT` unless a row differs; it locks the differing
+balance rows in ascending account order (the posting lock order), recomputes them from the entries
+visible once locked, rewrites each row only if it still holds the values the difference was
+computed from, logs a warning and counts the rewritten rows in `ledger_balance_repairs_total`.
+Every run is recorded in `balance_rebuilds` with the requesting key and each account's values
+before and after.
 
 ## HTTP API
 
@@ -703,6 +855,10 @@ transaction, so all checks see the same snapshot even while postings commit
 | Each reversal mirrors its target's posted entries, its target is posted and not a reversal, and no transaction is reversed twice | INV-08 |
 | No posted transaction is effective inside a closed period with `created_at` after `closed_at` | INV-12 |
 | Each closed period's closing balances equal the posted entry sums before its end | INV-12 |
+| Each captured card payment has a posted `PAYMENT_CAPTURE` transaction whose lines are exactly gross to the processor receivable, net to the merchant payable and fee to fee revenue | INV-17 |
+| No payment that is not captured records a capture or fee transaction; every payment transaction is recorded by a captured payment; no wallet hold exists for a payment that was never authorized; every authorized or captured card payment has a successful processor answer for that operation | INV-16 |
+| Every attempt went to the payment's processor; at most one request is pending per payment | INV-18 |
+| Each wallet payment agrees with its hold; a positive fee has its `PAYMENT_FEE` transaction moving exactly the fee | INV-19 |
 | Each `FX_CONVERSION` transaction has exactly one record and each record a conversion transaction; both FX position accounts exist; the four posted legs match the record; the unrounded amount is the exact product; target plus residual is the unrounded amount with a residual of at most 0.5; the target is its HALF_EVEN rounding (computed independently of the trigger) | INV-13 |
 
 Runs are recorded in `verification_runs` with counts, the isolation level used and up to 100
@@ -711,6 +867,8 @@ violations per check. The verifier raises `statement_timeout` for its own transa
 default. They run on demand through the API and on a schedule
 (`ledgerline.verification.schedule.*`, default every 5 minutes after a 1 minute delay). The gauge
 `ledger_invariant_violations{ledger}` holds the violation count of each ledger's latest run.
+Runs also record warnings, which break no invariant: payments in flight for longer than the
+recovery threshold (`payment_in_flight_overdue`).
 
 ## Metrics
 
@@ -729,6 +887,14 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_verification_violations_total` | counter | none |
 | `ledger_invariant_violations` | gauge | `ledger` |
 | `ledger_holds_expired_total` | counter | none |
+| `ledger_payments_outcomes_total` | counter | `method`, `status` |
+| `ledger_payments_processor_calls_seconds` | timer | `processor` (processor code), `operation`, `kind` (send or inquiry), `outcome` |
+| `ledger_payments_unknown` | gauge | none (payments in an unknown state) |
+| `ledger_payments_unknown_oldest_age_seconds` | gauge | none |
+| `ledger_payments_resolutions_total` | counter | `result` |
+| `ledger_payments_recovered_total` | counter | none (interrupted requests moved to unknown) |
+| `resilience4j_circuitbreaker_*` | gauges and counters | `name` (processor id), `state` or `kind` |
+| `ledger_balance_repairs_total` | counter | none |
 | `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE), `mapped` (`true` if translated to a ledger error, `false` if returned unchanged) |
 
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
@@ -740,10 +906,8 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Payments** (P4, P4B): a `payments` module with merchants, processors, payment intents and
-  attempts, calling simulated processors outside database transactions and posting to the ledger
-  only on confirmed outcomes; a separate processor simulator application; refunds, processor
-  callbacks and authorization expiry.
+- **Payments** (P4B): refunds, processor callbacks and authorization expiry. The payment
+  orchestration core is built (see [Payments](#payments)).
 - **Event backbone** (P5): events written to an outbox in the same transaction as the state change,
   published to a broker with Avro schemas in a schema registry, consumed through an inbox;
   merchant webhooks, dead-letter handling, replay and projection rebuild.
@@ -760,7 +924,7 @@ application services.
 ## Current state
 
 Implemented: the ledger core, holds, reversals and adjustments, accounting periods, FX conversion
-at a caller-supplied rate, the `/v1`
+at a caller-supplied rate, payment orchestration over simulated processors, balance rebuild, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

@@ -19,6 +19,11 @@
 | `integrationTest` | `src/integrationTest` | Tests needing Docker: Spring context against PostgreSQL, and later Kafka. |
 | `check` | all | Formatting check, `test`, then `integrationTest`. |
 | `concurrencyStudy` | `src/integrationTest`, tag `study` | Multi-threaded posting workloads A, B and C (several minutes); excluded from `integrationTest` and `check`. |
+| `:processor-simulator:test` | `processor-simulator/src/test` | The simulator's own tests: idempotent replay, fault modes, inquiry. Part of `check`. |
+
+Payment integration tests start two processor simulator instances in the test JVM, each on random
+ports, and reset their faults and counters before every test. The simulator is a test dependency
+only; no production class depends on it (an ArchUnit rule).
 
 The integration suite is a separate source set so that slower Docker-heavy suites (for example
 Kafka) can run independently of fast unit tests.
@@ -35,12 +40,13 @@ have connect and read timeouts.
 
 | Layer | Purpose | Tools | Status |
 |---|---|---|---|
-| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, FX arithmetic and rate parsing, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format |
-| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree; FX results against a fraction reference and against the database check |
-| Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test, real HTTP with `RestClient` | Ledger schema, triggers, privileges, services; every `/v1` endpoint, validation and error codes; authentication, scopes and ledger restriction; idempotency; retry; verifier; OpenAPI drift |
-| Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; integration-test conventions |
-| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); FX conversions racing spends and opposite-direction conversions; forced deadlock and lock-timeout retries |
-| Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Toxiproxy, Testcontainers | Planned |
+| Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, FX arithmetic and rate parsing, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format; payment transition table (compared with the database's), fees, payment rules, outcome classification |
+| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree; FX results against a fraction reference and against the database check; random payment operation sequences with injected processor outcomes against a naive model of statuses and ledger effects |
+| Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test, real HTTP with `RestClient` | Ledger schema, triggers, privileges, services; every `/v1` endpoint, validation and error codes; authentication, scopes and ledger restriction; idempotency; retry; verifier; OpenAPI drift; payment flows against simulated processors, every simulator fault mode, uncertain-outcome resolution, crash recovery, routing, balance rebuild |
+| Contract | The processor adapter's mapping of every HTTP response class, timeout and connection failure to an outcome class. | WireMock | `HttpProcessorClientContractTest` |
+| Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; payments layering, adapter isolation and no dependency of the ledger on payments; integration-test conventions |
+| Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); FX conversions racing spends and opposite-direction conversions; forced deadlock and lock-timeout retries; capture racing cancel on one payment; concurrent creates with one key; wallet payments racing spends; resolver racing a client retry |
+| Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Processor simulator fault modes; later Toxiproxy | Processor errors before and after processing, timeouts after processing, dropped connections, refused connections, malformed answers; a test-only hook that aborts a request between the processor call and recording its outcome. Database and broker faults planned |
 | Load and performance | Posting throughput and latency under contention; validation of the locking strategy. | k6 | Smoke scenario `load/k6/posting-smoke.js` (constant arrival rate, unique keys plus replays); no benchmarks yet |
 | End-to-end UI | Breaks investigation workflows. | Playwright | Planned |
 
@@ -139,6 +145,22 @@ test instead of the build.
 - Timeouts (`DatabaseTimeoutsIT`): the connection defaults are visible through `SHOW`, Flyway's
   connections keep the server defaults, the verifier raises its statement timeout only inside
   its own transaction, and a lock wait without a local timeout fails with 55P03 after about 5 s.
+- Payment races (`PaymentConcurrencyIT`): a capture and a cancel racing on one payment (one wins,
+  the other gets 409); concurrent creates with one idempotency key (one payment, one processor
+  authorization); wallet payments racing spends on a no-negative wallet (never negative); the
+  resolver racing a same-key client retry on an unknown payment (one outcome). The verifier is
+  clean after each.
+- Uncertain outcomes (`PaymentFailureModesIT`, `PaymentRecoveryIT`, `PaymentRoutingIT`): a timeout
+  after processing becomes unknown and is resolved by inquiry with exactly one processor
+  authorization and one capture posting; an interruption between the processor call and recording
+  its outcome is recovered with exactly one ledger effect; with one processor's circuit open, new
+  payments go to the other, while an unknown payment is never sent to it (its key never reaches
+  the second simulator).
+- Payment database rules (`PaymentDatabaseIT`, owner role, raw SQL) and verifier tampering
+  (`PaymentVerificationIT`, triggers disabled for the one statement): illegal transitions,
+  processor reassignment, capture lines, unrecorded payment transactions, fee and hold mismatches.
+- Balance rebuild (`BalanceRebuildIT`): a tampered balance row is reported by `VERIFY` without
+  change, rewritten by `REPAIR`, and the verifier is clean afterwards.
 - Concurrency study: see [ADR-0005](adr/0005-ordered-pessimistic-locking.md) for parameters and
   results.
 
@@ -150,7 +172,10 @@ the lock query, skipping the idempotency fingerprint comparison, claiming the id
 outside the posting transaction, running the verifier at Read Committed, removing the period
 locks, dropping the reversal unique index, skipping the hold row lock in capture, or allowing a
 capture above the authorized amount in Java, rounding HALF_UP or dropping the exponent adjustment in
-the Java FX computation, or removing the HALF_EVEN branch from the database FX check. Mutations are applied temporarily and never
+the Java FX computation, or removing the HALF_EVEN branch from the database FX check, classifying a read timeout as a
+definite failure, sending inquiries and resends of an unknown payment to another processor,
+posting the capture in the transaction that starts the request, or using a random processor key
+per request. Mutations are applied temporarily and never
 committed.
 
 ## OpenAPI drift

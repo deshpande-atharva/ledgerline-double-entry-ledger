@@ -23,3 +23,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0015](0015-database-timeout-defaults.md) | Database session timeout defaults | Accepted |
 | [0016](0016-fx-conversion.md) | FX conversion through role-identified position accounts with database-verified rounding | Accepted |
 | [0017](0017-scope-expansion-to-payments-infrastructure.md) | Scope expansion to payments infrastructure | Accepted |
+| [0018](0018-payment-execution-protocol.md) | Payment execution protocol and uncertain outcomes | Accepted |
+| [0019](0019-payment-idempotency.md) | Payment idempotency | Accepted |
+| [0020](0020-processor-simulator-and-resilience.md) | Processor simulator, circuit breaker and contract tests | Accepted |

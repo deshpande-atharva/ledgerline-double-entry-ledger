@@ -7,6 +7,28 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Payment orchestration (migration V15): merchants and processors (admin endpoints), payment
+  intents for CARD through a processor and WALLET through ledger holds, with authorize, capture
+  (once, partial allowed) and cancel, automatic or manual capture, attempts and a timeline;
+  `POST /v1/payments`, `POST /v1/payments/{paymentId}/capture`, `POST /v1/payments/{paymentId}/cancel`,
+  `GET /v1/payments/{paymentId}`.
+- Two-transaction execution protocol with outcome classification (definite, not sent, rejected,
+  unknown), resolution of unknown outcomes by inquiry to the same processor, crash recovery of
+  interrupted requests, priority routing with a Resilience4j circuit breaker per processor, and
+  fees at capture (ADR-0018).
+- Payment idempotency keys bound to the payment operation; replays return the current payment
+  (ADR-0019).
+- Database enforcement of the payment state machine, write-once processor assignment and recorded
+  outcomes, and of the ledger effects of captured payments (`LL090` to `LL106`).
+- Processor simulator subproject with configurable, seeded failure modes (ADR-0020).
+- Balance rebuild `POST /v1/ledgers/{ledgerId}/balance-rebuilds` (VERIFY or REPAIR) and
+  `GET /v1/balance-rebuilds/{rebuildId}`, with an append-only audit record (migration V16).
+- Verifier checks for payment ledger effects, card capture postings, processor assignment and
+  wallet holds, and a warning for payments in flight past the recovery threshold.
+- Account system role `FEE_REVENUE`; transaction kinds `PAYMENT_CAPTURE` and `PAYMENT_FEE`
+  (`REFUND` reserved).
+- A `mapped` tag on `ledger_database_backstop_rejections_total`.
+- Architecture decision records 0017 to 0020.
 - FX conversion `POST /v1/ledgers/{ledgerId}/fx-conversions` (idempotent) between two accounts
   of different currencies at a caller-supplied rate: four legs through role-identified FX position
   accounts, each currency balanced, target rounded HALF_EVEN, with rate, unrounded result,

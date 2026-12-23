@@ -50,9 +50,19 @@ The ledger core and its posting API are implemented and tested. Implemented:
 - current and historical balance queries, trial balance, and an invariant verifier that checks a
   ledger on a consistent snapshot, on demand or on a schedule;
 - Prometheus metrics for posting, locking, idempotency, retries and verification;
-- a payments-platform chart of accounts.
+- a payments-platform chart of accounts;
+- payment orchestration over simulated card processors and internal wallets: authorize, capture
+  once (partial allowed) and cancel, with merchant fees posted at capture and ledger entries only
+  for confirmed outcomes;
+- handling of uncertain processor outcomes: requests that time out after sending are marked
+  unknown and resolved only by asking the same processor or resending with the same key;
+  interrupted requests are recovered; new payments avoid a processor whose circuit breaker is open;
+- a separate processor simulator application with configurable failure modes, used by the tests;
+- balance rebuild from the journal: verify by default, repair only on request and only when a
+  difference exists.
 
-Not built yet: rate feeds and FX revaluation, maker-checker approval of adjustments, messaging, settlement,
+Not built yet: refunds, processor callbacks and authorization expiry for payments; rate feeds and
+FX revaluation; maker-checker approval of adjustments; messaging and webhooks; settlement;
 reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
@@ -188,6 +198,41 @@ curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/fx-conversions   -H "Au
 curl -s http://localhost:8080/v1/ledgers/$LEDGER/fx-positions -H "Authorization: Bearer $TOKEN"
 ```
 
+Payments run against a processor. Start the simulator in a second terminal
+(`./gradlew :processor-simulator:bootRun`; API on port 8090, admin on 8091), register it and a
+merchant, then pay by card or from the funded wallet. `$MERCHANT` and `$PAYMENT` are ids returned
+by the merchant and wallet payment requests:
+
+```sh
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/processors \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"code":"SIM-A","baseUrl":"http://localhost:8090","currency":"USD","priority":1,"enabled":true}'
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/merchants \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"code":"SHOP-1","name":"Demo shop","currency":"USD","feeBps":290,
+       "feeFixed":{"amount":"0.30","currency":"USD"}}'
+curl -s -X POST http://localhost:8080/v1/payments \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: pay-5001' \
+  -d '{"merchantId":"'$MERCHANT'","amount":{"amount":"100.00","currency":"USD"},
+       "method":"CARD","cardToken":"tok_visa_demo","captureMode":"AUTOMATIC"}'
+curl -s -X POST http://localhost:8080/v1/payments \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: pay-5002' \
+  -d '{"merchantId":"'$MERCHANT'","amount":{"amount":"20.00","currency":"USD"},
+       "method":"WALLET","walletAccountId":"'$WALLET'","captureMode":"MANUAL"}'
+curl -s -X POST http://localhost:8080/v1/payments/$PAYMENT/capture \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: capture-5002' -d '{"amount":{"amount":"12.00","currency":"USD"}}'
+curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/balance-rebuilds \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Card tokens are simulated strings (`tok_...`); a token containing 12 or more consecutive digits is
+rejected, so card numbers cannot be stored. A payment response
+is `201` when the outcome is known and `202` while it is unknown or in flight; replaying a payment
+request returns the payment's current state.
+
 Amounts are decimal strings in major units; JSON numbers are rejected. Repeating the posting with
 the same `Idempotency-Key` returns the original response with `Idempotent-Replayed: true` and posts
 nothing. Errors are `application/problem+json` with a stable `code`. The full contract is in
@@ -233,6 +278,7 @@ ledger-service/            Spring Boot service
   src/main/                application code, configuration, Flyway migrations
   src/test/                unit tests
   src/integrationTest/     integration tests (Testcontainers)
+processor-simulator/       standalone simulated card processor (test dependency of the service)
 docker/                    Compose file and PostgreSQL initialisation scripts
 docs/                      requirements, invariants, architecture, research, ADRs
 ```
