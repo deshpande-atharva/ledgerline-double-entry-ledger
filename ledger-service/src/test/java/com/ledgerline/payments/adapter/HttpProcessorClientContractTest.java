@@ -149,7 +149,7 @@ class HttpProcessorClientContractTest {
   @Test
   void readTimeoutIsUnknown() {
     stubAuthorize(
-        json(201, "{\"status\":\"AUTHORIZED\",\"reference\":\"a\"}").withFixedDelay(1_500));
+        json(201, "{\"status\":\"AUTHORIZED\",\"reference\":\"a\"}").withFixedDelay(4_000));
 
     assertUnknown(authorize(), "READ_TIMEOUT");
   }
@@ -311,7 +311,7 @@ class HttpProcessorClientContractTest {
     PaymentSettings settings =
         new PaymentSettings(
             Duration.ofMillis(500),
-            Duration.ofMillis(700),
+            Duration.ofSeconds(2),
             Duration.ofMillis(500),
             Duration.ofSeconds(2),
             Duration.ofMillis(100),
