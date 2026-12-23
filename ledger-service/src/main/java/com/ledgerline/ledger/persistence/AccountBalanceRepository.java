@@ -3,6 +3,7 @@ package com.ledgerline.ledger.persistence;
 import com.ledgerline.ledger.domain.Account;
 import com.ledgerline.ledger.domain.AccountBalance;
 import com.ledgerline.ledger.domain.AccountId;
+import com.ledgerline.ledger.domain.BalanceDifference;
 import com.ledgerline.ledger.domain.BalanceSums;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -109,6 +110,38 @@ public class AccountBalanceRepository {
         throw new IllegalStateException(
             "Balance row changed while locked: " + params.get(i).getValue("accountId"));
       }
+    }
+  }
+
+  /**
+   * Rewrites a locked balance row to the balance rebuilt from its entries, conditional on the row
+   * still holding the materialized values the difference was computed from.
+   */
+  public void rewrite(BalanceDifference difference) {
+    int updated =
+        jdbc.sql(
+                "UPDATE ledger.account_balances SET posted_debits = :postedDebits,"
+                    + " posted_credits = :postedCredits, pending_debits = :pendingDebits,"
+                    + " pending_credits = :pendingCredits, version = :version, updated_at = now()"
+                    + " WHERE account_id = :accountId AND version = :materializedVersion"
+                    + " AND posted_debits = :oldPostedDebits AND posted_credits = :oldPostedCredits"
+                    + " AND pending_debits = :oldPendingDebits"
+                    + " AND pending_credits = :oldPendingCredits")
+            .param("accountId", difference.accountId().value())
+            .param("postedDebits", difference.rebuilt().postedDebits())
+            .param("postedCredits", difference.rebuilt().postedCredits())
+            .param("pendingDebits", difference.rebuilt().pendingDebits())
+            .param("pendingCredits", difference.rebuilt().pendingCredits())
+            .param("version", difference.rebuiltVersion())
+            .param("materializedVersion", difference.materializedVersion())
+            .param("oldPostedDebits", difference.materialized().postedDebits())
+            .param("oldPostedCredits", difference.materialized().postedCredits())
+            .param("oldPendingDebits", difference.materialized().pendingDebits())
+            .param("oldPendingCredits", difference.materialized().pendingCredits())
+            .update();
+    if (updated != 1) {
+      throw new IllegalStateException(
+          "Balance row changed while locked: " + difference.accountId().value());
     }
   }
 

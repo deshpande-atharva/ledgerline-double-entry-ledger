@@ -28,6 +28,8 @@ dependencies {
     implementation(libs.postgresql)
     implementation(libs.spring.boot.starter.security)
     implementation(libs.springdoc.openapi.webmvc.api)
+    implementation(libs.resilience4j.circuitbreaker)
+    implementation(libs.resilience4j.micrometer)
     runtimeOnly(libs.micrometer.registry.prometheus)
 }
 
@@ -65,6 +67,7 @@ testing {
                 implementation(libs.spring.boot.starter.test)
                 implementation(libs.jqwik)
                 implementation(libs.archunit)
+                implementation(libs.wiremock.standalone)
                 runtimeOnly(libs.junit.platform.launcher)
             }
             targets.all {
@@ -86,6 +89,7 @@ testing {
                 implementation(libs.spring.boot.starter.test)
                 implementation(libs.testcontainers.postgresql)
                 implementation(libs.testcontainers.junit.jupiter)
+                implementation(project(":processor-simulator"))
                 implementation(libs.jqwik)
                 implementation(libs.archunit)
                 runtimeOnly(libs.junit.platform.launcher)

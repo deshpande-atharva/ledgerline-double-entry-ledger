@@ -8,6 +8,7 @@ import com.ledgerline.ledger.domain.EntryTotals;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.ledger.domain.LedgerId;
+import com.ledgerline.payments.application.PaymentConsistencyReader;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -45,9 +46,11 @@ public class VerificationService {
       long transactions,
       long entries,
       long accounts,
-      List<Violation> violations) {}
+      List<Violation> violations,
+      List<Warning> warnings) {}
 
   private final LedgerConsistencyReader reader;
+  private final PaymentConsistencyReader payments;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -59,6 +62,7 @@ public class VerificationService {
 
   VerificationService(
       LedgerConsistencyReader reader,
+      PaymentConsistencyReader payments,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -66,6 +70,7 @@ public class VerificationService {
       MeterRegistry registry,
       @Value("${ledgerline.verification.statement-timeout:5m}") Duration statementTimeout) {
     this.reader = reader;
+    this.payments = payments;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -105,7 +110,8 @@ public class VerificationService {
             snapshot.transactions(),
             snapshot.entries(),
             snapshot.accounts(),
-            snapshot.violations());
+            snapshot.violations(),
+            snapshot.warnings());
     runs.insert(run);
     violationCounter.increment(run.violations().size());
     gauge(ledgerId.value()).set(run.violations().size());
@@ -192,8 +198,42 @@ public class VerificationService {
             "INV-13",
             "fx_conversion_consistent",
             reader.fxConversionIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-17",
+            "card_capture_posted",
+            payments.cardCaptureIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-16",
+            "effect_only_on_confirmed_outcome",
+            payments.unconfirmedEffectIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-18",
+            "processor_never_changes",
+            payments.processorAssignmentIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-19",
+            "wallet_payment_matches_hold",
+            payments.walletIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    List<Warning> warnings =
+        payments.overdueInFlight(ledgerId, MAX_VIOLATIONS_PER_CHECK).stream()
+            .map(o ->
+                new Warning(
+                    "payment_in_flight_overdue",
+                    Map.of(
+                        "paymentId", o.paymentId(),
+                        "status", o.status(),
+                        "since", o.since().toString())))
+            .toList();
     long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
-    return new Snapshot(isolation, transactions, entries, states.size(), violations);
+    return new Snapshot(isolation, transactions, entries, states.size(), violations, warnings);
   }
 
   private static List<Violation> issues(

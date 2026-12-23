@@ -67,7 +67,11 @@ class OpenApiSpecIT extends ApiIntegrationTest {
             "/v1/transactions/{transactionId}/reversal",
             "/v1/ledgers/{ledgerId}/holds",
             "/v1/holds/{holdId}/capture",
-            "/v1/holds/{holdId}/release")) {
+            "/v1/holds/{holdId}/release",
+            "/v1/ledgers/{ledgerId}/fx-conversions",
+            "/v1/payments",
+            "/v1/payments/{paymentId}/capture",
+            "/v1/payments/{paymentId}/cancel")) {
       tools.jackson.databind.JsonNode post = paths.path(path).path("post");
       assertThat(post.isMissingNode()).as(path).isFalse();
       assertThat(post.path("parameters").valueStream())
@@ -85,7 +89,10 @@ class OpenApiSpecIT extends ApiIntegrationTest {
         java.util.List.of(
             "/v1/ledgers/{ledgerId}/accounts",
             "/v1/ledgers/{ledgerId}/periods",
-            "/v1/periods/{periodId}/close")) {
+            "/v1/periods/{periodId}/close",
+            "/v1/ledgers/{ledgerId}/merchants",
+            "/v1/ledgers/{ledgerId}/processors",
+            "/v1/ledgers/{ledgerId}/balance-rebuilds")) {
       assertThat(paths.path(path).path("post").path("parameters").valueStream())
           .as(path)
           .noneSatisfy(p -> assertThat(p.path("name").asString()).isEqualTo("Idempotency-Key"));

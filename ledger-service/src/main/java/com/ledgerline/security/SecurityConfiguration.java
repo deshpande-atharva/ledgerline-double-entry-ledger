@@ -67,7 +67,8 @@ class SecurityConfiguration {
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.POST, "/v1/periods/*/close")
                 .hasAuthority(ADMIN)
-                .requestMatchers(HttpMethod.GET, "/v1/verification-runs/*")
+                .requestMatchers(
+                    HttpMethod.GET, "/v1/verification-runs/*", "/v1/balance-rebuilds/*")
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.POST, "/v1/ledgers/*/transactions")
                 .hasAuthority(POST)
@@ -78,6 +79,18 @@ class SecurityConfiguration {
                 .requestMatchers(HttpMethod.POST, "/v1/transactions/*/reversal")
                 .hasAuthority(POST)
                 .requestMatchers(HttpMethod.POST, "/v1/ledgers/*/fx-conversions")
+                .hasAuthority(POST)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/ledgers/*/merchants",
+                    "/v1/ledgers/*/processors",
+                    "/v1/ledgers/*/balance-rebuilds")
+                .hasAuthority(ADMIN)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/payments",
+                    "/v1/payments/*/capture",
+                    "/v1/payments/*/cancel")
                 .hasAuthority(POST)
                 .requestMatchers(HttpMethod.GET, "/v1/**")
                 .hasAuthority(READ)

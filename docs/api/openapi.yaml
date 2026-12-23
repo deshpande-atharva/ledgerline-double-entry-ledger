@@ -233,10 +233,73 @@ paths:
       summary: List an account's entries in account-version order
       tags:
       - Accounts
+  /v1/balance-rebuilds/{rebuildId}:
+    get:
+      description: Requires scope ledger:admin.
+      operationId: get_6
+      parameters:
+      - in: path
+        name: rebuildId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BalanceRebuildResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a balance rebuild
+      tags:
+      - Verification
   /v1/fx-conversions/{conversionId}:
     get:
       description: Requires scope ledger:read.
-      operationId: get_4
+      operationId: get_5
       parameters:
       - in: path
         name: conversionId
@@ -299,7 +362,7 @@ paths:
   /v1/holds/{holdId}:
     get:
       description: Requires scope ledger:read.
-      operationId: get_3
+      operationId: get_4
       parameters:
       - in: path
         name: holdId
@@ -366,7 +429,7 @@ paths:
         \ effective now, for the captured amount and archives the authorization; any\
         \ remainder is released. A hold that is not AUTHORIZED is rejected with 409\
         \ HOLD_NOT_AUTHORIZED, one past its expiry time with 409 HOLD_EXPIRED."
-      operationId: capture
+      operationId: capture_1
       parameters:
       - in: path
         name: holdId
@@ -541,7 +604,7 @@ paths:
     post:
       description: Requires scope ledger:admin. Keys restricted to a ledger cannot
         create ledgers.
-      operationId: create
+      operationId: create_1
       requestBody:
         content:
           application/json:
@@ -733,6 +796,78 @@ paths:
       summary: Open an account in a ledger
       tags:
       - Ledgers
+  /v1/ledgers/{ledgerId}/balance-rebuilds:
+    post:
+      description: VERIFY (the default) recomputes every account's balance and version
+        from its entries in one snapshot and reports the differences without changing
+        anything. REPAIR rewrites the balance rows that differ; it is rejected with
+        409 NO_BALANCE_DRIFT when none does. Every run is recorded. Requires scope
+        ledger:admin.
+      operationId: rebuild
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BalanceRebuildRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BalanceRebuildResponse"
+          description: Run completed and recorded
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Rebuild a ledger's balances from its journal
+      tags:
+      - Verification
   /v1/ledgers/{ledgerId}/fx-conversions:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. Posts one FX_CONVERSION\
@@ -982,6 +1117,78 @@ paths:
       summary: Authorize a hold
       tags:
       - Holds
+  /v1/ledgers/{ledgerId}/merchants:
+    post:
+      description: "Requires scope ledger:admin. Opens the merchant's payable account\
+        \ (MERCHANT_PAYABLE_<code>, a credit-normal liability that may go negative)\
+        \ in the same transaction. A code already used in the ledger is rejected with\
+        \ 409 DUPLICATE_MERCHANT_CODE."
+      operationId: createMerchant
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMerchantRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MerchantResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Create a merchant
+      tags:
+      - Merchants and processors
   /v1/ledgers/{ledgerId}/periods:
     get:
       description: Ordered by start. Requires scope ledger:read.
@@ -1116,6 +1323,79 @@ paths:
       summary: Open an accounting period
       tags:
       - Accounting periods
+  /v1/ledgers/{ledgerId}/processors:
+    post:
+      description: "Requires scope ledger:admin. Opens the processor's receivable\
+        \ account (PROCESSOR_RECEIVABLE_<code>, a debit-normal asset) in the same\
+        \ transaction. Processors are immutable; new payments in the processor's currency\
+        \ are routed to enabled processors by ascending priority, skipping those whose\
+        \ circuit is open."
+      operationId: createProcessor
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProcessorRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessorResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Register a processor
+      tags:
+      - Merchants and processors
   /v1/ledgers/{ledgerId}/transactions:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. Repeating a\
@@ -1337,6 +1617,391 @@ paths:
       summary: Verify a ledger's invariants now
       tags:
       - Verification
+  /v1/merchants/{merchantId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: merchant
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MerchantResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a merchant
+      tags:
+      - Merchants and processors
+  /v1/payments:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. A CARD payment\
+        \ is routed to the highest-priority enabled processor whose circuit is closed\
+        \ and authorized there; a WALLET payment is authorized as a hold on the wallet.\
+        \ With AUTOMATIC capture the payment is then captured in full. 201 when every\
+        \ step reached a definite outcome, 202 when a processor outcome is unknown\
+        \ or still in flight, 503 NO_PROCESSOR_AVAILABLE when no processor could be\
+        \ tried (the payment is recorded as FAILED). A replay never re-executes: it\
+        \ returns the payment's current state with Idempotent-Replayed: true, after\
+        \ asking the processor about an unknown outcome."
+      operationId: create
+      parameters:
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+          description: Payment created with a definite outcome
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the payment
+              style: simple
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+          description: Payment created; a processor outcome is unknown or in flight
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Create a payment
+      tags:
+      - Payments
+  /v1/payments/{paymentId}:
+    get:
+      description: Requires scope ledger:read. Includes processor attempts and the
+        timeline.
+      operationId: get_3
+      parameters:
+      - in: path
+        name: paymentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a payment
+      tags:
+      - Payments
+  /v1/payments/{paymentId}/cancel:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Voids an authorized\
+        \ payment; a WALLET payment's hold is released. The body may be omitted. 201\
+        \ when the cancel reached a definite outcome, 202 when it is unknown."
+      operationId: cancel
+      parameters:
+      - in: path
+        name: paymentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+          description: Cancel reached a definite outcome
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Cancel a payment
+      tags:
+      - Payments
+  /v1/payments/{paymentId}/capture:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Captures up\
+        \ to the authorized amount, once; the remainder is released. The merchant's\
+        \ fee is computed at capture. A payment with an operation in flight is rejected\
+        \ with 409 PAYMENT_OPERATION_IN_PROGRESS, one with an unknown outcome with\
+        \ 409 PAYMENT_OUTCOME_UNKNOWN. 201 when the capture reached a definite outcome\
+        \ (the body's status says which), 202 when it is unknown."
+      operationId: capture
+      parameters:
+      - in: path
+        name: paymentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+          description: Capture reached a definite outcome
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Capture a payment
+      tags:
+      - Payments
   /v1/periods/{periodId}:
     get:
       description: Includes the closing balances of a closed period. Requires scope
@@ -1468,6 +2133,69 @@ paths:
       summary: Close an accounting period
       tags:
       - Accounting periods
+  /v1/processors/{processorId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: processor
+      parameters:
+      - in: path
+        name: processorId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessorResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a processor
+      tags:
+      - Merchants and processors
   /v1/transactions/{transactionId}:
     get:
       description: Requires scope ledger:read.
@@ -1718,6 +2446,7 @@ components:
           type: string
           enum:
           - FX_POSITION
+          - FEE_REVENUE
         type:
           type: string
           enum:
@@ -1726,6 +2455,66 @@ components:
           - EQUITY
           - REVENUE
           - EXPENSE
+    Attempt:
+      type: object
+      properties:
+        amount:
+          type: "null"
+          $ref: "#/components/schemas/MoneyJson"
+        attemptNo:
+          type: integer
+          format: int32
+        completedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        errorClass:
+          type:
+          - string
+          - "null"
+        httpStatus:
+          type:
+          - integer
+          - "null"
+          format: int32
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - SEND
+          - INQUIRY
+        latencyMs:
+          type:
+          - integer
+          - "null"
+          format: int64
+        operation:
+          type: string
+          enum:
+          - AUTHORIZE
+          - CAPTURE
+          - CANCEL
+        outcome:
+          type: string
+          enum:
+          - PENDING
+          - SUCCEEDED
+          - DECLINED
+          - FAILED_NOT_SENT
+          - FAILED_DEFINITE
+          - UNKNOWN
+          - NOT_FOUND
+        processorId:
+          type: string
+          format: uuid
+        processorIdempotencyKey:
+          type: string
+        sentAt:
+          type: string
+          format: date-time
     AuthorizeHoldRequest:
       type: object
       properties:
@@ -1759,6 +2548,52 @@ components:
       - destinationAccountId
       - expiresAt
       - sourceAccountId
+    BalanceRebuildRequest:
+      type: object
+      properties:
+        mode:
+          type:
+          - string
+          - "null"
+          description: VERIFY (the default) reports differences and changes nothing;
+            REPAIR rewrites the balance rows that differ and is rejected when none
+            does
+          enum:
+          - VERIFY
+          - REPAIR
+    BalanceRebuildResponse:
+      type: object
+      properties:
+        accountsChecked:
+          type: integer
+          format: int64
+        differences:
+          type: array
+          items:
+            $ref: "#/components/schemas/Difference"
+        finishedAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum:
+          - VERIFY
+          - REPAIR
+        repairedAccounts:
+          type: integer
+          format: int32
+        requestedBy:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
     BalanceResponse:
       type: object
       properties:
@@ -1832,11 +2667,14 @@ components:
           - CREDIT
         systemRole:
           type: string
-          description: "Optional role the account plays for the ledger: FX_POSITION\
-            \ makes it the FX position account of its currency, at most one per currency\
-            \ (409 DUPLICATE_SYSTEM_ROLE), and requires allowNegative true"
+          description: "Optional role the account plays for the ledger, at most one\
+            \ account per role and currency (409 DUPLICATE_SYSTEM_ROLE): FX_POSITION\
+            \ makes it the FX position account of its currency and requires allowNegative\
+            \ true; FEE_REVENUE makes it the account payment fees are posted to and\
+            \ requires type REVENUE and normalBalance CREDIT"
           enum:
           - FX_POSITION
+          - FEE_REVENUE
         type:
           type: string
           enum:
@@ -1865,6 +2703,70 @@ components:
       required:
       - currency
       - name
+    CreateMerchantRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Code unique within the ledger
+          example: ACME
+          pattern: "[A-Z0-9][A-Z0-9_-]{0,31}"
+        currency:
+          type: string
+          description: Currency the merchant is paid in
+          example: USD
+          pattern: "[A-Z]{3}"
+        feeBps:
+          type: integer
+          format: int32
+          description: "Fee in basis points of each captured amount, rounded half-even"
+          maximum: 10000
+          minimum: 0
+        feeFixed:
+          $ref: "#/components/schemas/MoneyJson"
+          description: "Fixed fee added to each capture, in the merchant's currency"
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+      required:
+      - code
+      - currency
+      - feeBps
+      - feeFixed
+      - name
+    CreateProcessorRequest:
+      type: object
+      properties:
+        baseUrl:
+          type: string
+          description: Base URL of the processor's API
+          example: http://localhost:18090
+          maxLength: 2048
+          minLength: 1
+        code:
+          type: string
+          description: Code unique within the ledger
+          example: SIM-A
+          pattern: "[A-Z0-9][A-Z0-9_-]{0,31}"
+        currency:
+          type: string
+          description: Currency of the payments routed to this processor
+          example: USD
+          pattern: "[A-Z]{3}"
+        enabled:
+          type: boolean
+        priority:
+          type: integer
+          format: int32
+          description: "Routing order: lower values are tried first"
+          minimum: 0
+      required:
+      - baseUrl
+      - code
+      - currency
+      - enabled
+      - priority
     CurrencyNet:
       type: object
       properties:
@@ -1872,6 +2774,16 @@ components:
           type: string
         postedDebitsMinusCredits:
           $ref: "#/components/schemas/MoneyJson"
+    Difference:
+      type: object
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        materialized:
+          $ref: "#/components/schemas/Sums"
+        rebuilt:
+          $ref: "#/components/schemas/Sums"
     EntryPageResponse:
       type: object
       properties:
@@ -1929,6 +2841,57 @@ components:
         transactionId:
           type: string
           format: uuid
+    Event:
+      type: object
+      properties:
+        attemptId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        cause:
+          type: string
+        fromStatus:
+          type:
+          - string
+          - "null"
+          enum:
+          - CREATED
+          - AUTHORIZING
+          - AUTHORIZED
+          - DECLINED
+          - FAILED
+          - AUTH_UNKNOWN
+          - CAPTURING
+          - CAPTURED
+          - CAPTURE_UNKNOWN
+          - CANCELING
+          - CANCELED
+          - CANCEL_UNKNOWN
+        principal:
+          type: string
+          format: uuid
+        recordedAt:
+          type: string
+          format: date-time
+        seq:
+          type: integer
+          format: int32
+        toStatus:
+          type: string
+          enum:
+          - CREATED
+          - AUTHORIZING
+          - AUTHORIZED
+          - DECLINED
+          - FAILED
+          - AUTH_UNKNOWN
+          - CAPTURING
+          - CAPTURED
+          - CAPTURE_UNKNOWN
+          - CANCELING
+          - CANCELED
+          - CANCEL_UNKNOWN
     FxConversionResponse:
       type: object
       properties:
@@ -2060,6 +3023,35 @@ components:
           format: uuid
         name:
           type: string
+    MerchantResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        feeBps:
+          type: integer
+          format: int32
+        feeFixed:
+          $ref: "#/components/schemas/MoneyJson"
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        payableAccountId:
+          type: string
+          format: uuid
     MoneyJson:
       type: object
       description: Money as a decimal string in major units and an ISO 4217 currency
@@ -2093,6 +3085,121 @@ components:
       required:
       - endsAt
       - startsAt
+    PaymentResponse:
+      type: object
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        attempts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attempt"
+        captureMode:
+          type: string
+          enum:
+          - AUTOMATIC
+          - MANUAL
+        captureTransactionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "CARD: the PAYMENT_CAPTURE transaction"
+        capturedAmount:
+          type: "null"
+          $ref: "#/components/schemas/MoneyJson"
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        description:
+          type:
+          - string
+          - "null"
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        externalReference:
+          type:
+          - string
+          - "null"
+        failureCode:
+          type:
+          - string
+          - "null"
+          description: Why a DECLINED or FAILED payment ended
+        fee:
+          type: "null"
+          $ref: "#/components/schemas/MoneyJson"
+        feeTransactionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "WALLET: the PAYMENT_FEE transaction"
+        holdId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "WALLET: the hold reserving the amount"
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        method:
+          type: string
+          enum:
+          - CARD
+          - WALLET
+        processorId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "CARD: the processor, fixed once assigned"
+        processorReference:
+          type:
+          - string
+          - "null"
+        status:
+          type: string
+          description: "Current status. In-flight statuses (AUTHORIZING, CAPTURING,\
+            \ CANCELING) mean a processor request is outstanding; *_UNKNOWN statuses\
+            \ mean the processor may have acted and the outcome is being resolved\
+            \ with that same processor"
+          enum:
+          - CREATED
+          - AUTHORIZING
+          - AUTHORIZED
+          - DECLINED
+          - FAILED
+          - AUTH_UNKNOWN
+          - CAPTURING
+          - CAPTURED
+          - CAPTURE_UNKNOWN
+          - CANCELING
+          - CANCELED
+          - CANCEL_UNKNOWN
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          format: int64
+        walletAccountId:
+          type:
+          - string
+          - "null"
+          format: uuid
     PeriodListResponse:
       type: object
       properties:
@@ -2196,6 +3303,9 @@ components:
           - REVERSAL
           - ADJUSTMENT
           - FX_CONVERSION
+          - PAYMENT_CAPTURE
+          - PAYMENT_FEE
+          - REFUND
         metadata:
           type: object
           description: "Free-form JSON object, at most 4096 bytes when serialized\
@@ -2208,6 +3318,35 @@ components:
           minLength: 0
       required:
       - entries
+    ProcessorResponse:
+      type: object
+      properties:
+        baseUrl:
+          type: string
+        code:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        priority:
+          type: integer
+          format: int32
+        receivableAccountId:
+          type: string
+          format: uuid
     ReleaseHoldRequest: {}
     ReverseTransactionRequest:
       type: object
@@ -2221,6 +3360,24 @@ components:
           format: date-time
           description: Effective time of the reversal; defaults to now. Must lie in
             an open period and not before the reversed transaction's effective time
+    Sums:
+      type: object
+      properties:
+        pendingCredits:
+          type: integer
+          format: int64
+        pendingDebits:
+          type: integer
+          format: int64
+        postedCredits:
+          type: integer
+          format: int64
+        postedDebits:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          format: int64
     TransactionResponse:
       type: object
       properties:
@@ -2267,6 +3424,9 @@ components:
           - REVERSAL
           - ADJUSTMENT
           - FX_CONVERSION
+          - PAYMENT_CAPTURE
+          - PAYMENT_FEE
+          - REFUND
         ledgerId:
           type: string
           format: uuid
@@ -2349,6 +3509,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ViolationResponse"
+        warnings:
+          type: array
+          description: "Conditions needing attention that break no invariant, such\
+            \ as payments in flight longer than the recovery threshold"
+          items:
+            $ref: "#/components/schemas/WarningResponse"
     ViolationResponse:
       type: object
       properties:
@@ -2360,6 +3526,15 @@ components:
             type: string
         invariant:
           type: string
+    WarningResponse:
+      type: object
+      properties:
+        check:
+          type: string
+        detail:
+          type: object
+          additionalProperties:
+            type: string
   securitySchemes:
     apiKey:
       bearerFormat: ll_<keyId>_<secret>

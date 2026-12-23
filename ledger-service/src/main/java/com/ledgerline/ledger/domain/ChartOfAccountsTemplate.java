@@ -65,7 +65,8 @@ public final class ChartOfAccountsTemplate {
             AccountType.REVENUE,
             NormalBalance.CREDIT,
             currency,
-            true),
+            true,
+            SystemRole.FEE_REVENUE),
         new AccountSpec(
             fxPositionCode(currency),
             "FX position " + currency.value(),

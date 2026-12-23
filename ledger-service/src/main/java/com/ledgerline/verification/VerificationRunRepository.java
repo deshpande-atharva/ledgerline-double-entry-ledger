@@ -33,10 +33,10 @@ class VerificationRunRepository {
             "INSERT INTO ledger.verification_runs (id, ledger_id, trigger_kind,"
                 + " requested_by_api_key_id, started_at, finished_at, status, snapshot_isolation,"
                 + " transactions_checked, entries_checked, accounts_checked, violation_count,"
-                + " violations)"
+                + " violations, warnings)"
                 + " VALUES (:id, :ledgerId, :trigger, :requestedBy, :startedAt, :finishedAt,"
                 + " :status, :isolation, :transactions, :entries, :accounts, :violationCount,"
-                + " CAST(:violations AS jsonb))")
+                + " CAST(:violations AS jsonb), CAST(:warnings AS jsonb))")
         .param("id", run.id())
         .param("ledgerId", run.ledgerId())
         .param("trigger", run.trigger().name())
@@ -50,6 +50,7 @@ class VerificationRunRepository {
         .param("accounts", run.accountsChecked())
         .param("violationCount", run.violations().size())
         .param("violations", json.writeValueAsString(run.violations()))
+        .param("warnings", json.writeValueAsString(run.warnings()))
         .update();
   }
 
@@ -57,7 +58,8 @@ class VerificationRunRepository {
     return jdbc.sql(
             "SELECT id, ledger_id, trigger_kind, requested_by_api_key_id, started_at,"
                 + " finished_at, status, snapshot_isolation, transactions_checked,"
-                + " entries_checked, accounts_checked, violations::text AS violations"
+                + " entries_checked, accounts_checked, violations::text AS violations,"
+                + " warnings::text AS warnings"
                 + " FROM ledger.verification_runs WHERE id = :id")
         .param("id", id)
         .query(this::map)
@@ -73,6 +75,14 @@ class VerificationRunRepository {
               return new Violation((String) v.get("invariant"), (String) v.get("check"), detail);
             })
             .toList();
+    List<Warning> warnings =
+        json.readValue(rs.getString("warnings"), VIOLATIONS).stream()
+            .map(w -> {
+              @SuppressWarnings("unchecked")
+              Map<String, String> detail = (Map<String, String>) w.get("detail");
+              return new Warning((String) w.get("check"), detail);
+            })
+            .toList();
     return new VerificationRun(
         rs.getObject("id", UUID.class),
         rs.getObject("ledger_id", UUID.class),
@@ -85,7 +95,8 @@ class VerificationRunRepository {
         rs.getLong("transactions_checked"),
         rs.getLong("entries_checked"),
         rs.getLong("accounts_checked"),
-        violations);
+        violations,
+        warnings);
   }
 
   private static Instant instant(ResultSet rs, String column) throws SQLException {

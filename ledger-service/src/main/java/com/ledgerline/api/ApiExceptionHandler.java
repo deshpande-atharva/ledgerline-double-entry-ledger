@@ -3,6 +3,8 @@ package com.ledgerline.api;
 import com.ledgerline.ledger.application.TransientPostingFailureException;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
+import com.ledgerline.payments.domain.PaymentErrorCode;
+import com.ledgerline.payments.domain.PaymentException;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +53,8 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           LedgerErrorCode.PERIOD_NOT_ENDED,
           LedgerErrorCode.HOLD_NOT_AUTHORIZED,
           LedgerErrorCode.HOLD_EXPIRED,
-          LedgerErrorCode.TRANSACTION_ALREADY_REVERSED);
+          LedgerErrorCode.TRANSACTION_ALREADY_REVERSED,
+          LedgerErrorCode.NO_BALANCE_DRIFT);
 
   @ExceptionHandler(LedgerException.class)
   ResponseEntity<Object> ledgerRule(LedgerException e, WebRequest request) {
@@ -61,6 +64,28 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
     HttpStatus status =
         CONFLICTS.contains(e.code()) ? HttpStatus.CONFLICT : HttpStatus.UNPROCESSABLE_CONTENT;
+    return problem(status, e.code().name(), e.getMessage(), request, new HttpHeaders());
+  }
+
+  private static final Set<PaymentErrorCode> PAYMENT_CONFLICTS =
+      Set.of(
+          PaymentErrorCode.DUPLICATE_MERCHANT_CODE,
+          PaymentErrorCode.DUPLICATE_PROCESSOR_CODE,
+          PaymentErrorCode.PAYMENT_OPERATION_IN_PROGRESS,
+          PaymentErrorCode.PAYMENT_OUTCOME_UNKNOWN,
+          PaymentErrorCode.PAYMENT_NOT_AUTHORIZED);
+
+  @ExceptionHandler(PaymentException.class)
+  ResponseEntity<Object> paymentRule(PaymentException e, WebRequest request) {
+    HttpStatus status =
+        switch (e.code()) {
+          case MERCHANT_NOT_FOUND, PROCESSOR_NOT_FOUND, PAYMENT_NOT_FOUND -> HttpStatus.NOT_FOUND;
+          case NO_PROCESSOR_AVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+          default ->
+              PAYMENT_CONFLICTS.contains(e.code())
+                  ? HttpStatus.CONFLICT
+                  : HttpStatus.UNPROCESSABLE_CONTENT;
+        };
     return problem(status, e.code().name(), e.getMessage(), request, new HttpHeaders());
   }
 

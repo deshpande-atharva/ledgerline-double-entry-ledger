@@ -44,6 +44,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("account_balances", List.of("INSERT", "SELECT")),
                 Map.entry("accounting_periods", List.of("INSERT", "SELECT")),
                 Map.entry("accounts", List.of("INSERT", "SELECT")),
+                Map.entry("balance_rebuilds", List.of("INSERT", "SELECT")),
                 Map.entry("api_keys", List.of("INSERT", "SELECT")),
                 Map.entry("currencies", List.of("SELECT")),
                 Map.entry("entries", List.of("INSERT", "SELECT")),
@@ -53,7 +54,13 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("idempotency_keys", List.of("INSERT", "SELECT")),
                 Map.entry("ledger_transactions", List.of("INSERT", "SELECT")),
                 Map.entry("ledgers", List.of("INSERT", "SELECT")),
+                Map.entry("merchants", List.of("INSERT", "SELECT")),
+                Map.entry("payment_attempts", List.of("INSERT", "SELECT")),
+                Map.entry("payment_events", List.of("INSERT", "SELECT")),
+                Map.entry("payment_idempotency_keys", List.of("INSERT", "SELECT")),
+                Map.entry("payment_intents", List.of("INSERT", "SELECT")),
                 Map.entry("period_closing_balances", List.of("INSERT", "SELECT")),
+                Map.entry("processors", List.of("INSERT", "SELECT")),
                 Map.entry("schema_info", List.of("INSERT", "SELECT")),
                 Map.entry("verification_runs", List.of("INSERT", "SELECT"))));
   }
@@ -76,6 +83,23 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             Map.of(
                 "accounting_periods",
                 List.of("closed_at", "closed_by_api_key_id", "status"),
+                "payment_attempts",
+                List.of("completed_at", "error_class", "http_status", "latency_ms", "outcome"),
+                "payment_intents",
+                List.of(
+                    "capture_transaction_id",
+                    "captured_amount_minor",
+                    "failure_code",
+                    "fee_account_id",
+                    "fee_minor",
+                    "fee_transaction_id",
+                    "hold_id",
+                    "next_resolution_at",
+                    "processor_id",
+                    "processor_reference",
+                    "status",
+                    "updated_at",
+                    "version"),
                 "holds",
                 List.of(
                     "capture_transaction_id",
@@ -122,9 +146,12 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             "check_fx_conversion(uuid)",
             "check_hold(uuid)",
             "check_hold_transaction(uuid)",
+            "check_payment(uuid)",
+            "check_payment_transaction(uuid)",
             "check_reversal(uuid)",
             "lock_period_administration(uuid)",
-            "lock_period_gate(uuid,boolean)");
+            "lock_period_gate(uuid,boolean)",
+            "payment_transition_allowed(text,text,text)");
   }
 
   @Test
@@ -179,6 +206,22 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
         "DELETE FROM ledger.api_keys",
         "UPDATE ledger.verification_runs SET status = status",
         "DELETE FROM ledger.verification_runs",
+        "UPDATE ledger.merchants SET fee_bps = fee_bps",
+        "DELETE FROM ledger.merchants",
+        "UPDATE ledger.processors SET base_url = base_url",
+        "DELETE FROM ledger.processors",
+        "UPDATE ledger.payment_intents SET amount_minor = amount_minor",
+        "UPDATE ledger.payment_intents SET merchant_id = merchant_id",
+        "DELETE FROM ledger.payment_intents",
+        "TRUNCATE ledger.payment_intents",
+        "UPDATE ledger.payment_attempts SET processor_idempotency_key = processor_idempotency_key",
+        "DELETE FROM ledger.payment_attempts",
+        "UPDATE ledger.payment_events SET to_status = to_status",
+        "DELETE FROM ledger.payment_events",
+        "UPDATE ledger.payment_idempotency_keys SET request_fingerprint = request_fingerprint",
+        "DELETE FROM ledger.payment_idempotency_keys",
+        "UPDATE ledger.balance_rebuilds SET mode = mode",
+        "DELETE FROM ledger.balance_rebuilds",
         "DROP TRIGGER entries_immutable ON ledger.entries",
         "ALTER TABLE ledger.entries DISABLE TRIGGER ALL"
       })

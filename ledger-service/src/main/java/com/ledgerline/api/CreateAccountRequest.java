@@ -23,7 +23,9 @@ record CreateAccountRequest(
     @NotNull Boolean allowNegative,
     @Schema(
             description =
-                "Optional role the account plays for the ledger: FX_POSITION makes it the FX"
-                    + " position account of its currency, at most one per currency (409"
-                    + " DUPLICATE_SYSTEM_ROLE), and requires allowNegative true")
+                "Optional role the account plays for the ledger, at most one account per role"
+                    + " and currency (409 DUPLICATE_SYSTEM_ROLE): FX_POSITION makes it the FX"
+                    + " position account of its currency and requires allowNegative true;"
+                    + " FEE_REVENUE makes it the account payment fees are posted to and requires"
+                    + " type REVENUE and normalBalance CREDIT")
         SystemRole systemRole) {}

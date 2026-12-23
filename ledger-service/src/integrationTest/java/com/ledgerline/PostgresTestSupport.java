@@ -56,6 +56,7 @@ public abstract class PostgresTestSupport {
     registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
     registry.add("spring.flyway.user", () -> OWNER_USER);
     registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
+    registry.add("ledgerline.payments.jobs.enabled", () -> "false");
   }
 
   protected static String ledgerlineJdbcUrl() {
@@ -97,7 +98,8 @@ public abstract class PostgresTestSupport {
         "--spring.flyway.user=" + OWNER_USER,
         "--spring.flyway.password=" + OWNER_PASSWORD,
         "--ledgerline.verification.schedule.enabled=false",
-        "--ledgerline.holds.expiry.enabled=false");
+        "--ledgerline.holds.expiry.enabled=false",
+        "--ledgerline.payments.jobs.enabled=false");
   }
 
   private static String requiredProperty(String name) {

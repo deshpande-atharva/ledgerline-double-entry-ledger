@@ -2,6 +2,7 @@ package com.ledgerline.ledger.persistence;
 
 import com.ledgerline.ledger.domain.AccountId;
 import com.ledgerline.ledger.domain.AccountState;
+import com.ledgerline.ledger.domain.BalanceDifference;
 import com.ledgerline.ledger.domain.BalanceSums;
 import com.ledgerline.ledger.domain.ConsistencyIssue;
 import com.ledgerline.ledger.domain.EntryTotals;
@@ -12,6 +13,7 @@ import com.ledgerline.ledger.domain.PrincipalId;
 import com.ledgerline.ledger.domain.TransactionId;
 import com.ledgerline.ledger.domain.TransactionIssue;
 import com.ledgerline.shared.money.CurrencyCode;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -93,6 +95,76 @@ public class ConsistencyQueries {
                 rs.getLong("discarded_count"),
                 rs.getLong("max_version")))
         .list();
+  }
+
+  /**
+   * Accounts of a ledger, or of the given accounts only when {@code onlyAccounts} is not null,
+   * whose balance row differs from the balance rebuilt from their entries: posted and pending-only
+   * sums, and a version of one step per entry appended and per pending entry discarded. One
+   * statement, so balance rows and entries are read from the same snapshot even at READ COMMITTED.
+   */
+  public List<BalanceDifference> balanceDifferences(
+      LedgerId ledgerId, Collection<AccountId> onlyAccounts) {
+    return jdbc.sql(
+            "SELECT b.account_id, b.posted_debits, b.posted_credits, b.pending_debits,"
+                + " b.pending_credits, b.version,"
+                + " coalesce(e.posted_debits, 0) AS r_posted_debits,"
+                + " coalesce(e.posted_credits, 0) AS r_posted_credits,"
+                + " coalesce(e.pending_debits, 0) AS r_pending_debits,"
+                + " coalesce(e.pending_credits, 0) AS r_pending_credits,"
+                + " coalesce(e.steps, 0) AS r_version"
+                + " FROM ledger.account_balances b"
+                + " JOIN ledger.accounts a ON a.id = b.account_id"
+                + " LEFT JOIN ("
+                + "   SELECT account_id,"
+                + "     sum(amount_minor) FILTER (WHERE status = 'POSTED' AND direction = 'DEBIT')"
+                + "       AS posted_debits,"
+                + "     sum(amount_minor) FILTER (WHERE status = 'POSTED' AND direction = 'CREDIT')"
+                + "       AS posted_credits,"
+                + "     sum(amount_minor) FILTER (WHERE status = 'PENDING' AND direction = 'DEBIT')"
+                + "       AS pending_debits,"
+                + "     sum(amount_minor) FILTER (WHERE status = 'PENDING' AND direction = 'CREDIT')"
+                + "       AS pending_credits,"
+                + "     count(*) + count(*) FILTER (WHERE status = 'DISCARDED') AS steps"
+                + "   FROM ledger.entries WHERE ledger_id = :ledgerId GROUP BY account_id"
+                + " ) e ON e.account_id = b.account_id"
+                + " WHERE a.ledger_id = :ledgerId"
+                + " AND (:allAccounts OR b.account_id = ANY (:accountIds))"
+                + " AND (b.posted_debits <> coalesce(e.posted_debits, 0)"
+                + "   OR b.posted_credits <> coalesce(e.posted_credits, 0)"
+                + "   OR b.pending_debits <> coalesce(e.pending_debits, 0)"
+                + "   OR b.pending_credits <> coalesce(e.pending_credits, 0)"
+                + "   OR b.version <> coalesce(e.steps, 0))"
+                + " ORDER BY b.account_id")
+        .param("ledgerId", ledgerId.value())
+        .param("allAccounts", onlyAccounts == null)
+        .param(
+            "accountIds",
+            (onlyAccounts == null ? List.<AccountId>of() : onlyAccounts)
+                .stream().map(AccountId::value).toArray(UUID[]::new))
+        .query((rs, n) ->
+            new BalanceDifference(
+                AccountId.of(rs.getObject("account_id", UUID.class)),
+                new BalanceSums(
+                    rs.getLong("posted_debits"),
+                    rs.getLong("posted_credits"),
+                    rs.getLong("pending_debits"),
+                    rs.getLong("pending_credits")),
+                rs.getLong("version"),
+                new BalanceSums(
+                    rs.getLong("r_posted_debits"),
+                    rs.getLong("r_posted_credits"),
+                    rs.getLong("r_pending_debits"),
+                    rs.getLong("r_pending_credits")),
+                rs.getLong("r_version")))
+        .list();
+  }
+
+  public long accountCount(LedgerId ledgerId) {
+    return jdbc.sql("SELECT count(*) FROM ledger.accounts WHERE ledger_id = :ledgerId")
+        .param("ledgerId", ledgerId.value())
+        .query(Long.class)
+        .single();
   }
 
   /** Debits minus credits per currency over entries of one status. */

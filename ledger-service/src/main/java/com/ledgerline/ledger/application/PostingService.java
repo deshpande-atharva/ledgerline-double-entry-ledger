@@ -145,6 +145,7 @@ public class PostingService {
     PostingPlan plan = PostingRules.plan(command, found, locked, entryStatus);
 
     TransactionId transactionId = TransactionId.random();
+    transactions.deferBalancingConstraints();
     long bookingSeq =
         transactions.insert(
             new TransactionRepository.NewTransaction(

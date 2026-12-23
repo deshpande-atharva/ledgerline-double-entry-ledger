@@ -78,7 +78,8 @@ class ModuleBoundaryTest {
   void onlyPersistenceUsesTheJdbcDriverDirectly() {
     noClasses()
         .that()
-        .resideOutsideOfPackage("com.ledgerline.ledger.persistence..")
+        .resideOutsideOfPackages(
+            "com.ledgerline.ledger.persistence..", "com.ledgerline.payments.persistence..")
         .should()
         .dependOnClassesThat()
         .resideInAPackage("org.postgresql..")
@@ -142,8 +143,106 @@ class ModuleBoundaryTest {
         .should()
         .dependOnClassesThat()
         .resideInAnyPackage(
-            "com.ledgerline.api..", "com.ledgerline.security..", "com.ledgerline.verification..")
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
+            "com.ledgerline.verification..",
+            "com.ledgerline.payments..")
         .check(CLASSES);
+  }
+
+  @Test
+  void paymentsUseTheLedgerOnlyThroughItsApplicationLayerAndDomain() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.payments..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void paymentsDomainIsFreeOfSpringJdbcAndHttp() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.payments.domain..")
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.payments.domain..",
+            "com.ledgerline.ledger.domain..",
+            "com.ledgerline.shared.money..",
+            "java.lang..",
+            "java.util..",
+            "java.time..",
+            "java.math..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void paymentsPersistenceIsUsedOnlyByThePaymentsApplicationLayer() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.payments.persistence..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.payments.persistence..", "com.ledgerline.payments.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void theProcessorAdapterIsReachedOnlyThroughItsPort() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage("com.ledgerline.payments.adapter..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("com.ledgerline.payments.adapter..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyTheProcessorAdapterSpeaksHttpOrUsesTheCircuitBreaker() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage("com.ledgerline.payments.adapter..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage("java.net.http..", "io.github.resilience4j..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void verificationUsesPaymentsOnlyThroughTheirApplicationLayer() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.verification..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.payments.persistence..", "com.ledgerline.payments.adapter..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void theServiceSharesNoCodeWithTheProcessorSimulator() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("io.ledgerline.simulator..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void paymentLayersAreFreeOfCycles() {
+    slices().matching("com.ledgerline.payments.(*)..").should().beFreeOfCycles().check(CLASSES);
   }
 
   @Test

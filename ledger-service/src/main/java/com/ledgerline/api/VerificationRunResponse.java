@@ -19,9 +19,16 @@ record VerificationRunResponse(
     long transactionsChecked,
     long entriesChecked,
     long accountsChecked,
-    List<ViolationResponse> violations) {
+    List<ViolationResponse> violations,
+    @Schema(
+            description =
+                "Conditions needing attention that break no invariant, such as payments in flight"
+                    + " longer than the recovery threshold")
+        List<WarningResponse> warnings) {
 
   record ViolationResponse(String invariant, String check, Map<String, String> detail) {}
+
+  record WarningResponse(String check, Map<String, String> detail) {}
 
   static VerificationRunResponse of(VerificationRun run) {
     return new VerificationRunResponse(
@@ -38,6 +45,7 @@ record VerificationRunResponse(
         run.accountsChecked(),
         run.violations().stream()
             .map(v -> new ViolationResponse(v.invariant(), v.check(), v.detail()))
-            .toList());
+            .toList(),
+        run.warnings().stream().map(w -> new WarningResponse(w.check(), w.detail())).toList());
   }
 }

@@ -1,0 +1,51 @@
+package com.ledgerline.payments.application;
+
+import java.time.Duration;
+
+/**
+ * Timing of payment processing.
+ *
+ * @param connectTimeout bound on establishing a processor connection
+ * @param readTimeout bound on waiting for a processor's answer once the request is sent
+ * @param recoveryMargin added to the request timeouts before a pending attempt is presumed
+ *     interrupted
+ * @param settleWindow time after sending during which a processor with no record of a request may
+ *     still be processing it
+ * @param resolutionDelay wait before the next attempt to resolve an unknown outcome
+ * @param resolutionLease how long a resolver owns a payment it is resolving
+ * @param idempotencyLockTimeout bound on waiting for a concurrent request holding the same key
+ * @param walletHoldExpiry lifetime of the hold that authorizes a wallet payment
+ */
+public record PaymentSettings(
+    Duration connectTimeout,
+    Duration readTimeout,
+    Duration recoveryMargin,
+    Duration settleWindow,
+    Duration resolutionDelay,
+    Duration resolutionLease,
+    Duration idempotencyLockTimeout,
+    Duration walletHoldExpiry) {
+
+  public PaymentSettings {
+    for (Duration d :
+        new Duration[] {
+          connectTimeout,
+          readTimeout,
+          recoveryMargin,
+          settleWindow,
+          resolutionDelay,
+          resolutionLease,
+          idempotencyLockTimeout,
+          walletHoldExpiry
+        }) {
+      if (d == null || d.isNegative() || d.isZero()) {
+        throw new IllegalArgumentException("payment timings must be positive");
+      }
+    }
+  }
+
+  /** How long after sending a still-pending attempt is presumed interrupted. */
+  public Duration interruptedAfter() {
+    return connectTimeout.plus(readTimeout).plus(recoveryMargin);
+  }
+}

@@ -10,7 +10,13 @@ public enum TransactionKind {
   HOLD_CAPTURE,
   REVERSAL,
   ADJUSTMENT,
-  FX_CONVERSION;
+  FX_CONVERSION,
+  /** A card payment capture: processor receivable to merchant payable and fee revenue. */
+  PAYMENT_CAPTURE,
+  /** The fee of a wallet payment capture: merchant payable to fee revenue. */
+  PAYMENT_FEE,
+  /** Reserved for refunds; not yet accepted by the database. */
+  REFUND;
 
   public boolean directlyPostable() {
     return this == STANDARD || this == ADJUSTMENT;

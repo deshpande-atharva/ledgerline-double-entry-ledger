@@ -155,6 +155,17 @@ public class TransactionRepository {
   }
 
   /**
+   * Returns the balancing triggers to deferred mode, so that a further transaction written in the
+   * same database transaction is checked once all its entries exist rather than entry by entry.
+   */
+  public void deferBalancingConstraints() {
+    jdbc.sql(
+            "SET CONSTRAINTS ledger.entries_transaction_balanced,"
+                + " ledger.ledger_transactions_has_entries DEFERRED")
+        .update();
+  }
+
+  /**
    * Runs the deferred balancing triggers now instead of at commit, so a violation surfaces inside
    * the transactional method where it can be translated. Other deferred checks, such as idempotency
    * key completion and the hold and reversal links, stay deferred.

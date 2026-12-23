@@ -117,7 +117,8 @@ public final class LedgerSqlErrors {
             case "ledger_transactions_adjustment_link", "ledger_transactions_not_self_linked" ->
                 LedgerErrorCode.INVALID_TRANSACTION_LINK;
             case "accounting_periods_range_valid" -> LedgerErrorCode.INVALID_PERIOD;
-            case "accounts_fx_position_allows_negative" -> LedgerErrorCode.INVALID_SYSTEM_ROLE;
+            case "accounts_fx_position_allows_negative", "accounts_fee_revenue_kind" ->
+                LedgerErrorCode.INVALID_SYSTEM_ROLE;
             case "fx_conversions_currencies_differ" -> LedgerErrorCode.FX_SAME_CURRENCY;
             case "fx_conversions_rate_valid" -> LedgerErrorCode.FX_INVALID_RATE;
             default -> null;

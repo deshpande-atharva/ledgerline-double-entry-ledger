@@ -24,6 +24,12 @@ public record AccountSpec(
           LedgerErrorCode.INVALID_SYSTEM_ROLE,
           "an FX position account must allow a negative balance");
     }
+    if (systemRole == SystemRole.FEE_REVENUE
+        && (type != AccountType.REVENUE || normalBalance != NormalBalance.CREDIT)) {
+      throw new LedgerException(
+          LedgerErrorCode.INVALID_SYSTEM_ROLE,
+          "a fee revenue account must be a credit-normal revenue account");
+    }
   }
 
   public AccountSpec(
