@@ -52,6 +52,7 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
     registry.add("ledgerline.payments.callbacks.retry-delay", () -> "200ms");
     registry.add("ledgerline.payments.callbacks.unmatched-window", () -> "1s");
     registry.add("ledgerline.payments.verification.callback-pending-warning", () -> "2s");
+    registry.add("ledgerline.review-items.cache", () -> "0s");
   }
 
   @Autowired protected PaymentJobs jobs;

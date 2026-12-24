@@ -1,5 +1,6 @@
 package com.ledgerline.verification;
 
+import com.ledgerline.payments.domain.ReviewSeverity;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -80,7 +81,11 @@ class VerificationRunRepository {
             .map(w -> {
               @SuppressWarnings("unchecked")
               Map<String, String> detail = (Map<String, String>) w.get("detail");
-              return new Warning((String) w.get("check"), detail);
+              Object severity = w.get("severity");
+              return severity == null
+                  ? Warning.of((String) w.get("check"), detail)
+                  : new Warning(
+                      (String) w.get("check"), ReviewSeverity.valueOf((String) severity), detail);
             })
             .toList();
     return new VerificationRun(

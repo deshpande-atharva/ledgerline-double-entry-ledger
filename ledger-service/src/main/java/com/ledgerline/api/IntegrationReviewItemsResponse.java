@@ -7,5 +7,5 @@ import java.util.UUID;
 record IntegrationReviewItemsResponse(String integrationCode, List<Item> items) {
 
   /** A callback of the integration that matches no payment and needs review. */
-  record Item(String check, String reason, UUID callbackId, Instant receivedAt) {}
+  record Item(String check, String severity, String reason, UUID callbackId, Instant receivedAt) {}
 }

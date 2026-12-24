@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerline.ledger.domain.LedgerId;
+import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.verification.VerificationRun;
 import com.ledgerline.verification.VerificationService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -33,6 +35,7 @@ class PaymentVerificationIT extends PaymentsApiTest {
           "payment_intents payment_intents_consistent_with_ledger");
 
   @Autowired VerificationService verification;
+  @Autowired MeterRegistry meters;
 
   @Test
   void consistentPaymentsVerifyClean() {
@@ -235,6 +238,7 @@ class PaymentVerificationIT extends PaymentsApiTest {
         .singleElement()
         .satisfies(w -> {
           assertThat(w.check()).isEqualTo("payment_in_flight_overdue");
+          assertThat(w.severity()).isEqualTo(ReviewSeverity.MEDIUM);
           assertThat(w.detail())
               .containsEntry("paymentId", payment.toString())
               .containsEntry("status", "CAPTURING");
@@ -361,6 +365,9 @@ class PaymentVerificationIT extends PaymentsApiTest {
   void callbacksNeedingReviewAreWarningsNotViolations() throws Exception {
     PaymentFixture f = fixture(0, "0.00", null);
     UUID payment = capturedCard(f);
+    long criticalBefore = reviewItems(ReviewSeverity.CRITICAL);
+    long highBefore = reviewItems(ReviewSeverity.HIGH);
+    long mediumBefore = reviewItems(ReviewSeverity.MEDIUM);
     UUID conflict = callbackRow("now()");
     UUID unmatched = callbackRow("now()");
     UUID pending = callbackRow("now()");
@@ -384,8 +391,9 @@ class PaymentVerificationIT extends PaymentsApiTest {
     assertThat(run.violations()).isEmpty();
     assertThat(run.warnings())
         .filteredOn(w -> w.check().equals("callback_needs_review"))
-        .extracting(w -> w.detail().get("callbackId") + ":" + w.detail().get("reason"))
-        .containsExactly(conflict + ":CONFLICT");
+        .extracting(
+            w -> w.detail().get("callbackId") + ":" + w.detail().get("reason") + ":" + w.severity())
+        .containsExactly(conflict + ":CONFLICT:CRITICAL");
 
     Response review = get("/v1/processor-integrations/SIM-A/review-items", admin);
     assertThat(review.status()).as(review.text()).isEqualTo(200);
@@ -393,11 +401,30 @@ class PaymentVerificationIT extends PaymentsApiTest {
     review
         .json()
         .path("items")
-        .forEach(
-            i -> items.add(i.path("callbackId").asString() + ":" + i.path("reason").asString()));
+        .forEach(i ->
+            items.add(
+                i.path("callbackId").asString()
+                    + ":"
+                    + i.path("reason").asString()
+                    + ":"
+                    + i.path("severity").asString()));
     assertThat(items)
-        .contains(unmatched + ":UNMATCHED", pending + ":PENDING")
-        .doesNotContain(conflict + ":CONFLICT");
+        .contains(unmatched + ":UNMATCHED:HIGH", pending + ":PENDING:MEDIUM")
+        .noneMatch(item -> item.startsWith(conflict.toString()));
+
+    assertThat(reviewItems(ReviewSeverity.CRITICAL)).isEqualTo(criticalBefore + 1);
+    assertThat(reviewItems(ReviewSeverity.HIGH)).isGreaterThanOrEqualTo(highBefore + 1);
+    assertThat(reviewItems(ReviewSeverity.MEDIUM)).isGreaterThanOrEqualTo(mediumBefore + 1);
+    String scrape = get("/actuator/prometheus", admin).text();
+    assertThat(scrape)
+        .contains("ledger_review_items{severity=\"CRITICAL\"}")
+        .contains("ledger_review_items{severity=\"HIGH\"}")
+        .contains("ledger_review_items{severity=\"MEDIUM\"}");
+  }
+
+  private long reviewItems(ReviewSeverity severity) {
+    return (long)
+        meters.get("ledger.review.items").tag("severity", severity.name()).gauge().value();
   }
 
   @Test
@@ -418,6 +445,7 @@ class PaymentVerificationIT extends PaymentsApiTest {
     assertThat(run.warnings())
         .anySatisfy(w -> {
           assertThat(w.check()).isEqualTo("fence_not_confirmed");
+          assertThat(w.severity()).isEqualTo(ReviewSeverity.HIGH);
           assertThat(w.detail()).containsEntry("paymentId", payment.toString());
         });
   }

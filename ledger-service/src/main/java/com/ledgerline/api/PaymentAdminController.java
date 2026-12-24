@@ -11,6 +11,7 @@ import com.ledgerline.payments.domain.PaymentException;
 import com.ledgerline.payments.domain.Processor;
 import com.ledgerline.payments.domain.ProcessorId;
 import com.ledgerline.payments.domain.ProcessorIntegration;
+import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.security.ApiKeyPrincipal;
 import com.ledgerline.shared.money.CurrencyCode;
 import com.ledgerline.shared.money.Money;
@@ -159,7 +160,8 @@ class PaymentAdminController {
         consistency.integrationReviewItems(code, 100).stream()
             .map(i ->
                 new IntegrationReviewItemsResponse.Item(
-                    "callback_needs_review",
+                    ReviewSeverity.CALLBACK_NEEDS_REVIEW,
+                    ReviewSeverity.of(ReviewSeverity.CALLBACK_NEEDS_REVIEW, i.reason()).name(),
                     i.reason(),
                     UUID.fromString(i.subject().get("callbackId")),
                     Instant.parse(i.subject().get("receivedAt"))))

@@ -28,7 +28,7 @@ record VerificationRunResponse(
 
   record ViolationResponse(String invariant, String check, Map<String, String> detail) {}
 
-  record WarningResponse(String check, Map<String, String> detail) {}
+  record WarningResponse(String check, String severity, Map<String, String> detail) {}
 
   static VerificationRunResponse of(VerificationRun run) {
     return new VerificationRunResponse(
@@ -46,6 +46,8 @@ record VerificationRunResponse(
         run.violations().stream()
             .map(v -> new ViolationResponse(v.invariant(), v.check(), v.detail()))
             .toList(),
-        run.warnings().stream().map(w -> new WarningResponse(w.check(), w.detail())).toList());
+        run.warnings().stream()
+            .map(w -> new WarningResponse(w.check(), w.severity().name(), w.detail()))
+            .toList());
   }
 }

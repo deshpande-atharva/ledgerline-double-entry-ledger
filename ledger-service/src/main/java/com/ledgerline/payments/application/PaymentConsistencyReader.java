@@ -3,10 +3,13 @@ package com.ledgerline.payments.application;
 import com.ledgerline.ledger.domain.ConsistencyIssue;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.domain.OverduePayment;
+import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.payments.persistence.PaymentConsistencyQueries;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -68,6 +71,16 @@ public class PaymentConsistencyReader {
   public List<ConsistencyIssue> integrationReviewItems(String integrationCode, int limit) {
     return queries.integrationReviewItems(
         integrationCode, clock.instant().minus(callbackPendingWarning), limit);
+  }
+
+  /** Open review items across the database by severity, in a transaction of their own. */
+  @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
+  public Map<ReviewSeverity, Long> reviewItemCounts() {
+    Instant now = clock.instant();
+    return queries.reviewItemCounts(
+        now.minus(callbackPendingWarning),
+        now.minus(fenceWarning),
+        now.minus(settings.interruptedAfter()));
   }
 
   /** Failed card authorizations whose fence is still unconfirmed after the warning threshold. */

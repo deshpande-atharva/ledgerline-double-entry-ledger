@@ -9,6 +9,7 @@ import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.application.PaymentConsistencyReader;
+import com.ledgerline.payments.domain.ReviewSeverity;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -247,19 +248,20 @@ public class VerificationService {
         .overdueInFlight(ledgerId, MAX_VIOLATIONS_PER_CHECK)
         .forEach(o ->
             warnings.add(
-                new Warning(
-                    "payment_in_flight_overdue",
+                Warning.of(
+                    ReviewSeverity.PAYMENT_IN_FLIGHT_OVERDUE,
                     Map.of(
                         "paymentId", o.paymentId(),
                         "status", o.status(),
                         "since", o.since().toString()))));
     warnings.addAll(
         warnings(
-            "callback_needs_review",
+            ReviewSeverity.CALLBACK_NEEDS_REVIEW,
             payments.callbackReviewItems(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     warnings.addAll(
         warnings(
-            "fence_not_confirmed", payments.incompleteFences(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+            ReviewSeverity.FENCE_NOT_CONFIRMED,
+            payments.incompleteFences(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
     return new Snapshot(isolation, transactions, entries, states.size(), violations, warnings);
   }
@@ -269,7 +271,7 @@ public class VerificationService {
         .map(i -> {
           Map<String, String> details = new java.util.TreeMap<>(i.subject());
           details.put("reason", i.reason());
-          return new Warning(check, details);
+          return Warning.of(check, details);
         })
         .toList();
   }

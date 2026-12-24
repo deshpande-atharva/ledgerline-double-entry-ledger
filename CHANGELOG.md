@@ -7,6 +7,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Review-item severities: verifier warnings and integration review items carry a severity
+  (CRITICAL for contradicting callbacks; HIGH for unconfirmed fences and callbacks unmatched past
+  their retry window; MEDIUM for callbacks pending too long and payments in flight past the
+  recovery threshold), the gauge `ledger_review_items{severity}` counts open items across the
+  database, and `docs/OPERATIONS.md` lists alert conditions. Violations remain reserved for
+  invariants the system guarantees.
+
 - Processor integrations (migration V21): `processor_integrations` holds each external processor
   endpoint once for all ledgers (code unique across the database, base URL, the configuration key
   name of its callback signing secret, enabled flag); `POST /v1/processor-integrations`,

@@ -967,13 +967,20 @@ violations per check. The verifier raises `statement_timeout` for its own transa
 default. They run on demand through the API and on a schedule
 (`ledgerline.verification.schedule.*`, default every 5 minutes after a 1 minute delay). The gauge
 `ledger_invariant_violations{ledger}` holds the violation count of each ledger's latest run.
-Runs also record warnings, which break no invariant but need attention: payments in flight for
-longer than the recovery threshold (`payment_in_flight_overdue`); processor callbacks needing
-review (`callback_needs_review`: contradicting callbacks kept as `CONFLICT`, unmatched callbacks
-whose retry window has passed, and callbacks still pending after
-`ledgerline.payments.verification.callback-pending-warning`, default 5 minutes); and failed
-authorizations whose fence is still unconfirmed after
-`ledgerline.payments.verification.fence-warning`, default 15 minutes (`fence_not_confirmed`).
+Runs also record warnings, which break no invariant but need a person. Violations stay reserved
+for invariants the system itself guarantees; a warning is a review item with a severity:
+
+| Review item | Where it is reported | Severity |
+|---|---|---|
+| A callback contradicting a recorded definite outcome (`callback_needs_review`, `CONFLICT`) | The verifier run of the payment's ledger | CRITICAL |
+| A failed authorization whose fence is unconfirmed after `ledgerline.payments.verification.fence-warning`, default 15 minutes (`fence_not_confirmed`) | The verifier run of the payment's ledger | HIGH |
+| A callback matching no payment after its retry window (`callback_needs_review`, `UNMATCHED`) | `GET /v1/processor-integrations/{code}/review-items` | HIGH |
+| A callback still unprocessed after `ledgerline.payments.verification.callback-pending-warning`, default 5 minutes (`callback_needs_review`, `PENDING`) | The integration's review items (or the payment's ledger once matched) | MEDIUM |
+| A payment in flight for longer than the recovery threshold (`payment_in_flight_overdue`) | The verifier run of the payment's ledger | MEDIUM |
+
+The gauge `ledger_review_items{severity}` counts the open review items of each severity across the
+database, from one query reused for `ledgerline.review-items.cache` (default 15 s). Alert
+conditions are in [OPERATIONS.md](OPERATIONS.md).
 
 ## Metrics
 
@@ -991,6 +998,7 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_verification_duration_seconds` | timer | `status` |
 | `ledger_verification_violations_total` | counter | none |
 | `ledger_invariant_violations` | gauge | `ledger` |
+| `ledger_review_items` | gauge | `severity` (CRITICAL, HIGH, MEDIUM) |
 | `ledger_holds_expired_total` | counter | none |
 | `ledger_payments_outcomes_total` | counter | `method`, `status` |
 | `ledger_payments_processor_calls_seconds` | timer | `processor` (processor code), `operation`, `kind` (send or inquiry), `outcome` |

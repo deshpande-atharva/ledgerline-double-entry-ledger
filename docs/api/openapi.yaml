@@ -3528,6 +3528,8 @@ components:
         receivedAt:
           type: string
           format: date-time
+        severity:
+          type: string
     LedgerResponse:
       type: object
       properties:
@@ -4148,6 +4150,8 @@ components:
           type: object
           additionalProperties:
             type: string
+        severity:
+          type: string
   securitySchemes:
     apiKey:
       bearerFormat: ll_<keyId>_<secret>
