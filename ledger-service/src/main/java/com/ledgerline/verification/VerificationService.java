@@ -40,6 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class VerificationService {
 
   static final int MAX_VIOLATIONS_PER_CHECK = 100;
+  private static final String HOLD_STATE_MISMATCH = "HOLD_STATE_MISMATCH";
 
   private record Snapshot(
       String isolation,
@@ -216,24 +217,61 @@ public class VerificationService {
             "INV-18",
             "processor_never_changes",
             payments.processorAssignmentIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    List<ConsistencyIssue> wallet = payments.walletIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK);
     add(
         violations,
         issues(
             "INV-19",
             "wallet_payment_matches_hold",
-            payments.walletIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
-    List<Warning> warnings =
-        payments.overdueInFlight(ledgerId, MAX_VIOLATIONS_PER_CHECK).stream()
-            .map(o ->
+            wallet.stream().filter(i -> !i.reason().equals(HOLD_STATE_MISMATCH)).toList()));
+    add(
+        violations,
+        issues(
+            "INV-25",
+            "wallet_payment_state_matches_hold",
+            wallet.stream().filter(i -> i.reason().equals(HOLD_STATE_MISMATCH)).toList()));
+    add(
+        violations,
+        issues(
+            "INV-21",
+            "refunds_within_captured",
+            payments.refundLimitIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-22",
+            "refund_effect_only_when_confirmed",
+            payments.refundEffectIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    List<Warning> warnings = new ArrayList<>();
+    payments
+        .overdueInFlight(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(o ->
+            warnings.add(
                 new Warning(
                     "payment_in_flight_overdue",
                     Map.of(
                         "paymentId", o.paymentId(),
                         "status", o.status(),
-                        "since", o.since().toString())))
-            .toList();
+                        "since", o.since().toString()))));
+    warnings.addAll(
+        warnings(
+            "callback_needs_review",
+            payments.callbackReviewItems(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    warnings.addAll(
+        warnings(
+            "fence_not_confirmed", payments.incompleteFences(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
     return new Snapshot(isolation, transactions, entries, states.size(), violations, warnings);
+  }
+
+  private static List<Warning> warnings(String check, List<ConsistencyIssue> found) {
+    return found.stream()
+        .map(i -> {
+          Map<String, String> details = new java.util.TreeMap<>(i.subject());
+          details.put("reason", i.reason());
+          return new Warning(check, details);
+        })
+        .toList();
   }
 
   private static List<Violation> issues(

@@ -7,6 +7,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Verifier checks for refunds (the refunds that have not failed stay within the captured amount,
+  the payment status follows the succeeded refunds, each succeeded refund has exactly one
+  matching `REFUND` posting and no other refund has one) and for the exact state agreement of
+  wallet payments and their holds; warnings for callbacks needing review, callbacks pending too
+  long and failed authorizations whose fence is unconfirmed. Invariants INV-21 to INV-26.
 - Authorization expiry (migration V20): `authorization_expires_at` on payments, set once when the
   payment is authorized (card: first request plus `ledgerline.payments.card-authorization-validity`;
   wallet: the hold's expiry); payment status `EXPIRED`; a payments expiry job that expires card

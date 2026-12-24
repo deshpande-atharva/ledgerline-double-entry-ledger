@@ -1,6 +1,7 @@
 package com.ledgerline.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.verification.VerificationRun;
@@ -236,6 +237,224 @@ class PaymentVerificationIT extends PaymentsApiTest {
           assertThat(w.detail())
               .containsEntry("paymentId", payment.toString())
               .containsEntry("status", "CAPTURING");
+        });
+  }
+
+  private static final List<String> REFUND_TRIGGERS =
+      List.of(
+          "payment_refunds payment_refunds_lifecycle",
+          "payment_refunds payment_refunds_consistent_with_payment");
+
+  @Test
+  void refundsAndExpiriesVerifyClean() {
+    PaymentFixture f = fixture(250, "0.30", "100.00");
+    UUID card = capturedCard(f);
+    assertThat(refund(card, key(), "5.00").status()).isEqualTo(201);
+    UUID wallet =
+        id(createPayment(key(), walletPayment(f.merchantId(), "10.00", f.wallet(), "AUTOMATIC")));
+    assertThat(refund(wallet, key(), "10.00").status()).isEqualTo(201);
+
+    VerificationRun run = verify(f);
+    assertThat(run.violations()).isEmpty();
+    assertThat(run.warnings()).isEmpty();
+  }
+
+  @Test
+  void refundsExceedingTheCapturedAmountAreReported() throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID payment = capturedCard(f);
+    UUID refundId = id(refund(payment, key(), "5.00"));
+
+    tamper(
+        REFUND_TRIGGERS,
+        "UPDATE ledger.payment_refunds SET amount_minor = 2001 WHERE id = ?",
+        refundId);
+
+    assertReported(f, "INV-21", "refunds_within_captured", "REFUNDS_EXCEED_CAPTURED", payment);
+  }
+
+  @Test
+  void aPaymentStatusNotFollowingItsRefundsIsReported() throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID payment = capturedCard(f);
+
+    tamper(
+        PAYMENT_TRIGGERS,
+        "UPDATE ledger.payment_intents SET status = 'REFUNDED' WHERE id = ?",
+        payment);
+
+    assertReported(
+        f, "INV-21", "refunds_within_captured", "STATUS_NOT_DERIVED_FROM_REFUNDS", payment);
+  }
+
+  @Test
+  void aSucceededRefundWithoutItsRefundPostingIsReported() throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID payment = capturedCard(f);
+    UUID refundId = id(refund(payment, key(), "5.00"));
+    UUID refundTransaction = refundTransactionOf(refundId);
+
+    tamper(
+        REFUND_TRIGGERS,
+        "UPDATE ledger.payment_refunds SET refund_transaction_id ="
+            + " (SELECT capture_transaction_id FROM ledger.payment_intents WHERE id = ?)"
+            + " WHERE id = ?",
+        payment,
+        refundId);
+
+    assertSubjectReported(
+        f,
+        "INV-22",
+        "refund_effect_only_when_confirmed",
+        "REFUND_POSTING_MISMATCH",
+        "refundId",
+        refundId);
+    assertSubjectReported(
+        f,
+        "INV-22",
+        "refund_effect_only_when_confirmed",
+        "UNRECORDED_REFUND_TRANSACTION",
+        "transactionId",
+        refundTransaction);
+  }
+
+  @Test
+  void aRefundPostingForARefundThatDidNotSucceedIsRejectedEvenWithTriggersDisabled()
+      throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID payment = capturedCard(f);
+    UUID refundId = id(refund(payment, key(), "5.00"));
+
+    assertThatThrownBy(() ->
+            tamper(
+                REFUND_TRIGGERS,
+                "UPDATE ledger.payment_refunds SET status = 'FAILED' WHERE id = ?",
+                refundId))
+        .isInstanceOf(SQLException.class)
+        .hasMessageContaining("payment_refunds_transaction_on_success");
+
+    assertThat(verify(f).violations()).isEmpty();
+  }
+
+  @Test
+  void aWalletPaymentAuthorizedOverAnExpiredHoldIsReported() throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", "100.00");
+    UUID payment =
+        id(createPayment(key(), walletPayment(f.merchantId(), "10.00", f.wallet(), "MANUAL")));
+
+    tamper(
+        List.of(
+            "holds holds_lifecycle",
+            "holds holds_consistent_with_transactions",
+            "holds holds_managed_consistent_with_payment"),
+        "UPDATE ledger.holds SET state = 'EXPIRED', closed_at = now(),"
+            + " closed_by_api_key_id = '00000000-0000-0000-0000-000000000000'"
+            + " WHERE id = (SELECT hold_id FROM ledger.payment_intents WHERE id = ?)",
+        payment);
+
+    assertReported(
+        f, "INV-25", "wallet_payment_state_matches_hold", "HOLD_STATE_MISMATCH", payment);
+  }
+
+  @Test
+  void callbacksNeedingReviewAreWarningsNotViolations() throws Exception {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID payment = capturedCard(f);
+    UUID conflict = callbackRow("now()");
+    UUID unmatched = callbackRow("now()");
+    UUID pending = callbackRow("now()");
+    try (Connection owner = connectAsOwner()) {
+      update(
+          owner,
+          "UPDATE ledger.processor_callbacks SET status = 'CONFLICT', processed_at = now(),"
+              + " payment_id = ? WHERE id = ?",
+          payment,
+          conflict);
+      update(
+          owner,
+          "UPDATE ledger.processor_callbacks SET status = 'UNMATCHED', processed_at = now()"
+              + " WHERE id = ?",
+          unmatched);
+    }
+    Thread.sleep(2_100);
+
+    VerificationRun run = verify(f);
+
+    assertThat(run.violations()).isEmpty();
+    assertThat(run.warnings())
+        .filteredOn(w -> w.check().equals("callback_needs_review"))
+        .extracting(w -> w.detail().get("callbackId") + ":" + w.detail().get("reason"))
+        .containsExactlyInAnyOrder(
+            conflict + ":CONFLICT", unmatched + ":UNMATCHED", pending + ":PENDING");
+  }
+
+  @Test
+  void aFailedAuthorizationWithAnUnconfirmedFenceIsAWarning() throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID payment =
+        id(createPayment(key(), cardPayment(f.merchantId(), "5.00", "tok_visa_ok", "MANUAL")));
+
+    tamper(
+        PAYMENT_TRIGGERS,
+        "UPDATE ledger.payment_intents SET status = 'FAILED', fence_state = 'PENDING',"
+            + " failure_code = 'PROCESSOR_NO_RECORD',"
+            + " authorization_expires_at = NULL, updated_at = now() - interval '1 hour'"
+            + " WHERE id = ?",
+        payment);
+
+    VerificationRun run = verify(f);
+    assertThat(run.warnings())
+        .anySatisfy(w -> {
+          assertThat(w.check()).isEqualTo("fence_not_confirmed");
+          assertThat(w.detail()).containsEntry("paymentId", payment.toString());
+        });
+  }
+
+  private static UUID refundTransactionOf(UUID refundId) throws SQLException {
+    try (Connection owner = connectAsOwner();
+        PreparedStatement statement =
+            owner.prepareStatement(
+                "SELECT refund_transaction_id FROM ledger.payment_refunds WHERE id = ?")) {
+      statement.setObject(1, refundId);
+      try (var rs = statement.executeQuery()) {
+        assertThat(rs.next()).isTrue();
+        UUID transaction = rs.getObject(1, UUID.class);
+        assertThat(transaction).as("transaction of refund " + refundId).isNotNull();
+        return transaction;
+      }
+    }
+  }
+
+  private static UUID callbackRow(String receivedAt) throws SQLException {
+    UUID id = UUID.randomUUID();
+    try (Connection owner = connectAsOwner()) {
+      update(
+          owner,
+          "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
+              + " signature_verified, raw_body, status, received_at)"
+              + " VALUES (?, 'SIM-A', ?, true, '{}', 'PENDING', "
+              + receivedAt
+              + ")",
+          id,
+          "evt_" + id);
+    }
+    return id;
+  }
+
+  private void assertSubjectReported(
+      PaymentFixture f,
+      String invariant,
+      String check,
+      String reason,
+      String subjectType,
+      UUID subject) {
+    assertThat(verify(f).violations())
+        .anySatisfy(v -> {
+          assertThat(v.invariant()).isEqualTo(invariant);
+          assertThat(v.check()).isEqualTo(check);
+          assertThat(v.detail())
+              .containsEntry("reason", reason)
+              .containsEntry(subjectType, subject.toString());
         });
   }
 

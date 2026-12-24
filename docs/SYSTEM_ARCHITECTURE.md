@@ -953,7 +953,10 @@ transaction, so all checks see the same snapshot even while postings commit
 | Each captured card payment has a posted `PAYMENT_CAPTURE` transaction whose lines are exactly gross to the processor receivable, net to the merchant payable and fee to fee revenue | INV-17 |
 | No payment that is not captured records a capture or fee transaction; every payment transaction is recorded by a captured payment; no wallet hold exists for a payment that was never authorized; every authorized or captured card payment has a successful processor answer for that operation | INV-16 |
 | Every attempt went to the payment's processor; at most one request is pending per payment | INV-18 |
-| Each wallet payment agrees with its hold; a positive fee has its `PAYMENT_FEE` transaction moving exactly the fee | INV-19 |
+| Each wallet payment agrees with its hold (accounts, amount, the hold owned by payments); a positive fee has its `PAYMENT_FEE` transaction moving exactly the fee; no payment-owned hold exists without its payment | INV-19 |
+| Each wallet payment's status equals its hold's state: authorized with authorized, expired with expired, captured or refunded with captured, canceled with released | INV-25 |
+| Refunds that have not failed never exceed the captured amount; only captured payments have refunds; the payment status is the one derived from its succeeded refunds | INV-21 |
+| Each succeeded refund has exactly one posted `REFUND` transaction with the refund's lines (card: merchant payable to processor receivable; wallet: merchant payable to the wallet); every `REFUND` transaction is recorded by a succeeded refund | INV-22 |
 | Each `FX_CONVERSION` transaction has exactly one record and each record a conversion transaction; both FX position accounts exist; the four posted legs match the record; the unrounded amount is the exact product; target plus residual is the unrounded amount with a residual of at most 0.5; the target is its HALF_EVEN rounding (computed independently of the trigger) | INV-13 |
 
 Runs are recorded in `verification_runs` with counts, the isolation level used and up to 100
@@ -962,8 +965,13 @@ violations per check. The verifier raises `statement_timeout` for its own transa
 default. They run on demand through the API and on a schedule
 (`ledgerline.verification.schedule.*`, default every 5 minutes after a 1 minute delay). The gauge
 `ledger_invariant_violations{ledger}` holds the violation count of each ledger's latest run.
-Runs also record warnings, which break no invariant: payments in flight for longer than the
-recovery threshold (`payment_in_flight_overdue`).
+Runs also record warnings, which break no invariant but need attention: payments in flight for
+longer than the recovery threshold (`payment_in_flight_overdue`); processor callbacks needing
+review (`callback_needs_review`: contradicting callbacks kept as `CONFLICT`, unmatched callbacks
+whose retry window has passed, and callbacks still pending after
+`ledgerline.payments.verification.callback-pending-warning`, default 5 minutes); and failed
+authorizations whose fence is still unconfirmed after
+`ledgerline.payments.verification.fence-warning`, default 15 minutes (`fence_not_confirmed`).
 
 ## Metrics
 

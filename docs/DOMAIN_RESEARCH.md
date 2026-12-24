@@ -324,6 +324,20 @@ was sent. After it, an unknown authorization fails rather than being resent, so 
 already left is never authorized late; a capture or cancel is resent with the same key, which the
 processor applies at most once.
 
+### Authorization reversals and fencing
+
+Card networks let an acquirer cancel an authorization it no longer wants (an authorization
+reversal), which releases the cardholder's funds before the authorization would lapse. Ledgerline
+uses the same idea defensively. When an authorization is given up as failed while the processor
+might still act on it (no record after the settle window, a definite failure, or an unknown
+outcome resolved to failure), the service sends a cancel under the authorization's own key to the
+same processor. The processor records a tombstone for that key: an authorization arriving later
+under it is refused, and a cancel of a key it never saw succeeds without effect. The fence is an
+attempt of its own (operation `FENCE`) so it is retried like any other uncertain request; the
+payment stays `FAILED` throughout. Without the fence, a delayed authorization could be applied
+after Ledgerline had told the merchant the payment failed, leaving an orphan hold on the
+cardholder's funds until it expired ([ADR-0021](adr/0021-authorization-fencing.md)).
+
 If the service stops between sending and recording the answer, the attempt stays pending. A
 recovery job moves such payments to the matching unknown state once the request timeouts plus a
 margin have passed, and the resolver then asks the processor. The ledger effect is written only

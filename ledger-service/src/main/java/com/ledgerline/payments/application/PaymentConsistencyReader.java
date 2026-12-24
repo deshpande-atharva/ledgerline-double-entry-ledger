@@ -5,7 +5,9 @@ import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.domain.OverduePayment;
 import com.ledgerline.payments.persistence.PaymentConsistencyQueries;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,12 +22,47 @@ public class PaymentConsistencyReader {
   private final PaymentConsistencyQueries queries;
   private final PaymentSettings settings;
   private final Clock clock;
+  private final Duration callbackPendingWarning;
+  private final Duration fenceWarning;
 
   PaymentConsistencyReader(
-      PaymentConsistencyQueries queries, PaymentSettings settings, Clock clock) {
+      PaymentConsistencyQueries queries,
+      PaymentSettings settings,
+      Clock clock,
+      @Value("${ledgerline.payments.verification.callback-pending-warning:5m}")
+          Duration callbackPendingWarning,
+      @Value("${ledgerline.payments.verification.fence-warning:15m}") Duration fenceWarning) {
     this.queries = queries;
     this.settings = settings;
     this.clock = clock;
+    this.callbackPendingWarning = callbackPendingWarning;
+    this.fenceWarning = fenceWarning;
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> refundLimitIssues(LedgerId ledgerId, int limit) {
+    return queries.refundLimitIssues(ledgerId, limit);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> refundEffectIssues(LedgerId ledgerId, int limit) {
+    return queries.refundEffectIssues(ledgerId, limit);
+  }
+
+  /**
+   * Callbacks for review: contradicting a recorded outcome, unmatched after their retry window, or
+   * still pending after the warning threshold.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> callbackReviewItems(LedgerId ledgerId, int limit) {
+    return queries.callbackReviewItems(
+        ledgerId, clock.instant().minus(callbackPendingWarning), limit);
+  }
+
+  /** Failed card authorizations whose fence is still unconfirmed after the warning threshold. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> incompleteFences(LedgerId ledgerId, int limit) {
+    return queries.incompleteFences(ledgerId, clock.instant().minus(fenceWarning), limit);
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

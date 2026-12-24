@@ -51,6 +51,7 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
     registry.add("ledgerline.payments.callbacks.secrets[SIM-B]", () -> SIM_B_CALLBACK_SECRET);
     registry.add("ledgerline.payments.callbacks.retry-delay", () -> "200ms");
     registry.add("ledgerline.payments.callbacks.unmatched-window", () -> "1s");
+    registry.add("ledgerline.payments.verification.callback-pending-warning", () -> "2s");
   }
 
   @Autowired protected PaymentJobs jobs;

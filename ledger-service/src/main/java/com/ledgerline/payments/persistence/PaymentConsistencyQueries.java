@@ -127,10 +127,10 @@ public class PaymentConsistencyQueries {
   }
 
   /**
-   * Wallet payments whose hold does not match them (accounts, amount, an owner other than payments,
-   * or a state other than the payment's: AUTHORIZED with AUTHORIZED, EXPIRED with EXPIRED, captured
-   * with CAPTURED for the captured amount, CANCELED with RELEASED), or whose fee transaction does
-   * not move exactly the fee from the merchant payable to fee revenue.
+   * Wallet payments whose hold does not match them in accounts, amount or owner (HOLD_MISMATCH) or
+   * in state (HOLD_STATE_MISMATCH: AUTHORIZED with AUTHORIZED, EXPIRED with EXPIRED, captured with
+   * CAPTURED for the captured amount, CANCELED with RELEASED), or whose fee transaction does not
+   * move exactly the fee from the merchant payable to fee revenue.
    */
   public List<ConsistencyIssue> walletIssues(LedgerId ledgerId, int limit) {
     return issues(
@@ -139,13 +139,15 @@ public class PaymentConsistencyQueries {
             + "   WHEN p.hold_id IS NOT NULL AND (h.source_account_id <> p.wallet_account_id"
             + "     OR h.destination_account_id <> m.payable_account_id"
             + "     OR h.authorized_amount_minor <> p.amount_minor OR h.currency <> p.currency"
-            + "     OR h.managed_by IS DISTINCT FROM 'PAYMENTS'"
-            + "     OR NOT ((p.status = 'AUTHORIZED' AND h.state = 'AUTHORIZED')"
+            + "     OR h.managed_by IS DISTINCT FROM 'PAYMENTS')"
+            + "     THEN 'HOLD_MISMATCH'"
+            + "   WHEN p.hold_id IS NOT NULL"
+            + "     AND NOT ((p.status = 'AUTHORIZED' AND h.state = 'AUTHORIZED')"
             + "       OR (p.status = 'EXPIRED' AND h.state = 'EXPIRED')"
             + "       OR (p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED') AND h.state = 'CAPTURED'"
             + "         AND h.captured_amount_minor = p.captured_amount_minor)"
-            + "       OR (p.status = 'CANCELED' AND h.state = 'RELEASED')))"
-            + "     THEN 'HOLD_MISMATCH'"
+            + "       OR (p.status = 'CANCELED' AND h.state = 'RELEASED'))"
+            + "     THEN 'HOLD_STATE_MISMATCH'"
             + "   WHEN p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
             + "     AND (p.fee_minor > 0) <> (p.fee_transaction_id IS NOT NULL)"
             + "     THEN 'FEE_TRANSACTION_MISSING'"
@@ -206,6 +208,158 @@ public class PaymentConsistencyQueries {
                 rs.getString("id"),
                 rs.getString("status"),
                 PaymentRepository.instant(rs, "updated_at")))
+        .list();
+  }
+
+  /**
+   * Refund limits and derived statuses: refunds that have not failed exceeding the captured amount,
+   * refunds of a payment never captured, and a captured payment whose status is not the one its
+   * succeeded refunds lead to (CAPTURED, PARTIALLY_REFUNDED or REFUNDED).
+   */
+  public List<ConsistencyIssue> refundLimitIssues(LedgerId ledgerId, int limit) {
+    return subjectIssues(
+        "SELECT subject_type, subject_id, reason FROM ("
+            + " SELECT 'paymentId' AS subject_type, p.id AS subject_id,"
+            + "   'REFUNDS_EXCEED_CAPTURED' AS reason"
+            + " FROM ledger.payment_intents p JOIN ledger.payment_refunds r ON r.payment_id = p.id"
+            + " WHERE p.ledger_id = :ledgerId"
+            + "   AND p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
+            + " GROUP BY p.id, p.captured_amount_minor"
+            + " HAVING coalesce(sum(r.amount_minor) FILTER (WHERE r.status <> 'FAILED'), 0)"
+            + "   > p.captured_amount_minor"
+            + " UNION ALL"
+            + " SELECT 'paymentId', p.id, 'REFUND_OF_UNCAPTURED_PAYMENT'"
+            + " FROM ledger.payment_intents p"
+            + " WHERE p.ledger_id = :ledgerId"
+            + "   AND p.status NOT IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
+            + "   AND EXISTS (SELECT 1 FROM ledger.payment_refunds r WHERE r.payment_id = p.id)"
+            + " UNION ALL"
+            + " SELECT 'paymentId', p.id, 'STATUS_NOT_DERIVED_FROM_REFUNDS'"
+            + " FROM ledger.payment_intents p"
+            + " CROSS JOIN LATERAL ("
+            + "   SELECT coalesce(sum(r.amount_minor) FILTER (WHERE r.status = 'SUCCEEDED'), 0)"
+            + "     AS refunded"
+            + "   FROM ledger.payment_refunds r WHERE r.payment_id = p.id) s"
+            + " WHERE p.ledger_id = :ledgerId"
+            + "   AND p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
+            + "   AND p.status <> CASE WHEN s.refunded = 0 THEN 'CAPTURED'"
+            + "     WHEN s.refunded < p.captured_amount_minor THEN 'PARTIALLY_REFUNDED'"
+            + "     ELSE 'REFUNDED' END"
+            + ") x ORDER BY subject_id LIMIT :limit",
+        ledgerId,
+        limit);
+  }
+
+  /**
+   * Refund ledger effects without confirmation: a succeeded refund whose transaction is missing,
+   * not a POSTED REFUND, or does not move exactly the refund amount from the merchant payable to
+   * the processor receivable (card) or the customer's wallet (wallet); a refund that has not
+   * succeeded but records a transaction; and a REFUND transaction no succeeded refund records.
+   */
+  public List<ConsistencyIssue> refundEffectIssues(LedgerId ledgerId, int limit) {
+    return subjectIssues(
+        "SELECT subject_type, subject_id, reason FROM ("
+            + " SELECT 'refundId' AS subject_type, r.id AS subject_id,"
+            + "   'REFUND_POSTING_MISMATCH' AS reason"
+            + " FROM ledger.payment_refunds r"
+            + " JOIN ledger.payment_intents p ON p.id = r.payment_id"
+            + " JOIN ledger.merchants m ON m.id = p.merchant_id"
+            + " LEFT JOIN ledger.processors pr ON pr.id = p.processor_id"
+            + " LEFT JOIN ledger.ledger_transactions t ON t.id = r.refund_transaction_id"
+            + " LEFT JOIN LATERAL ("
+            + "   SELECT count(*) AS total,"
+            + "     count(*) FILTER (WHERE e.status = 'POSTED' AND e.direction = 'DEBIT'"
+            + "       AND e.account_id = m.payable_account_id AND e.currency = p.currency"
+            + "       AND e.amount_minor = r.amount_minor) AS debit,"
+            + "     count(*) FILTER (WHERE e.status = 'POSTED' AND e.direction = 'CREDIT'"
+            + "       AND e.account_id = CASE WHEN p.method = 'CARD' THEN pr.receivable_account_id"
+            + "         ELSE p.wallet_account_id END"
+            + "       AND e.currency = p.currency AND e.amount_minor = r.amount_minor) AS credit"
+            + "   FROM ledger.entries e WHERE e.transaction_id = t.id) l ON true"
+            + " WHERE p.ledger_id = :ledgerId AND r.status = 'SUCCEEDED'"
+            + "   AND (t.id IS NULL OR t.status <> 'POSTED' OR t.kind <> 'REFUND'"
+            + "     OR l.total <> 2 OR l.debit <> 1 OR l.credit <> 1)"
+            + " UNION ALL"
+            + " SELECT 'refundId', r.id, 'EFFECT_WITHOUT_CONFIRMED_REFUND'"
+            + " FROM ledger.payment_refunds r JOIN ledger.payment_intents p ON p.id = r.payment_id"
+            + " WHERE p.ledger_id = :ledgerId AND r.status <> 'SUCCEEDED'"
+            + "   AND r.refund_transaction_id IS NOT NULL"
+            + " UNION ALL"
+            + " SELECT 'transactionId', t.id, 'UNRECORDED_REFUND_TRANSACTION'"
+            + " FROM ledger.ledger_transactions t"
+            + " WHERE t.ledger_id = :ledgerId AND t.kind = 'REFUND'"
+            + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_refunds r"
+            + "     WHERE r.refund_transaction_id = t.id AND r.status = 'SUCCEEDED')"
+            + ") x ORDER BY subject_id LIMIT :limit",
+        ledgerId,
+        limit);
+  }
+
+  /**
+   * Stored processor callbacks that need an operator: callbacks that contradict a recorded outcome,
+   * callbacks that matched no request within their retry window, and callbacks whose processing has
+   * been failing since before {@code pendingBefore}. A callback that matched a payment belongs to
+   * that payment's ledger; one that matched nothing names only its processor code, and is
+   * attributed to each ledger with a processor of that code created before the callback arrived.
+   */
+  public List<ConsistencyIssue> callbackReviewItems(
+      LedgerId ledgerId, Instant pendingBefore, int limit) {
+    return jdbc.sql(
+            "SELECT c.id, c.status, c.processor_code, c.received_at FROM"
+                + " ledger.processor_callbacks c"
+                + " LEFT JOIN ledger.payment_intents p ON p.id = c.payment_id"
+                + " WHERE (c.status = 'CONFLICT'"
+                + "     OR (c.status = 'UNMATCHED' AND c.next_retry_at IS NULL)"
+                + "     OR (c.status = 'PENDING' AND c.received_at < :pendingBefore))"
+                + "   AND (p.ledger_id = :ledgerId"
+                + "     OR (c.payment_id IS NULL AND EXISTS (SELECT 1 FROM ledger.processors pr"
+                + "       WHERE pr.ledger_id = :ledgerId AND pr.code = c.processor_code"
+                + "         AND pr.created_at <= c.received_at)))"
+                + " ORDER BY c.received_at, c.id LIMIT :limit")
+        .param("ledgerId", ledgerId.value())
+        .param("pendingBefore", PaymentRepository.sql(pendingBefore))
+        .param("limit", limit)
+        .query((rs, n) ->
+            new ConsistencyIssue(
+                rs.getString("status"),
+                Map.of(
+                    "callbackId", rs.getString("id"),
+                    "processorCode", rs.getString("processor_code"),
+                    "receivedAt", PaymentRepository.instant(rs, "received_at").toString())))
+        .list();
+  }
+
+  /**
+   * Failed card authorizations whose fence (a cancel under the authorization key) is still not
+   * confirmed since before {@code before}: a late copy of the authorization could still be applied
+   * at the processor.
+   */
+  public List<ConsistencyIssue> incompleteFences(LedgerId ledgerId, Instant before, int limit) {
+    return jdbc.sql(
+            "SELECT p.id, p.updated_at FROM ledger.payment_intents p"
+                + " WHERE p.ledger_id = :ledgerId AND p.status = 'FAILED'"
+                + "   AND p.fence_state = 'PENDING' AND p.updated_at < :before"
+                + " ORDER BY p.updated_at, p.id LIMIT :limit")
+        .param("ledgerId", ledgerId.value())
+        .param("before", PaymentRepository.sql(before))
+        .param("limit", limit)
+        .query((rs, n) ->
+            new ConsistencyIssue(
+                "FENCE_NOT_CONFIRMED",
+                Map.of(
+                    "paymentId", rs.getString("id"),
+                    "since", PaymentRepository.instant(rs, "updated_at").toString())))
+        .list();
+  }
+
+  private List<ConsistencyIssue> subjectIssues(String sql, LedgerId ledgerId, int limit) {
+    return jdbc.sql(sql)
+        .param("ledgerId", ledgerId.value())
+        .param("limit", limit)
+        .query((rs, n) ->
+            new ConsistencyIssue(
+                rs.getString("reason"),
+                Map.of(rs.getString("subject_type"), rs.getString("subject_id"))))
         .list();
   }
 

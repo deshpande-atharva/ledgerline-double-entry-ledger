@@ -41,7 +41,7 @@ have connect and read timeouts.
 | Layer | Purpose | Tools | Status |
 |---|---|---|---|
 | Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, FX arithmetic and rate parsing, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format; payment transition table (compared with the database's), fees, payment rules, outcome classification |
-| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree; FX results against a fraction reference and against the database check; random payment operation sequences with injected processor outcomes against a naive model of statuses and ledger effects |
+| Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree; FX results against a fraction reference and against the database check; random payment operation sequences with injected processor outcomes against a naive model of statuses and ledger effects; interleavings of operations, refunds, inquiries and duplicated, reordered or contradicting callbacks against a naive model |
 | Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test, real HTTP with `RestClient` | Ledger schema, triggers, privileges, services; every `/v1` endpoint, validation and error codes; authentication, scopes and ledger restriction; idempotency; retry; verifier; OpenAPI drift; payment flows against simulated processors, every simulator fault mode, uncertain-outcome resolution, crash recovery, routing, balance rebuild |
 | Contract | The processor adapter's mapping of every HTTP response class, timeout and connection failure to an outcome class. | WireMock | `HttpProcessorClientContractTest` |
 | Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; payments layering, adapter isolation and no dependency of the ledger on payments; integration-test conventions |
@@ -103,6 +103,14 @@ violations as the runtime role and checks their translation, counter and log lin
   Java's amounts; a raw-SQL conversion with Java's amounts commits while either neighbouring
   target is rejected by the database (`LL084` or `LL085`). An example checks that HALF_UP rounding
   of a tie is rejected.
+- `PaymentModelProperties` (unit, 1,000 tries): random authorize, capture, cancel and resolution
+  steps with injected processor outcomes; statuses and ledger effects must equal a naive model.
+- `PaymentInterleavingProperties` (unit, 1,000 tries): random interleavings of card payment
+  operations, refunds, inquiries and processor callbacks, where callbacks report any operation
+  ever sent, in any order, any number of times and sometimes contradicting it. Statuses, ledger
+  effects and the counts of no-op and conflicting callbacks must equal a naive model; a callback
+  that is a no-op or a conflict must change nothing; a captured payment never leaves the captured
+  states and the refunded total never decreases or exceeds the capture.
 
 jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
 
