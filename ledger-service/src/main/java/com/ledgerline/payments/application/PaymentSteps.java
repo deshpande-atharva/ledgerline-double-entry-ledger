@@ -106,6 +106,7 @@ public class PaymentSteps {
   private final PaymentMetrics metrics;
   private final Clock clock;
   private final TransactionTemplate savepoint;
+  private final PaymentTimeline timeline;
 
   PaymentSteps(
       PaymentRepository payments,
@@ -117,7 +118,9 @@ public class PaymentSteps {
       PaymentSettings settings,
       PaymentMetrics metrics,
       Clock clock,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      PaymentTimeline timeline) {
+    this.timeline = timeline;
     this.payments = payments;
     this.refunds = refunds;
     this.parties = parties;
@@ -177,8 +180,7 @@ public class PaymentSteps {
             .build();
     payments.insert(created);
     Payment payment = payments.find(id).orElseThrow();
-    payments.appendEvent(
-        payment, null, PaymentStatus.CREATED, "CREATED", null, request.principal());
+    timeline.record(payment, null, PaymentStatus.CREATED, "CREATED", null, request.principal());
     return command.method() == PaymentMethod.CARD
         ? startCardAuthorization(payment, request.principal())
         : authorizeWallet(payment, merchant, request.principal());
@@ -265,7 +267,7 @@ public class PaymentSteps {
           payment.withNextResolutionAt(retryAt(payments.attempts(payment.id()))));
     }
     Payment saved = payments.update(payment.withFenceState(state).withNextResolutionAt(null));
-    payments.appendEvent(
+    timeline.record(
         saved,
         payment.status(),
         saved.status(),
@@ -514,10 +516,11 @@ public class PaymentSteps {
                 : refund.withStatus(RefundStatus.UNKNOWN, now))
             .withNextResolutionAt(now);
     refunds.update(unknown);
-    payments.appendEvent(
+    timeline.recordRefund(
         payment,
         payment.status(),
         payment.status(),
+        unknown,
         "REFUND_RECOVERED",
         attempt.id(),
         HoldService.SYSTEM_PRINCIPAL);
@@ -803,7 +806,7 @@ public class PaymentSteps {
 
   private void record(
       Payment before, Payment after, String cause, AttemptId attempt, PrincipalId principal) {
-    payments.appendEvent(after, before.status(), after.status(), cause, attempt, principal);
+    timeline.record(after, before.status(), after.status(), cause, attempt, principal);
     metrics.status(after.method(), after.status());
   }
 

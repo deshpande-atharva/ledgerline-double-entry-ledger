@@ -136,6 +136,10 @@ class VerificationIT extends SpringIntegrationTest {
       execute(
           owner,
           "ALTER TABLE ledger.ledger_transactions DISABLE TRIGGER ledger_transactions_has_entries");
+      execute(
+          owner,
+          "ALTER TABLE ledger.ledger_transactions"
+              + " DISABLE TRIGGER ledger_transactions_outbox_complete");
       try (PreparedStatement insert =
           owner.prepareStatement(
               "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, effective_at,"
@@ -149,6 +153,10 @@ class VerificationIT extends SpringIntegrationTest {
       execute(
           owner,
           "ALTER TABLE ledger.ledger_transactions ENABLE TRIGGER ledger_transactions_has_entries");
+      execute(
+          owner,
+          "ALTER TABLE ledger.ledger_transactions"
+              + " ENABLE TRIGGER ledger_transactions_outbox_complete");
       owner.commit();
     }
 

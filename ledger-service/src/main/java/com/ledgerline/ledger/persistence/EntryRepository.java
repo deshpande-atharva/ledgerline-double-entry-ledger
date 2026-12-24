@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -31,26 +32,30 @@ public class EntryRepository {
     this.batch = batch;
   }
 
-  public void insertAll(
+  /** Inserts the entries in order and returns their ids in the same order. */
+  public List<UUID> insertAll(
       TransactionId transactionId,
       LedgerId ledgerId,
       Instant effectiveAt,
       EntryStatus status,
       List<PostingPlan.PlannedEntry> entries) {
+    List<UUID> ids = entries.stream().map(e -> UUID.randomUUID()).toList();
     SqlParameterSource[] params =
-        entries.stream()
-            .map(e ->
-                new MapSqlParameterSource()
-                    .addValue("id", UUID.randomUUID())
-                    .addValue("transactionId", transactionId.value())
-                    .addValue("ledgerId", ledgerId.value())
-                    .addValue("accountId", e.line().accountId().value())
-                    .addValue("currency", e.line().amount().currency().value())
-                    .addValue("direction", e.line().direction().name())
-                    .addValue("amount", e.line().amount().amountMinor())
-                    .addValue("status", status.name())
-                    .addValue("effectiveAt", SqlTime.toSql(effectiveAt))
-                    .addValue("accountVersion", e.accountVersion()))
+        IntStream.range(0, entries.size())
+            .mapToObj(i -> {
+              PostingPlan.PlannedEntry e = entries.get(i);
+              return new MapSqlParameterSource()
+                  .addValue("id", ids.get(i))
+                  .addValue("transactionId", transactionId.value())
+                  .addValue("ledgerId", ledgerId.value())
+                  .addValue("accountId", e.line().accountId().value())
+                  .addValue("currency", e.line().amount().currency().value())
+                  .addValue("direction", e.line().direction().name())
+                  .addValue("amount", e.line().amount().amountMinor())
+                  .addValue("status", status.name())
+                  .addValue("effectiveAt", SqlTime.toSql(effectiveAt))
+                  .addValue("accountVersion", e.accountVersion());
+            })
             .toArray(SqlParameterSource[]::new);
     batch.batchUpdate(
         "INSERT INTO ledger.entries (id, transaction_id, ledger_id, account_id, currency,"
@@ -58,6 +63,7 @@ public class EntryRepository {
             + " VALUES (:id, :transactionId, :ledgerId, :accountId, :currency, :direction,"
             + " :amount, :status, :effectiveAt, :accountVersion)",
         params);
+    return ids;
   }
 
   /**

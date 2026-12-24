@@ -544,6 +544,9 @@ class LedgerLifecycleDatabaseIT extends PostgresTestSupport {
               + " closed_by_api_key_id = ? WHERE id = ?",
           SYSTEM_PRINCIPAL,
           period);
+      UUID ledger =
+          sql.queryUuid("SELECT ledger_id FROM ledger.accounting_periods WHERE id = ?", period);
+      sql.publish("accounting_periods", period, period, ledger);
     }
   }
 

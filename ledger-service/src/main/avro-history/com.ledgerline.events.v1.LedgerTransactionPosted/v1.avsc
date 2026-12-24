@@ -1,0 +1,189 @@
+{
+  "type" : "record",
+  "name" : "LedgerTransactionPosted",
+  "namespace" : "com.ledgerline.events.v1",
+  "doc" : "A transaction was posted to the ledger. Its entries balance per currency.",
+  "fields" : [ {
+    "name" : "envelope",
+    "type" : {
+      "type" : "record",
+      "name" : "EventEnvelope",
+      "doc" : "Metadata carried by every Ledgerline event.",
+      "fields" : [ {
+        "name" : "event_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        },
+        "doc" : "Unique id of the event; consumers deduplicate by it."
+      }, {
+        "name" : "event_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "schema_version",
+        "type" : "int"
+      }, {
+        "name" : "occurred_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the business fact happened."
+      }, {
+        "name" : "recorded_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the event was written to the outbox."
+      }, {
+        "name" : "aggregate_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_version",
+        "type" : "long",
+        "doc" : "Starts at 1 and increases by 1 per event of the aggregate, without gaps."
+      }, {
+        "name" : "ledger_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "correlation_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "producer",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      } ]
+    }
+  }, {
+    "name" : "transaction_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "ledger_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "kind",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "effective_at",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-micros"
+    }
+  }, {
+    "name" : "booking_seq",
+    "type" : "long"
+  }, {
+    "name" : "description",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "external_reference",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "reverses_transaction_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "adjusts_transaction_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "reason",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "created_by",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    },
+    "doc" : "Id of the API key that posted the transaction."
+  }, {
+    "name" : "entries",
+    "type" : {
+      "type" : "array",
+      "items" : {
+        "type" : "record",
+        "name" : "PostedEntry",
+        "fields" : [ {
+          "name" : "entry_id",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "account_id",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "account_version",
+          "type" : "long"
+        }, {
+          "name" : "direction",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          },
+          "doc" : "DEBIT or CREDIT."
+        }, {
+          "name" : "amount_minor",
+          "type" : "long"
+        }, {
+          "name" : "currency",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        } ]
+      }
+    }
+  } ]
+}

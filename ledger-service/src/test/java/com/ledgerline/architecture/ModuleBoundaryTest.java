@@ -275,6 +275,37 @@ class ModuleBoundaryTest {
   }
 
   @Test
+  void onlyLedgerAndPaymentServicesWriteTheOutbox() {
+    classes()
+        .that()
+        .haveFullyQualifiedName("com.ledgerline.outbox.OutboxWriter")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.outbox..",
+            "com.ledgerline.ledger.application..",
+            "com.ledgerline.payments.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void outboxDependsOnNoFeatureModule() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.outbox..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger..",
+            "com.ledgerline.payments..",
+            "com.ledgerline.consumer..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.api..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
   void topLevelModulesAreFreeOfCycles() {
     slices().matching("com.ledgerline.(*)..").should().beFreeOfCycles().check(CLASSES);
   }

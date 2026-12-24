@@ -68,6 +68,15 @@ class FxDatabaseIT extends PostgresTestSupport {
   }
 
   @Test
+  void aConversionWithoutItsEventFailsAtCommit() throws SQLException {
+    UUID txn = legs("POSTED", eurPosition, 1_000, 1_084);
+    sql.update(
+        insertSql(), recordParams(txn, eurWallet, "EUR", 1_000, 1_084, "1.0845", "1084.5", "0.5"));
+
+    assertCommitFails("LL123", "fx_conversions row");
+  }
+
+  @Test
   void halfEvenTieRoundsDownToTheEvenNeighbour() throws SQLException {
     UUID txn = legs("POSTED", eurPosition, 1_000, 1_084);
     record(txn, eurWallet, "EUR", 1_000, 1_084, "1.0845", "1084.5", "0.5");
@@ -340,6 +349,7 @@ class FxDatabaseIT extends PostgresTestSupport {
         recordParams(
             txn, target, targetCurrency, sourceMinor, targetMinor, rate, unrounded, residual);
     sql.update(insertSql(), params);
+    sql.publish("fx_conversions", (UUID) params[0], (UUID) params[0], (UUID) params[1]);
     return (UUID) params[0];
   }
 

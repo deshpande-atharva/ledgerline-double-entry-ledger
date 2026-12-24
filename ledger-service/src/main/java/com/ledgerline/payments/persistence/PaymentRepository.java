@@ -235,20 +235,24 @@ public class PaymentRepository {
         .single();
   }
 
+  public record RecordedEvent(UUID id, int seq, Instant recordedAt) {}
+
   /** Appends the next event of a payment's timeline; call with the payment row locked. */
-  public void appendEvent(
+  public RecordedEvent appendEvent(
       Payment payment,
       PaymentStatus from,
       PaymentStatus to,
       String cause,
       AttemptId attempt,
       PrincipalId principal) {
-    jdbc.sql(
+    UUID id = UUID.randomUUID();
+    return jdbc.sql(
             "INSERT INTO ledger.payment_events (id, payment_id, ledger_id, seq, from_status,"
                 + " to_status, cause, attempt_id, principal_api_key_id)"
                 + " SELECT :id, :paymentId, :ledgerId, coalesce(max(seq), 0) + 1, :from, :to, :cause,"
-                + " :attemptId, :principal FROM ledger.payment_events WHERE payment_id = :paymentId")
-        .param("id", UUID.randomUUID())
+                + " :attemptId, :principal FROM ledger.payment_events WHERE payment_id = :paymentId"
+                + " RETURNING seq, recorded_at")
+        .param("id", id)
         .param("paymentId", payment.id().value())
         .param("ledgerId", payment.ledgerId().value())
         .param("from", from == null ? null : from.name())
@@ -256,7 +260,8 @@ public class PaymentRepository {
         .param("cause", cause)
         .param("attemptId", attempt == null ? null : attempt.value())
         .param("principal", principal.value())
-        .update();
+        .query((rs, n) -> new RecordedEvent(id, rs.getInt("seq"), instant(rs, "recorded_at")))
+        .single();
   }
 
   public List<PaymentEvent> events(PaymentId paymentId) {

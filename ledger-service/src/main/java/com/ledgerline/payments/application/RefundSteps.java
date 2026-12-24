@@ -77,6 +77,7 @@ public class RefundSteps {
   private final PaymentMetrics metrics;
   private final DatabaseRejections rejections;
   private final Clock clock;
+  private final PaymentTimeline timeline;
 
   RefundSteps(
       PaymentRepository payments,
@@ -88,7 +89,9 @@ public class RefundSteps {
       PaymentSettings settings,
       PaymentMetrics metrics,
       DatabaseRejections rejections,
-      Clock clock) {
+      Clock clock,
+      PaymentTimeline timeline) {
+    this.timeline = timeline;
     this.payments = payments;
     this.refunds = refunds;
     this.parties = parties;
@@ -178,10 +181,11 @@ public class RefundSteps {
             Optional.empty(),
             Optional.of(id));
     payments.insertAttempt(attempt);
-    payments.appendEvent(
+    timeline.recordRefund(
         payment,
         payment.status(),
         payment.status(),
+        refund,
         "REFUND_SENT",
         attempt.id(),
         request.principal());
@@ -363,8 +367,8 @@ public class RefundSteps {
       case FAILED -> {
         Refund failed = refund.withStatus(RefundStatus.FAILED, now());
         refunds.update(failed);
-        payments.appendEvent(
-            payment, payment.status(), payment.status(), cause, attempt.id(), principal);
+        timeline.recordRefund(
+            payment, payment.status(), payment.status(), failed, cause, attempt.id(), principal);
         metrics.refund(payment.method(), RefundStatus.FAILED);
         yield failed;
       }
@@ -377,8 +381,8 @@ public class RefundSteps {
                 .withNextResolutionAt(retryAt(own));
         refunds.update(unknown);
         if (refund.status() != RefundStatus.UNKNOWN) {
-          payments.appendEvent(
-              payment, payment.status(), payment.status(), cause, attempt.id(), principal);
+          timeline.recordRefund(
+              payment, payment.status(), payment.status(), unknown, cause, attempt.id(), principal);
           metrics.refund(payment.method(), RefundStatus.UNKNOWN);
         }
         yield unknown;
@@ -415,7 +419,7 @@ public class RefundSteps {
             payment.capturedAmountMinor().orElseThrow(),
             PaymentRules.refunded(refunds.forPayment(payment.id())));
     Payment saved = next == payment.status() ? payment : payments.update(payment.withStatus(next));
-    payments.appendEvent(saved, payment.status(), next, cause, attempt, principal);
+    timeline.recordRefund(saved, payment.status(), next, done, cause, attempt, principal);
     if (next != payment.status()) {
       metrics.status(saved.method(), next);
     }

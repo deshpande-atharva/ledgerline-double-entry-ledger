@@ -1,5 +1,6 @@
 package com.ledgerline.ledger;
 
+import com.ledgerline.OutboxFixture;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -85,6 +86,7 @@ final class RawLedgerSql {
         status,
         EFFECTIVE,
         SYSTEM_PRINCIPAL);
+    publishIfPosted(id, ledgerId, status);
     return id;
   }
 
@@ -103,7 +105,21 @@ final class RawLedgerSql {
         reverses,
         effectiveAt,
         SYSTEM_PRINCIPAL);
+    publishIfPosted(id, ledgerId, status);
     return id;
+  }
+
+  void publish(String sourceTable, UUID sourceId, UUID aggregateId, UUID ledgerId)
+      throws SQLException {
+    OutboxFixture.insert(connection, sourceTable, sourceId, aggregateId, ledgerId);
+  }
+
+  private void publishIfPosted(UUID transactionId, UUID ledgerId, String status)
+      throws SQLException {
+    if (status.equals("POSTED")) {
+      OutboxFixture.insert(
+          connection, "ledger_transactions", transactionId, transactionId, ledgerId);
+    }
   }
 
   UUID entry(
@@ -163,6 +179,18 @@ final class RawLedgerSql {
         statement.setObject(i + 1, params[i]);
       }
       return statement.executeUpdate();
+    }
+  }
+
+  UUID queryUuid(String sql, Object... params) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        statement.setObject(i + 1, params[i]);
+      }
+      try (var rs = statement.executeQuery()) {
+        rs.next();
+        return rs.getObject(1, UUID.class);
+      }
     }
   }
 

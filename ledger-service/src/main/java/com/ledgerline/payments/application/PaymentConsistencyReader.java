@@ -2,7 +2,9 @@ package com.ledgerline.payments.application;
 
 import com.ledgerline.ledger.domain.ConsistencyIssue;
 import com.ledgerline.ledger.domain.LedgerId;
+import com.ledgerline.payments.domain.MerchantId;
 import com.ledgerline.payments.domain.OverduePayment;
+import com.ledgerline.payments.domain.PaymentSnapshot;
 import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.payments.persistence.PaymentConsistencyQueries;
 import java.time.Clock;
@@ -10,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -41,6 +44,15 @@ public class PaymentConsistencyReader {
     this.clock = clock;
     this.callbackPendingWarning = callbackPendingWarning;
     this.fenceWarning = fenceWarning;
+  }
+
+  /**
+   * Status and amounts of every payment, or of one merchant's payments, for comparison with read
+   * models built from events. Joins the caller's transaction.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<PaymentSnapshot> snapshots(Optional<MerchantId> merchantId) {
+    return queries.snapshots(merchantId.map(MerchantId::value));
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

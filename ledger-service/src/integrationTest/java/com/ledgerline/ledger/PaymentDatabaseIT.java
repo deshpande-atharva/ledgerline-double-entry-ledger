@@ -501,6 +501,21 @@ class PaymentDatabaseIT extends PostgresTestSupport {
   }
 
   @Test
+  void aPaymentEventWithoutItsOutboxEventFailsAtCommit() throws SQLException {
+    UUID payment = cardPayment(1_000);
+    connection.commit();
+    sql.update(
+        "INSERT INTO ledger.payment_events (id, payment_id, ledger_id, seq, from_status,"
+            + " to_status, cause, principal_api_key_id)"
+            + " VALUES (?, ?, ?, 1, NULL, 'CREATED', 'CREATED', ?)",
+        UUID.randomUUID(),
+        payment,
+        ledger,
+        SYSTEM_PRINCIPAL);
+    assertSqlState(connection::commit, "LL123", "has no outbox event");
+  }
+
+  @Test
   void eventsAreAppendOnly() throws SQLException {
     UUID payment = cardPayment(1_000);
     UUID event = UUID.randomUUID();
@@ -512,6 +527,7 @@ class PaymentDatabaseIT extends PostgresTestSupport {
         payment,
         ledger,
         SYSTEM_PRINCIPAL);
+    sql.publish("payment_events", event, payment, ledger);
     connection.commit();
 
     assertSqlState(

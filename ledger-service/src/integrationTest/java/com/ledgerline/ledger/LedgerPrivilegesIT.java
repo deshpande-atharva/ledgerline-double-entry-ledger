@@ -45,6 +45,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("accounting_periods", List.of("INSERT", "SELECT")),
                 Map.entry("accounts", List.of("INSERT", "SELECT")),
                 Map.entry("balance_rebuilds", List.of("INSERT", "SELECT")),
+                Map.entry("outbox_events", List.of("INSERT", "SELECT")),
                 Map.entry("api_keys", List.of("INSERT", "SELECT")),
                 Map.entry("currencies", List.of("SELECT")),
                 Map.entry("entries", List.of("INSERT", "SELECT")),
@@ -83,69 +84,78 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
 
     assertThat(updatable)
         .containsExactlyInAnyOrderEntriesOf(
-            Map.of(
-                "accounting_periods",
-                List.of("closed_at", "closed_by_api_key_id", "status"),
-                "payment_attempts",
-                List.of("completed_at", "error_class", "http_status", "latency_ms", "outcome"),
-                "payment_intents",
-                List.of(
-                    "authorization_expires_at",
-                    "capture_transaction_id",
-                    "captured_amount_minor",
-                    "failure_code",
-                    "fee_account_id",
-                    "fee_minor",
-                    "fee_transaction_id",
-                    "fence_state",
-                    "hold_id",
-                    "next_resolution_at",
-                    "processor_id",
-                    "processor_reference",
-                    "status",
-                    "updated_at",
-                    "version"),
-                "holds",
-                List.of(
-                    "capture_transaction_id",
-                    "captured_amount_minor",
-                    "closed_at",
-                    "closed_by_api_key_id",
-                    "state"),
-                "account_balances",
-                List.of(
-                    "pending_credits",
-                    "pending_debits",
-                    "posted_credits",
-                    "posted_debits",
-                    "updated_at",
-                    "version"),
-                "processor_callbacks",
-                List.of(
-                    "attempt_id",
-                    "next_retry_at",
-                    "note",
-                    "payment_id",
-                    "processed_at",
-                    "processing_attempts",
-                    "processor_id",
-                    "status"),
-                "payment_refunds",
-                List.of(
-                    "completed_at",
-                    "next_resolution_at",
-                    "refund_transaction_id",
-                    "status",
-                    "updated_at"),
-                "idempotency_keys",
-                List.of(
-                    "completed_at",
-                    "resource_id",
-                    "resource_type",
-                    "response_body",
-                    "response_location",
-                    "response_status",
-                    "transaction_id")));
+            Map.ofEntries(
+                Map.entry(
+                    "accounting_periods", List.of("closed_at", "closed_by_api_key_id", "status")),
+                Map.entry(
+                    "outbox_events", List.of("last_error", "publish_attempts", "published_at")),
+                Map.entry(
+                    "payment_attempts",
+                    List.of("completed_at", "error_class", "http_status", "latency_ms", "outcome")),
+                Map.entry(
+                    "payment_intents",
+                    List.of(
+                        "authorization_expires_at",
+                        "capture_transaction_id",
+                        "captured_amount_minor",
+                        "failure_code",
+                        "fee_account_id",
+                        "fee_minor",
+                        "fee_transaction_id",
+                        "fence_state",
+                        "hold_id",
+                        "next_resolution_at",
+                        "processor_id",
+                        "processor_reference",
+                        "status",
+                        "updated_at",
+                        "version")),
+                Map.entry(
+                    "holds",
+                    List.of(
+                        "capture_transaction_id",
+                        "captured_amount_minor",
+                        "closed_at",
+                        "closed_by_api_key_id",
+                        "state")),
+                Map.entry(
+                    "account_balances",
+                    List.of(
+                        "pending_credits",
+                        "pending_debits",
+                        "posted_credits",
+                        "posted_debits",
+                        "updated_at",
+                        "version")),
+                Map.entry(
+                    "processor_callbacks",
+                    List.of(
+                        "attempt_id",
+                        "next_retry_at",
+                        "note",
+                        "payment_id",
+                        "processed_at",
+                        "processing_attempts",
+                        "processor_id",
+                        "status")),
+                Map.entry(
+                    "payment_refunds",
+                    List.of(
+                        "completed_at",
+                        "next_resolution_at",
+                        "refund_transaction_id",
+                        "status",
+                        "updated_at")),
+                Map.entry(
+                    "idempotency_keys",
+                    List.of(
+                        "completed_at",
+                        "resource_id",
+                        "resource_type",
+                        "response_body",
+                        "response_location",
+                        "response_status",
+                        "transaction_id"))));
   }
 
   @Test

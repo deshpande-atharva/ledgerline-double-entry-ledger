@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "name": "RefundsSummary",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "Refund totals of a payment after the change, in minor units of the payment currency.",
+  "fields": [
+    {"name": "count", "type": "int"},
+    {"name": "succeeded_minor", "type": "long"},
+    {"name": "reserved_minor", "type": "long", "doc": "Amount of refunds still processing or unknown."}
+  ]
+}

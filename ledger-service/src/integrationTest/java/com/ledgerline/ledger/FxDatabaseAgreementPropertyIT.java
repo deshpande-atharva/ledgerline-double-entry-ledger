@@ -218,13 +218,14 @@ class FxDatabaseAgreementPropertyIT extends PostgresTestSupport {
             now);
         sql.entry(
             txn, ledger, destination.value(), to, "CREDIT", target, "POSTED", ++rawVersion, now);
+        UUID conversion = UUID.randomUUID();
         sql.update(
             "INSERT INTO ledger.fx_conversions (id, ledger_id, transaction_id, source_account_id,"
                 + " target_account_id, source_currency, target_currency, source_amount_minor,"
                 + " target_amount_minor, rate, unrounded_target_minor, rounding_mode,"
                 + " residual_minor, rate_source, quote_reference, created_by_api_key_id)"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HALF_EVEN', ?, 'desk', 'q', ?)",
-            UUID.randomUUID(),
+            conversion,
             ledger,
             txn,
             source.value(),
@@ -237,6 +238,7 @@ class FxDatabaseAgreementPropertyIT extends PostgresTestSupport {
             unrounded,
             residual,
             SYSTEM_PRINCIPAL);
+        sql.publish("fx_conversions", conversion, conversion, ledger);
         connection.commit();
       } catch (SQLException e) {
         connection.rollback();

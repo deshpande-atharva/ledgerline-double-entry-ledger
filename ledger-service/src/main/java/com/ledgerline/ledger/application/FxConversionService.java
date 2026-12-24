@@ -51,6 +51,7 @@ public class FxConversionService {
   private final TransactionRepository transactions;
   private final PostingService posting;
   private final DatabaseRejections rejections;
+  private final LedgerEvents events;
 
   FxConversionService(
       LedgerRepository ledgers,
@@ -60,7 +61,9 @@ public class FxConversionService {
       FxConversionRepository conversions,
       TransactionRepository transactions,
       PostingService posting,
-      DatabaseRejections rejections) {
+      DatabaseRejections rejections,
+      LedgerEvents events) {
+    this.events = events;
     this.ledgers = ledgers;
     this.accounts = accounts;
     this.balances = balances;
@@ -141,8 +144,10 @@ public class FxConversionService {
               command.rateSource(),
               command.quoteReference(),
               principal));
+      FxConversion conversion = conversions.find(id).orElseThrow();
+      events.fxConverted(conversion, posted.effectiveAt());
       transactions.checkFxConstraints();
-      return conversions.find(id).orElseThrow();
+      return conversion;
     } catch (DataAccessException e) {
       throw rejections.translate(e);
     }

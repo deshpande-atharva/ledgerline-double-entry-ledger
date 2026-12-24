@@ -242,6 +242,7 @@ class LedgerDatabaseInvariantsIT extends PostgresTestSupport {
     void pendingTransactionMayBePosted() throws SQLException {
       sql.update(
           "UPDATE ledger.ledger_transactions SET status = 'POSTED' WHERE id = ?", pendingTxn);
+      sql.publish("ledger_transactions", pendingTxn, pendingTxn, ledger);
 
       assertThatCode(connection::commit).doesNotThrowAnyException();
     }

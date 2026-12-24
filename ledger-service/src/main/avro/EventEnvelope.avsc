@@ -1,0 +1,19 @@
+{
+  "type": "record",
+  "name": "EventEnvelope",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "Metadata carried by every Ledgerline event.",
+  "fields": [
+    {"name": "event_id", "type": "string", "doc": "Unique id of the event; consumers deduplicate by it."},
+    {"name": "event_type", "type": "string"},
+    {"name": "schema_version", "type": "int"},
+    {"name": "occurred_at", "type": {"type": "long", "logicalType": "timestamp-micros"}, "doc": "When the business fact happened."},
+    {"name": "recorded_at", "type": {"type": "long", "logicalType": "timestamp-micros"}, "doc": "When the event was written to the outbox."},
+    {"name": "aggregate_type", "type": "string"},
+    {"name": "aggregate_id", "type": "string"},
+    {"name": "aggregate_version", "type": "long", "doc": "Starts at 1 and increases by 1 per event of the aggregate, without gaps."},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "correlation_id", "type": "string"},
+    {"name": "producer", "type": "string"}
+  ]
+}

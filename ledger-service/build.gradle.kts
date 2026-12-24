@@ -17,6 +17,18 @@ repositories {
     mavenCentral()
 }
 
+val generateAvro =
+    tasks.register<AvroCompile>("generateAvro") {
+        description = "Generates Java classes for the event schemas."
+        schemaDir = layout.projectDirectory.dir("src/main/avro")
+        parseFirst = listOf("EventEnvelope.avsc", "RefundsSummary.avsc")
+        outputDir = layout.buildDirectory.dir("generated/sources/avro")
+    }
+
+sourceSets.named("main") {
+    java.srcDir(generateAvro)
+}
+
 dependencies {
     implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
     implementation(libs.spring.boot.starter.webmvc)
@@ -30,6 +42,7 @@ dependencies {
     implementation(libs.springdoc.openapi.webmvc.api)
     implementation(libs.resilience4j.circuitbreaker)
     implementation(libs.resilience4j.micrometer)
+    implementation(libs.avro)
     runtimeOnly(libs.micrometer.registry.prometheus)
 }
 
@@ -59,6 +72,9 @@ val testTaskTimeout =
 
 val openApiSpec = rootProject.layout.projectDirectory.file("docs/api/openapi.yaml").asFile
 val updateOpenApiSpec = providers.gradleProperty("updateOpenApiSpec").getOrElse("false")
+
+val schemaHistoryDir = layout.projectDirectory.dir("src/main/avro-history").asFile
+val updateSchemaHistory = providers.gradleProperty("updateSchemaHistory").getOrElse("false")
 
 testing {
     suites {
@@ -177,6 +193,10 @@ tasks.named("check") {
 }
 
 tasks.withType<Test>().configureEach {
+    systemProperty("ledgerline.schema-history.dir", schemaHistoryDir.absolutePath)
+    systemProperty("ledgerline.schema-history.update", updateSchemaHistory)
+    inputs.dir(schemaHistoryDir).withPropertyName("schemaHistory").optional()
+    inputs.property("updateSchemaHistory", updateSchemaHistory)
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -185,6 +205,7 @@ tasks.withType<Test>().configureEach {
 
 spotless {
     java {
+        target("src/*/java/**/*.java")
         googleJavaFormat(libs.versions.google.java.format.get())
         removeUnusedImports()
         trimTrailingWhitespace()

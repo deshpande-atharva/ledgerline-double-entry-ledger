@@ -40,6 +40,15 @@ public abstract class PostgresTestSupport {
   protected static final String OWNER_LOCK_TIMEOUT =
       System.getProperty("ledgerline.test.owner-lock-timeout", "10s");
 
+  /**
+   * Test-only keys that a subclass registers to replace the datasource URL or switch event
+   * publication on. A {@code @DynamicPropertySource} of a subclass cannot replace a key this class
+   * registers, so these values defer to the override keys through placeholders.
+   */
+  protected static final String DATASOURCE_URL_OVERRIDE = "ledgerline.test.datasource-url";
+
+  protected static final String EVENTS_OVERRIDE = "ledgerline.test.events-enabled";
+
   protected static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse(IMAGE))
           .withUsername("postgres")
@@ -60,13 +69,17 @@ public abstract class PostgresTestSupport {
 
   @DynamicPropertySource
   static void databaseProperties(DynamicPropertyRegistry registry) {
-    registry.add("spring.datasource.url", PostgresTestSupport::ledgerlineJdbcUrl);
+    registry.add(
+        "spring.datasource.url",
+        () -> "${" + DATASOURCE_URL_OVERRIDE + ":" + ledgerlineJdbcUrl() + "}");
     registry.add("spring.datasource.username", () -> APP_USER);
     registry.add("spring.datasource.password", () -> APP_PASSWORD);
     registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
     registry.add("spring.flyway.user", () -> OWNER_USER);
     registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
     registry.add("ledgerline.payments.jobs.enabled", () -> "false");
+    registry.add("ledgerline.events.relay.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
+    registry.add("ledgerline.events.consumers.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
   }
 
   protected static String ledgerlineJdbcUrl() {
@@ -198,7 +211,9 @@ public abstract class PostgresTestSupport {
         "--spring.flyway.password=" + OWNER_PASSWORD,
         "--ledgerline.verification.schedule.enabled=false",
         "--ledgerline.holds.expiry.enabled=false",
-        "--ledgerline.payments.jobs.enabled=false");
+        "--ledgerline.payments.jobs.enabled=false",
+        "--ledgerline.events.relay.enabled=false",
+        "--ledgerline.events.consumers.enabled=false");
   }
 
   private static String requiredProperty(String name) {

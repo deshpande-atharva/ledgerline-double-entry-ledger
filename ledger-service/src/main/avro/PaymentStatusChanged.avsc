@@ -1,0 +1,24 @@
+{
+  "type": "record",
+  "name": "PaymentStatusChanged",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "An entry was added to a payment's timeline other than a refund change. from_status may equal to_status when an operation was recorded without a status change.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "payment_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "merchant_id", "type": "string"},
+    {"name": "method", "type": "string"},
+    {"name": "from_status", "type": ["null", "string"], "default": null},
+    {"name": "to_status", "type": "string"},
+    {"name": "cause", "type": "string"},
+    {"name": "amount_minor", "type": "long"},
+    {"name": "currency", "type": "string"},
+    {"name": "captured_amount_minor", "type": ["null", "long"], "default": null},
+    {"name": "fee_minor", "type": ["null", "long"], "default": null},
+    {"name": "processor_integration_code", "type": ["null", "string"], "default": null},
+    {"name": "attempt_id", "type": ["null", "string"], "default": null},
+    {"name": "principal", "type": "string"},
+    {"name": "refunds", "type": "RefundsSummary"}
+  ]
+}

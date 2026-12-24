@@ -31,9 +31,11 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
@@ -58,6 +60,7 @@ public class PostingService {
   private final Duration futureTolerance;
   private final Timer lockWait;
   private final DatabaseRejections rejections;
+  private final LedgerEvents events;
 
   PostingService(
       LedgerRepository ledgers,
@@ -69,8 +72,10 @@ public class PostingService {
       Clock clock,
       MeterRegistry meterRegistry,
       @Value("${ledgerline.posting.future-effective-tolerance:5m}") Duration futureTolerance,
-      DatabaseRejections rejections) {
+      DatabaseRejections rejections,
+      LedgerEvents events) {
     this.rejections = rejections;
+    this.events = events;
     this.ledgers = ledgers;
     this.accounts = accounts;
     this.balances = balances;
@@ -161,8 +166,21 @@ public class PostingService {
                 reverses,
                 command.adjustsTransactionId(),
                 command.reason()));
-    entries.insertAll(transactionId, command.ledgerId(), effectiveAt, entryStatus, plan.entries());
+    List<UUID> entryIds =
+        entries.insertAll(
+            transactionId, command.ledgerId(), effectiveAt, entryStatus, plan.entries());
     balances.updateAll(plan.newBalances().values(), locked);
+    if (status == TransactionStatus.POSTED) {
+      events.transactionPosted(
+          transactionId,
+          command,
+          effectiveAt,
+          bookingSeq,
+          principal,
+          reverses,
+          plan.entries(),
+          entryIds);
+    }
     transactions.checkDeferredConstraints();
 
     Map<AccountId, BalanceSnapshot> snapshots = new LinkedHashMap<>();

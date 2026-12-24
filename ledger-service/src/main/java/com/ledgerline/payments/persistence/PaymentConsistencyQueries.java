@@ -3,10 +3,14 @@ package com.ledgerline.payments.persistence;
 import com.ledgerline.ledger.domain.ConsistencyIssue;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.domain.OverduePayment;
+import com.ledgerline.payments.domain.PaymentSnapshot;
+import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.ReviewSeverity;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -21,6 +25,25 @@ public class PaymentConsistencyQueries {
 
   PaymentConsistencyQueries(JdbcClient jdbc) {
     this.jdbc = jdbc;
+  }
+
+  public List<PaymentSnapshot> snapshots(Optional<UUID> merchantId) {
+    return jdbc.sql(
+            "SELECT p.id, p.merchant_id, p.status, p.captured_amount_minor, p.fee_minor,"
+                + " coalesce((SELECT sum(r.amount_minor) FROM ledger.payment_refunds r"
+                + "   WHERE r.payment_id = p.id AND r.status = 'SUCCEEDED'), 0) AS refunded"
+                + " FROM ledger.payment_intents p"
+                + " WHERE CAST(:merchant AS uuid) IS NULL OR p.merchant_id = :merchant")
+        .param("merchant", merchantId.orElse(null))
+        .query((rs, n) ->
+            new PaymentSnapshot(
+                rs.getObject("id", UUID.class),
+                rs.getObject("merchant_id", UUID.class),
+                PaymentStatus.valueOf(rs.getString("status")),
+                Optional.ofNullable(rs.getObject("captured_amount_minor", Long.class)),
+                Optional.ofNullable(rs.getObject("fee_minor", Long.class)),
+                rs.getLong("refunded")))
+        .list();
   }
 
   /**

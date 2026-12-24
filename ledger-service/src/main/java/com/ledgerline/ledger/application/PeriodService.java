@@ -32,12 +32,15 @@ public class PeriodService {
   private final LedgerRepository ledgers;
   private final Clock clock;
   private final DatabaseRejections rejections;
+  private final LedgerEvents events;
 
   PeriodService(
       PeriodRepository periods,
       LedgerRepository ledgers,
       Clock clock,
-      DatabaseRejections rejections) {
+      DatabaseRejections rejections,
+      LedgerEvents events) {
+    this.events = events;
     this.rejections = rejections;
     this.periods = periods;
     this.ledgers = ledgers;
@@ -101,10 +104,12 @@ public class PeriodService {
     try {
       periods.close(periodId, principal);
       periods.insertClosingBalances(periodId, period.ledgerId(), period.endsAt());
+      AccountingPeriod closed = periods.find(periodId).orElseThrow();
+      events.periodClosed(closed, periods.closingBalances(periodId));
+      return closed;
     } catch (DataAccessException e) {
       throw rejections.translate(e);
     }
-    return periods.find(periodId).orElseThrow();
   }
 
   @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)

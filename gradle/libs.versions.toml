@@ -8,6 +8,7 @@ archunit = "1.5.1"
 springdoc = "3.2.0"
 resilience4j = "2.4.0"
 wiremock = "3.13.3"
+avro = "1.12.1"
 
 [libraries]
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
@@ -25,6 +26,8 @@ spring-boot-starter = { module = "org.springframework.boot:spring-boot-starter" 
 jackson-databind = { module = "tools.jackson.core:jackson-databind" }
 resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker", version.ref = "resilience4j" }
 resilience4j-micrometer = { module = "io.github.resilience4j:resilience4j-micrometer", version.ref = "resilience4j" }
+avro = { module = "org.apache.avro:avro", version.ref = "avro" }
+avro-compiler = { module = "org.apache.avro:avro-compiler", version.ref = "avro" }
 wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
 
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }

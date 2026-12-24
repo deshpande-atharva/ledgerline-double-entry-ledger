@@ -1,0 +1,25 @@
+package com.ledgerline.outbox;
+
+/** The aggregates whose facts are published, with the topic and source table of each. */
+public enum AggregateType {
+  LEDGER_TRANSACTION(EventTopics.LEDGER_TRANSACTIONS, "ledger_transactions"),
+  PAYMENT(EventTopics.PAYMENTS, "payment_events"),
+  FX_CONVERSION(EventTopics.FX, "fx_conversions"),
+  ACCOUNTING_PERIOD(EventTopics.PERIODS, "accounting_periods");
+
+  private final String topic;
+  private final String sourceTable;
+
+  AggregateType(String topic, String sourceTable) {
+    this.topic = topic;
+    this.sourceTable = sourceTable;
+  }
+
+  public String topic() {
+    return topic;
+  }
+
+  public String sourceTable() {
+    return sourceTable;
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "type": "record",
+  "name": "LedgerTransactionPosted",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "A transaction was posted to the ledger. Its entries balance per currency.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "transaction_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "kind", "type": "string"},
+    {"name": "effective_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "booking_seq", "type": "long"},
+    {"name": "description", "type": ["null", "string"], "default": null},
+    {"name": "external_reference", "type": ["null", "string"], "default": null},
+    {"name": "reverses_transaction_id", "type": ["null", "string"], "default": null},
+    {"name": "adjusts_transaction_id", "type": ["null", "string"], "default": null},
+    {"name": "reason", "type": ["null", "string"], "default": null},
+    {"name": "created_by", "type": "string", "doc": "Id of the API key that posted the transaction."},
+    {"name": "entries", "type": {"type": "array", "items": {
+      "type": "record",
+      "name": "PostedEntry",
+      "fields": [
+        {"name": "entry_id", "type": "string"},
+        {"name": "account_id", "type": "string"},
+        {"name": "account_version", "type": "long"},
+        {"name": "direction", "type": "string", "doc": "DEBIT or CREDIT."},
+        {"name": "amount_minor", "type": "long"},
+        {"name": "currency", "type": "string"}
+      ]
+    }}}
+  ]
+}

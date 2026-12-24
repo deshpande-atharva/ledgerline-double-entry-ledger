@@ -1,0 +1,205 @@
+{
+  "type" : "record",
+  "name" : "RefundStatusChanged",
+  "namespace" : "com.ledgerline.events.v1",
+  "doc" : "A refund of a payment was started or reached an outcome. Keyed by the payment id, so it is ordered with the payment's other events.",
+  "fields" : [ {
+    "name" : "envelope",
+    "type" : {
+      "type" : "record",
+      "name" : "EventEnvelope",
+      "doc" : "Metadata carried by every Ledgerline event.",
+      "fields" : [ {
+        "name" : "event_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        },
+        "doc" : "Unique id of the event; consumers deduplicate by it."
+      }, {
+        "name" : "event_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "schema_version",
+        "type" : "int"
+      }, {
+        "name" : "occurred_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the business fact happened."
+      }, {
+        "name" : "recorded_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the event was written to the outbox."
+      }, {
+        "name" : "aggregate_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_version",
+        "type" : "long",
+        "doc" : "Starts at 1 and increases by 1 per event of the aggregate, without gaps."
+      }, {
+        "name" : "ledger_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "correlation_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "producer",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      } ]
+    }
+  }, {
+    "name" : "refund_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "payment_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "ledger_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "merchant_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "method",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "refund_status",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "amount_minor",
+    "type" : "long",
+    "doc" : "The refund amount."
+  }, {
+    "name" : "payment_amount_minor",
+    "type" : "long"
+  }, {
+    "name" : "currency",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "reason",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "refund_transaction_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "from_payment_status",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "payment_status",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "cause",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "captured_amount_minor",
+    "type" : [ "null", "long" ],
+    "default" : null
+  }, {
+    "name" : "fee_minor",
+    "type" : [ "null", "long" ],
+    "default" : null
+  }, {
+    "name" : "processor_integration_code",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "attempt_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "principal",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "refunds",
+    "type" : {
+      "type" : "record",
+      "name" : "RefundsSummary",
+      "doc" : "Refund totals of a payment after the change, in minor units of the payment currency.",
+      "fields" : [ {
+        "name" : "count",
+        "type" : "int"
+      }, {
+        "name" : "succeeded_minor",
+        "type" : "long"
+      }, {
+        "name" : "reserved_minor",
+        "type" : "long",
+        "doc" : "Amount of refunds still processing or unknown."
+      } ]
+    }
+  } ]
+}

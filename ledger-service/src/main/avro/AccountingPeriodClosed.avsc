@@ -1,0 +1,25 @@
+{
+  "type": "record",
+  "name": "AccountingPeriodClosed",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "An accounting period was closed, with the cumulative posted sums of every account at its end.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "period_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "starts_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "ends_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "closed_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "closed_by", "type": "string"},
+    {"name": "closing_balances", "type": {"type": "array", "items": {
+      "type": "record",
+      "name": "PeriodClosingBalance",
+      "fields": [
+        {"name": "account_id", "type": "string"},
+        {"name": "currency", "type": "string"},
+        {"name": "posted_debits_minor", "type": "long"},
+        {"name": "posted_credits_minor", "type": "long"}
+      ]
+    }}}
+  ]
+}

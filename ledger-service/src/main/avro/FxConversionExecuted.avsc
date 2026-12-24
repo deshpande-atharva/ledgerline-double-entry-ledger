@@ -1,0 +1,26 @@
+{
+  "type": "record",
+  "name": "FxConversionExecuted",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "A currency conversion was posted. Decimal values are exact decimal strings.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "conversion_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "transaction_id", "type": "string"},
+    {"name": "source_account_id", "type": "string"},
+    {"name": "target_account_id", "type": "string"},
+    {"name": "source_currency", "type": "string"},
+    {"name": "target_currency", "type": "string"},
+    {"name": "source_amount_minor", "type": "long"},
+    {"name": "target_amount_minor", "type": "long"},
+    {"name": "rate", "type": "string", "doc": "Target units per one source unit."},
+    {"name": "unrounded_target_minor", "type": "string"},
+    {"name": "rounding_mode", "type": "string"},
+    {"name": "residual_minor", "type": "string"},
+    {"name": "rate_source", "type": "string"},
+    {"name": "quote_reference", "type": "string"},
+    {"name": "effective_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "created_by", "type": "string"}
+  ]
+}
