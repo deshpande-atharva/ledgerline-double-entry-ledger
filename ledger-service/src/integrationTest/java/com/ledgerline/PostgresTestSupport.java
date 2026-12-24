@@ -108,6 +108,21 @@ public abstract class PostgresTestSupport {
     return context;
   }
 
+  /** Starts the application against another database of the test container. */
+  protected static ConfigurableApplicationContext startApplicationOn(
+      String database, String... extraArgs) {
+    String url = "--spring.datasource.url=" + containerJdbcUrl(database);
+    List<String> args = new ArrayList<>();
+    for (String arg : applicationArgs(APP_USER, APP_PASSWORD)) {
+      args.add(arg.startsWith("--spring.datasource.url=") ? url : arg);
+    }
+    args.addAll(List.of(extraArgs));
+    ConfigurableApplicationContext context =
+        new SpringApplicationBuilder(LedgerlineApplication.class).run(args.toArray(String[]::new));
+    ContainerGuard.requireContainer(context.getBean(DataSource.class));
+    return context;
+  }
+
   protected static List<String> applicationArgs(String username, String password) {
     return List.of(
         "--server.port=0",

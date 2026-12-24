@@ -97,7 +97,7 @@ testing {
             targets.all {
                 testTask.configure {
                     shouldRunAfter(tasks.named("test"))
-                    useJUnitPlatform { excludeTags("study") }
+                    useJUnitPlatform { excludeTags("study", "upgrade-fixture") }
                     timeout = Duration.ofMinutes(45)
                     systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
@@ -128,6 +128,25 @@ tasks.register<Test>("concurrencyStudy") {
     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
     systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
     systemProperty("ledgerline.openapi.update", "false")
+    outputs.upToDateWhen { false }
+}
+
+tasks.register<Test>("generateUpgradeFixture") {
+    description = "Records a populated database at the current schema version for upgrade-path tests."
+    group = "verification"
+    testClassesDirs = integrationTestSources.get().output.classesDirs
+    classpath = integrationTestSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("upgrade-fixture") }
+    timeout = Duration.ofMinutes(45)
+    systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
+    systemProperty("ledgerline.postgres.image", postgresImage)
+    systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
+    systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
+    systemProperty("ledgerline.openapi.update", "false")
+    systemProperty(
+        "ledgerline.upgrade.fixture-dir",
+        layout.projectDirectory.dir("src/integrationTest/resources/upgrade").asFile.absolutePath,
+    )
     outputs.upToDateWhen { false }
 }
 

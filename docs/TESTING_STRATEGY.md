@@ -73,11 +73,32 @@ transaction kinds, reversals, holds and accounting periods, and `FxDatabaseIT` f
 records, legs, arithmetic, rounding and account system roles. `DatabaseBackstopIT` raises real
 violations as the runtime role and checks their translation, counter and log line.
 
-Test containers start empty, so a migration's backfill of existing rows is not exercised by the
-suites above. `AuthorizationExpiryUpgradeIT` creates a separate database in the container,
-migrates it to the version before authorization expiry, records holds and card and wallet
-payments under that schema with raw SQL, then migrates to the latest version and checks the
-backfilled values. A migration that rewrites existing rows gets a test of this kind.
+## Upgrade-path tests
+
+Test containers start empty, so the suites above never run a migration against existing rows.
+Upgrade-path tests close that gap, and every change that adds migrations is covered by them.
+
+- **Fixtures.** `ledger-service/src/integrationTest/resources/upgrade/V<n>.sql` is a `pg_dump`
+  of a database at migration `V<n>`, populated through the public API by representative flows:
+  postings, a reversal and an adjustment, captured, released and open holds, a closed period, an
+  FX conversion, card payments (captured, partially captured, refunded in part and in full,
+  canceled, declined, left authorized), wallet payments (captured and refunded, canceled, left
+  authorized) and the signed callbacks the simulator sent for them. The flows end with a clean
+  verifier run before the dump is taken.
+- **Recording a fixture.** Before a change adds migrations, run
+  `./gradlew :ledger-service:generateUpgradeFixture` (the `UpgradeFixtureGenerator` test, tagged
+  `upgrade-fixture` and excluded from the regular suites) and commit the new `V<n>.sql`. Earlier
+  fixtures stay, so every recorded release keeps being upgraded.
+- **The harness.** `UpgradePathIT` restores each fixture into its own database in the test
+  container, checks that Flyway sees it at the recorded version, migrates it to the latest
+  version, then starts the application against it and requires, for every ledger, a verifier run
+  with no violations and a balance rebuild with no differences. It finally posts a new
+  transaction into an upgraded ledger and verifies again. A temporary migration that corrupted
+  one balance on upgrade made the harness fail with an `INV-03` violation.
+- **Targeted backfill tests.** `AuthorizationExpiryUpgradeIT` migrates a database to the version
+  before authorization expiry, records holds and card and wallet payments under that schema with
+  raw SQL, then migrates to the latest version and checks the backfilled values. A migration that
+  rewrites existing rows also gets a test of this kind for the values it writes.
 
 ## Property tests
 
