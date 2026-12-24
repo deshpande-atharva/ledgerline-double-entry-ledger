@@ -11,7 +11,7 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0003](0003-spring-jdbc-over-jpa.md) | Spring JDBC instead of JPA | Accepted |
 | [0004](0004-integer-minor-units.md) | Money as integer minor units | Accepted |
 | [0005](0005-ordered-pessimistic-locking.md) | Pessimistic ordered locking at Read Committed | Proposed |
-| [0006](0006-transactional-outbox-and-inbox.md) | Transactional outbox and inbox dedupe for effectively-once processing | Proposed |
+| [0006](0006-transactional-outbox-and-inbox.md) | Transactional outbox and inbox dedupe for effectively-once processing | Accepted |
 | [0007](0007-version-pins.md) | Version pins: Spring Boot 4.1, PostgreSQL 18, Java 21 | Accepted |
 | [0008](0008-application-maintained-balances.md) | Application-maintained materialized balances | Accepted |
 | [0009](0009-api-money-representation.md) | Money in the API as decimal strings | Accepted |
@@ -29,3 +29,7 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0021](0021-authorization-fencing.md) | Fencing failed authorizations | Accepted |
 | [0022](0022-processor-callback-inbox.md) | Processor callbacks through a durable inbox | Accepted |
 | [0023](0023-append-only-migrations.md) | Append-only database migrations | Accepted |
+| [0024](0024-outbox-storage-and-completeness.md) | Outbox storage format and database-enforced completeness | Accepted |
+| [0025](0025-relay-leadership-and-ordering.md) | Outbox relay leadership and ordering | Accepted |
+| [0026](0026-schema-registry.md) | Confluent Schema Registry with Avro and BACKWARD compatibility | Accepted |
+| [0027](0027-consumer-inbox-and-projections.md) | Idempotent consumers, dead letters and rebuildable projections | Accepted |

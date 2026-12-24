@@ -74,8 +74,10 @@ them only through `ledger.application`.
 | `posting` | Accounts, chart of accounts, balanced transaction posting, balance materialization, idempotency for posting. |
 | `holds` | Authorization holds on wallet accounts: authorize, capture, release, void, expire. |
 | `periods` | Accounting periods, value dating rules, period close. |
-| `ingestion` | Consuming processor events from Kafka (with inbox dedupe); importing payout CSV files and camt.053-subset statements with validation. |
-| `outbox` | Transactional outbox table and the relay that publishes to Kafka. |
+| `ingestion` | Importing payout CSV files and camt.053-subset statements with validation. Processor events arrive as signed HTTP callbacks handled by `payments`. |
+| `outbox` | Transactional outbox: `OutboxWriter` (the only writer of events), the single-leader relay that publishes to Kafka, topic provisioning, schema registration and backlog metrics. Implemented. |
+| `consumer` | Idempotent consumer framework: inbox in the effect's transaction, acknowledgement after commit, version parking, retries, dead-letter topics and replay. Implemented. |
+| `activity` | Merchant activity projection built from payment events, with rebuild and a health report. Implemented. |
 | `settlement` | End-of-day settlement batches, cutoffs, expected-settlement items. |
 | `reconciliation` | Multi-pass matching of statement lines and payout items against expected settlement items; break creation, classification and lifecycle. |
 | `verifier` | Independent checks of invariants: trial balance, balance drift, orphaned or double-matched items. |
@@ -94,21 +96,24 @@ them only through `ledger.application`.
 2. **Holds.** A wallet authorization creates a hold and a pending entry that reduces the
    available balance. Capture posts entries for the captured amount; release or expiry discards
    the remainder. Each step is idempotent.
-3. **Processor events.** The simulator publishes authorization, capture and refund events to
-   Kafka. `ingestion` consumes them, records each event id in an inbox table in the same
-   transaction as its ledger effect, and tolerates duplicates and reordering
-   ([ADR-0006](adr/0006-transactional-outbox-and-inbox.md)).
-4. **Settlement.** At cutoff, `settlement` groups eligible ledger activity into a batch and
+3. **Processor events.** The simulator sends signed callbacks over HTTP; `payments` records each
+   in a durable inbox and applies it through the same outcome logic as an inquiry
+   ([ADR-0022](adr/0022-processor-callback-inbox.md)).
+4. **Events.** Each published fact (posted transaction, payment or refund transition, FX
+   conversion, period close) writes an outbox row in its own transaction. The relay publishes the
+   rows to Kafka; consumers such as the merchant activity projection apply them idempotently
+   ([Event backbone](#event-backbone)).
+5. **Settlement.** At cutoff, `settlement` groups eligible ledger activity into a batch and
    produces expected-settlement items: what the processor should pay out and what the bank
    statement should show.
-5. **Ingestion of external files.** Payout CSV files and camt.053-subset statements are
+6. **Ingestion of external files.** Payout CSV files and camt.053-subset statements are
    validated and stored as immutable imported lines.
-6. **Reconciliation.** `reconciliation` matches imported lines against expected items in
+7. **Reconciliation.** `reconciliation` matches imported lines against expected items in
    ordered passes (exact reference, then amount and date tolerance, then many-to-one), recording
    the rule and evidence for each match. Anything left over becomes exactly one classified break.
-7. **Resolution.** An operator resolves a break by late match, write-off or adjustment. Manual
+8. **Resolution.** An operator resolves a break by late match, write-off or adjustment. Manual
    adjustments require a second approver; the resulting correction is a new linked transaction.
-8. **Verification.** `verifier` re-derives balances and totals from the journal and reports any
+9. **Verification.** `verifier` re-derives balances and totals from the journal and reports any
    drift.
 
 ## Persistence
@@ -572,6 +577,12 @@ inserts its inbox row first, then locks the payment row, then takes the ledger l
 applies. A balance rebuild repair
 locks only balance rows, in ascending order.
 
+Writing an outbox event adds no lock: its aggregate version is allocated while the operation
+already holds the aggregate's lock (the payment row for payment and refund events, the new row for
+transaction and FX events, the period row for a close). Event consumers take only their own
+per-aggregate advisory lock and never touch ledger or payment rows, and the relay holds no
+database transaction while it waits for Kafka.
+
 ## FX conversion
 
 A conversion moves money between two accounts of different currencies through the ledger's FX
@@ -829,6 +840,104 @@ computed from, logs a warning and counts the rewritten rows in `ledger_balance_r
 Every run is recorded in `balance_rebuilds` with the requesting key and each account's values
 before and after.
 
+## Event backbone
+
+Kafka distributes facts that PostgreSQL has already committed. It is never part of a balance
+calculation: the ledger stays authoritative, and an event outage delays only consumers.
+
+Delivery semantics: **effectively-once business effects**, meaning at-least-once delivery plus
+idempotent consumers whose side effects and deduplication record commit in one database
+transaction. End-to-end exactly-once delivery is not claimed.
+
+### Events and topics
+
+| Event | Topic | Key | Written when |
+|---|---|---|---|
+| `LedgerTransactionPosted` | `ledgerline.ledger.transactions` | transaction id | a transaction is inserted as `POSTED` (postings, captures, reversals, adjustments, FX legs, payment captures, fees, refunds) |
+| `PaymentStatusChanged` | `ledgerline.payments` | payment id | a payment timeline row records a status change |
+| `RefundStatusChanged` | `ledgerline.payments` | payment id | a payment timeline row records a refund transition |
+| `FxConversionExecuted` | `ledgerline.fx` | conversion id | an FX conversion is recorded |
+| `AccountingPeriodClosed` | `ledgerline.periods` | period id | a period is closed, with its closing balances |
+
+Schemas are Avro records in namespace `com.ledgerline.events.v1`
+(`ledger-service/src/main/avro`), registered under `RecordNameStrategy` subjects with BACKWARD
+compatibility ([ADR-0026](adr/0026-schema-registry.md)). Each event carries an envelope: event id,
+event type and schema version, occurred and recorded time, aggregate type, id and version
+(contiguous per aggregate from 1), ledger id, correlation id (from `X-Correlation-Id` on HTTP
+requests, otherwise random) and producer. Money is `long` minor units with a currency code;
+rates, unrounded results and residuals are decimal strings. Events carry the facts a consumer
+needs, so consumers never call back into the ledger. Refund events share the payment's key so
+that one payment's events stay in one partition, in order.
+
+### Outbox
+
+`outbox_events` stores each event as Avro JSON (`payload_json`, `jsonb`) with its envelope fields
+as columns ([ADR-0024](adr/0024-outbox-storage-and-completeness.md)). `OutboxWriter` writes it in
+the fact's transaction, allocating the aggregate version under the aggregate's existing lock.
+Deferred constraint triggers require exactly one event per new fact (`LL123`) and a fact for every
+event (`LL124`); rows are append-only apart from their publication state (`LL120` to `LL122`).
+
+### Relay
+
+One relay per database publishes, elected by a session advisory lock on a dedicated connection
+([ADR-0025](adr/0025-relay-leadership-and-ordering.md)). It reads `published_at IS NULL` rows in
+`seq` order, serializes them with the registry, sends them with an idempotent producer
+(`acks=all`), and marks them published after the acknowledgements, in a short transaction. It
+never uses a "last published seq" watermark: identity values can commit out of order, and a
+watermark would skip a row that commits late. On a failure it stops at the failed row and retries
+the batch after a capped, jittered backoff.
+
+### Consumers
+
+`IdempotentConsumer` runs each event in one transaction: per-aggregate advisory lock, inbox check,
+version check (older is `STALE`, a gap is `PARKED`), inbox insert, effect, position update. The
+listener acknowledges the offset only after the commit. Failures retry with backoff; records that
+cannot be read or keep failing go to `<topic>.dlt`, from where an admin endpoint replays them
+once each ([ADR-0027](adr/0027-consumer-inbox-and-projections.md)).
+
+The merchant activity projection (`merchant_activity`, `GET /v1/merchants/{id}/activity`) is the
+first consumer. A rebuild consumes from the earliest offset into a new version under a new
+consumer group and switches reads in one update once it has caught up. A separate projection
+health report compares it with the payment tables; the invariant verifier does not, because the
+projection is eventually consistent.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+    participant S as Application service
+    participant DB as PostgreSQL
+    participant R as Outbox relay (leader)
+    participant SR as Schema Registry
+    participant K as Kafka
+    participant C as Consumer
+    S->>DB: BEGIN; fact rows; outbox row (same transaction)
+    DB-->>S: COMMIT (deferred checks: one event per fact)
+    loop while leader
+        R->>DB: SELECT ... WHERE published_at IS NULL ORDER BY seq
+        R->>SR: serialize with registered schema
+        R->>K: send (idempotent, acks=all, key = aggregate id)
+        K-->>R: acknowledgements
+        R->>DB: UPDATE published_at (short transaction)
+    end
+    K->>C: deliver (at least once)
+    C->>DB: BEGIN; inbox insert; effect; position; COMMIT
+    C->>K: commit offset (after the database commit)
+```
+
+### Failure handling
+
+| Failure | Behaviour |
+|---|---|
+| Broker down | API unaffected; outbox rows accumulate; relay retries with backoff and drains in order. |
+| Registry down | Relay cannot serialize, publishes nothing and retries; no data loss. |
+| Relay crash after acknowledgement, before marking | Rows published again; consumers record `DUPLICATE` and skip them. |
+| Two relay instances | Only the advisory-lock holder publishes; the other takes over when the holder's session ends. |
+| Consumer crash after commit, before offset commit | Event redelivered; inbox skips it. |
+| Rebalance | New partition owner may see events again; inbox and per-aggregate lock make that harmless. |
+| Poison or failing record | Dead-letter topic after bounded retries; successors of the same aggregate are parked; replay after the fix. |
+| Late-committing row with a lower `seq` | Published on the next batch, because selection is by `published_at IS NULL`. |
+
 ## HTTP API
 
 Versioned under `/v1`; the contract is [docs/api/openapi.yaml](api/openapi.yaml), generated by
@@ -1023,9 +1132,8 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Event backbone** (P5): events written to an outbox in the same transaction as the state change,
-  published to a broker with Avro schemas in a schema registry, consumed through an inbox;
-  merchant webhooks, dead-letter handling, replay and projection rebuild.
+- **Merchant webhooks** (P5B): signed webhooks to merchants as the first external consumer of the
+  event backbone.
 - **Settlement and payouts** (P6): batch jobs over a settlement calendar producing settlement
   items, fee postings and payouts.
 - **Reconciliation** (P7): ingestion of processor reports and camt.053-subset statements,
@@ -1039,7 +1147,9 @@ application services.
 ## Current state
 
 Implemented: the ledger core, holds, reversals and adjustments, accounting periods, FX conversion
-at a caller-supplied rate, payment orchestration over simulated processors, balance rebuild, the `/v1`
+at a caller-supplied rate, payment orchestration over simulated processors, balance rebuild, the event backbone (transactional outbox, single-leader relay to Kafka with Avro
+schemas in a Schema Registry, idempotent consumers with dead-letter replay, and the merchant
+activity projection), the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

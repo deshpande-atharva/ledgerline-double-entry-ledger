@@ -16,7 +16,8 @@
 | Gradle task | Source set | Contents |
 |---|---|---|
 | `test` | `src/test` | Unit and property tests. No Docker. |
-| `integrationTest` | `src/integrationTest` | Tests needing Docker: Spring context against PostgreSQL, and later Kafka. |
+| `integrationTest` | `src/integrationTest` | Tests needing Docker: Spring context against PostgreSQL, and the event tests against Kafka and the Schema Registry. |
+| `kafkaTest` | `src/integrationTest`, tag `kafka` | Only the event tests (outbox relay, consumers, projection, schema compatibility). They also run in `integrationTest`. |
 | `check` | all | Formatting check, `test`, then `integrationTest`. |
 | `concurrencyStudy` | `src/integrationTest`, tag `study` | Multi-threaded posting workloads A, B and C (several minutes); excluded from `integrationTest` and `check`. |
 | `:processor-simulator:test` | `processor-simulator/src/test` | The simulator's own tests: idempotent replay, fault modes, inquiry. Part of `check`. |
@@ -25,8 +26,16 @@ Payment integration tests start two processor simulator instances in the test JV
 ports, and reset their faults and counters before every test. The simulator is a test dependency
 only; no production class depends on it (an ArchUnit rule).
 
-The integration suite is a separate source set so that slower Docker-heavy suites (for example
-Kafka) can run independently of fast unit tests.
+The integration suite is a separate source set so that slower Docker-heavy suites can run
+independently of fast unit tests. Event tests are tagged `kafka` and can be run alone with
+`./gradlew :ledger-service:kafkaTest`; they remain part of `integrationTest` and `check`.
+
+Event tests share one Kafka broker (`apache/kafka:4.2.2`, KRaft, heap 256-512 MB, container memory
+limit 1 GiB) and one Schema Registry (`confluentinc/cp-schema-registry:8.2.5`, heap 128-256 MB,
+memory limit 640 MiB) on a Docker network, started once per test JVM by `EventInfrastructure`,
+which registers the current schemas. Spring contexts for event tests use their own database
+(`ledgerline_events`) in the shared PostgreSQL container, so the relay and consumers never see
+rows written by other suites, and enable the relay and consumers only there.
 
 No test can hang the build. Every JUnit Jupiter test and lifecycle method has a default timeout
 (`junit.jupiter.execution.timeout.default`, 5 minutes, or 30 minutes for the `study` tag;
@@ -205,6 +214,38 @@ test instead of the build.
 - Concurrency study: see [ADR-0005](adr/0005-ordered-pessimistic-locking.md) for parameters and
   results.
 
+## Event tests
+
+- **Schema compatibility.** `SchemaHistoryTest` (unit) requires each schema in `src/main/avro` to
+  equal the last recorded version in `src/main/avro-history` unless a new version is recorded
+  (`-PupdateSchemaHistory=true`). `SchemaRegistryCompatibilityIT` registers the current schemas
+  against a real registry with BACKWARD compatibility, shows that an incompatible change (a new
+  field without a default, a changed field type) is rejected and a compatible one (a new optional
+  field with a default) is accepted, and that a reader on the older schema reads events written
+  with the newer one.
+- **Round trips.** Every event maps to Avro JSON and Avro binary and back without loss, with money
+  as `long` minor units and decimals as strings (`EventRoundTripTest`).
+- **Completeness.** Owner-role raw-SQL tests show that a posted transaction, payment timeline
+  row, FX conversion or period close without its outbox row fails at commit, that an outbox row
+  without its fact fails, and that published rows cannot be changed or deleted
+  (`OutboxDatabaseIT`). The jqwik property `OutboxPropertiesIT` runs random interleavings of
+  postings, reversals and wallet payment operations (create, capture, cancel, refund, including
+  rejected ones) and then requires exactly one event per posted transaction and timeline row, no
+  event without its fact, and per-payment versions 1..n in timeline and insertion order.
+- **Publication.** Every flow produces the expected events on the expected topics with the
+  aggregate id as key, per-payment events in timeline order on one partition, and balanced
+  `LedgerTransactionPosted` entries (`EventPublicationIT`).
+- **Failure injection.** Broker paused during a workload (API keeps working, backlog drains);
+  crash between acknowledgement and mark (every event published twice, consumers skip the
+  copies); a row with a lower sequence committing after a later row was published (still
+  published); two relays (only the leader publishes, the standby takes over without reordering
+  when the leader stops or its backend is terminated); registry paused (relay pauses, then
+  drains); consumer crash between commit and offset commit (redelivery skipped); a handler defect
+  and a poison record (dead-letter topic, replay applies once); a rebalance mid-stream (every
+  event applied once).
+- **Projection.** Rebuild from the earliest offset equals the live projection and the payment
+  tables, and a concurrent reader always sees one complete version.
+
 ## Mutation checks
 
 Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
@@ -216,7 +257,9 @@ capture above the authorized amount in Java, rounding HALF_UP or dropping the ex
 the Java FX computation, or removing the HALF_EVEN branch from the database FX check, classifying a read timeout as a
 definite failure, sending inquiries and resends of an unknown payment to another processor,
 posting the capture in the transaction that starts the request, or using a random processor key
-per request. Mutations are applied temporarily and never
+per request, selecting outbox rows by a last-published-seq watermark, acknowledging a consumed
+record before its database commit, removing the consumer inbox insert, letting every relay
+publish, or writing outbox rows after the domain commit. Mutations are applied temporarily and never
 committed.
 
 ## OpenAPI drift

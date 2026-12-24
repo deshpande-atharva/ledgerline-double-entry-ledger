@@ -1,6 +1,9 @@
 # ADR-0006: Transactional outbox and inbox dedupe for effectively-once processing
 
-- Status: Proposed. To be validated by failure-injection tests before acceptance.
+- Status: Accepted (2026-12-24). Outbound events and the consumer inbox are implemented as
+  described in ADR-0024 to ADR-0027 and validated by failure-injection tests. Inbound processor
+  events arrive as signed HTTP callbacks through a durable inbox (ADR-0022) rather than from
+  Kafka.
 - Date: 2026-12-22
 
 ## Context
@@ -20,7 +23,7 @@ arrive out of order.
 3. **Change data capture** (for example Debezium) from the journal tables.
 4. **Kafka transactions** for exactly-once processing.
 
-## Decision (proposed)
+## Decision
 
 Option 2.
 

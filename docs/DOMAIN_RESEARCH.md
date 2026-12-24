@@ -81,6 +81,34 @@ watermark, for example to page through "new" transactions for event publication.
 ordering uses `account_version`, which is assigned under the account row lock and is therefore
 gap-free and in commit order for that account.
 
+The outbox applies the same rule. `outbox_events.seq` is an identity column, so the relay selects
+rows by `published_at IS NULL` and never resumes from the last published `seq`; a test commits a
+row with a lower `seq` after a later row has been published and requires it to be published. The
+per-aggregate order consumers rely on comes from `aggregate_version`, allocated under the
+aggregate's lock, which plays the role `account_version` plays for accounts.
+
+## Events and delivery guarantees
+
+A message broker and a database cannot commit atomically together, so a system that writes to
+both either loses messages or publishes facts that were rolled back, unless one of them is
+derived from the other. Ledgerline derives the events from the database: the event is a row
+written with the fact, and a relay copies it to the broker afterwards. The resulting guarantees:
+
+- **At least once.** A relay that publishes and then crashes before recording the publication
+  publishes again. Consumers therefore see duplicates and must recognise them by event id.
+- **Per-aggregate order, not global order.** Events of one payment are in timeline order on one
+  partition; events of different aggregates have no defined order relative to each other.
+- **Effectively-once business effects.** At-least-once delivery plus idempotent consumers whose
+  side effects and deduplication record commit in one database transaction. This is not
+  end-to-end exactly-once delivery: a consumer whose effect is outside its database (an email, a
+  webhook) cannot make it atomic with its inbox and must make the external call idempotent
+  instead.
+- **Eventual consistency of read models.** A projection lags its source; it is correct once it
+  has consumed up to a known point, which is how its health is checked.
+
+The ledger never reads events back to compute balances: balances come from the journal, and the
+events are a copy for other systems.
+
 ## Authorization, capture and settlement
 
 For card acquiring:

@@ -7,6 +7,27 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Event backbone (migrations V22 and V23). Every posted transaction, payment and refund
+  transition, FX conversion and period close writes an Avro event to `outbox_events` in the same
+  transaction; deferred triggers reject a commit that lacks its event or an event without its fact,
+  and outbox rows are append-only apart from their publication state. A single relay per database,
+  elected through a session advisory lock, publishes unpublished rows in insertion order to Kafka
+  (`ledgerline.ledger.transactions`, `ledgerline.payments`, `ledgerline.fx`, `ledgerline.periods`)
+  with an idempotent producer and the aggregate id as key, serializing against schemas registered
+  in a Confluent Schema Registry under BACKWARD compatibility (`./gradlew registerSchemas`).
+  Consumers apply each event at most once through an inbox written in the effect's transaction,
+  acknowledge offsets only after the commit, park events that arrive ahead of their predecessor,
+  and send records that cannot be read or keep failing to `<topic>.dlt`;
+  `GET /v1/admin/dead-letters` lists them and `POST /v1/admin/dead-letter-replays` replays them
+  once each. The first consumer is the merchant activity projection
+  (`GET /v1/merchants/{merchantId}/activity`, keyset paginated, with its lag), rebuildable from
+  the earliest offset with an atomic switch (`/v1/admin/projections/merchant-activity`) and
+  checked against the payment tables by a health report. Metrics for the outbox backlog and age,
+  relay publication, errors, batch latency and leadership, consumer outcomes, dead letters,
+  projection lag and Kafka client metrics. `X-Correlation-Id` is carried into events. Docker
+  Compose gains Kafka (KRaft) and Schema Registry services.
+- Projection and relay runbooks in `docs/OPERATIONS.md`.
+
 - Review-item severities: verifier warnings and integration review items carry a severity
   (CRITICAL for contradicting callbacks; HIGH for unconfirmed fences and callbacks unmatched past
   their retry window; MEDIUM for callbacks pending too long and payments in flight past the

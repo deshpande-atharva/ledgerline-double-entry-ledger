@@ -86,7 +86,31 @@
 - Ordered pessimistic locking has been validated for correctness under concurrency, but not yet
   compared with Serializable-with-retry or optimistic versioning (ADR-0005 remains Proposed).
 - Only a local smoke load run exists; no performance benchmarks have been taken.
-- No Kafka integration or UI. Processors are simulated by the `processor-simulator` subproject.
+- No UI. Processors are simulated by the `processor-simulator` subproject.
+
+### Events
+
+- Publication starts with migration V22. Facts recorded earlier have no events and no historical
+  export exists (ADR-0024).
+- Events are at least once: a relay crash between an acknowledgement and marking the row
+  publishes it again. Consumers deduplicate; external consumers must do the same by event id.
+- One relay publishes per database. Its throughput has not been measured.
+- A row that cannot be serialized or published blocks every row behind it until it is fixed, to
+  keep per-aggregate order. The backlog metrics and the runbook cover it.
+- A consumer record whose dead-letter publication fails is retried in place and its partition does
+  not advance until the dead-letter topic accepts it.
+- A relay started while the Schema Registry is unreachable publishes nothing until the registry
+  returns. Consumption during a registry outage is not tested.
+- Events written by scheduled jobs (expiry, resolution, callback retries) carry a random
+  correlation id; only HTTP requests propagate `X-Correlation-Id`.
+- Published outbox rows, inbox rows and dead-letter replay records are kept indefinitely; the
+  retention policy is deferred.
+- Schema evolution is checked against BACKWARD compatibility only. Under Avro's rules removing a
+  field is BACKWARD compatible, so the build does not stop a field removal that an older reader
+  still needs; the schema history review does.
+- The merchant activity projection is eventually consistent; its lag is exposed but not bounded.
+- Kafka runs as a single KRaft node with replication factor 1 in Compose and tests; no multi-broker
+  or failover behaviour of Kafka itself is tested.
 
 ## Operational
 
@@ -97,6 +121,8 @@
 - The hold expiry job runs on every application instance; concurrent runs skip each other's
   locked holds rather than coordinating. Its batch size and schedule are configuration, not
   measured.
+- The outbox relay's leadership connection is opened outside the pool and keeps the server's
+  timeout defaults.
 - The Compose environment is for local development only: credentials come from a local `.env`
   file with development values, there is no TLS, and PostgreSQL is tuned with image defaults.
 - The role initialisation script runs only when the PostgreSQL data volume is first created.

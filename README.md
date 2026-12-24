@@ -67,10 +67,19 @@ The ledger core and its posting API are implemented and tested. Implemented:
   a wallet payment together with its hold, and a capture at or after the expiry is refused;
 - a separate processor simulator application with configurable failure modes, used by the tests;
 - balance rebuild from the journal: verify by default, repair only on request and only when a
-  difference exists.
+  difference exists;
+- domain events: every posted transaction, payment and refund transition, FX conversion and
+  period close writes an event in the same database transaction (the database refuses a commit
+  without it), and a single relay publishes the events to Kafka in order per aggregate, as Avro
+  records checked against a Schema Registry. Delivery is at least once; consumers apply each event
+  once by recording it in the same transaction as its effect, and records they cannot process go
+  to a dead-letter topic from which they can be replayed. The ledger never reads balances from
+  Kafka;
+- a merchant activity read model built from payment events, eventually consistent, rebuildable
+  from the topic without downtime, and checked against the payment tables.
 
 Not built yet: rate feeds and
-FX revaluation; maker-checker approval of adjustments; messaging and webhooks; settlement;
+FX revaluation; maker-checker approval of adjustments; merchant webhooks; settlement;
 reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
@@ -82,9 +91,10 @@ reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 | Framework | Spring Boot 4.1 |
 | Persistence | PostgreSQL 18, Spring JDBC (`JdbcClient`), Flyway |
 | API and security | Spring MVC, Spring Security (API keys), springdoc-openapi |
+| Events | Apache Kafka 4.2 (KRaft), Spring Kafka, Apache Avro, Confluent Schema Registry |
 | Metrics | Micrometer with the Prometheus registry |
 | Build | Gradle (Kotlin DSL, version catalog, wrapper) |
-| Tests | JUnit Jupiter, AssertJ, jqwik, ArchUnit, Testcontainers |
+| Tests | JUnit Jupiter, AssertJ, jqwik, ArchUnit, Testcontainers (PostgreSQL, Kafka, Schema Registry) |
 | Local environment | Docker Compose |
 
 The reasons for these choices are recorded in [docs/adr](docs/adr).
@@ -103,6 +113,7 @@ The reasons for these choices are recorded in [docs/adr](docs/adr).
 ./gradlew check            # formatting check, unit tests and integration tests
 ./gradlew test             # unit tests only
 ./gradlew integrationTest  # integration tests only (needs Docker)
+./gradlew :ledger-service:kafkaTest          # only the event tests (Kafka, Schema Registry)
 ./gradlew spotlessApply    # format sources
 ./gradlew :ledger-service:concurrencyStudy   # multi-threaded posting workloads (minutes)
 ```
@@ -121,10 +132,17 @@ database.
 ```sh
 cp .env.example .env       # local development values; .env is not committed
 docker compose -f docker/compose.yaml --env-file .env up -d
+./gradlew :ledger-service:registerSchemas  # once per new Schema Registry volume
 ./gradlew :ledger-service:bootRun --args='--spring.profiles.active=local'
 curl http://localhost:8080/actuator/health
 docker compose -f docker/compose.yaml --env-file .env down
 ```
+
+Compose starts PostgreSQL, a single-node Kafka broker (KRaft) and a Schema Registry, all bound to
+`127.0.0.1`. The application creates its topics on start and publishes through the relay; it does
+not register schemas itself, so `registerSchemas` (against `http://localhost:8081`, or
+`-PschemaRegistryUrl=...`) must run first. Until it has, postings still succeed and their events
+wait in the outbox.
 
 ### API keys
 
@@ -244,6 +262,13 @@ curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/balance-rebuilds \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+Payment events feed the merchant activity read model; it lags the payment by the publication
+and consumption delay, which the response reports as `lagEvents`:
+
+```sh
+curl -s http://localhost:8080/v1/merchants/$MERCHANT/activity -H "Authorization: Bearer $TOKEN"
+```
+
 Card tokens are simulated strings (`tok_...`); a token containing 12 or more consecutive digits is
 rejected, so card numbers cannot be stored. A payment response
 is `201` when the outcome is known and `202` while it is unknown or in flight; replaying a payment
@@ -256,7 +281,8 @@ nothing. Errors are `application/problem+json` with a stable `code`. The full co
 
 The `local` profile reads `.env` from the repository root. If port 5432 is already used on your
 machine, set `POSTGRES_HOST_PORT` in `.env` to a free port; both Compose and the application use
-it. PostgreSQL is bound to `127.0.0.1` only.
+it. `KAFKA_HOST_PORT` (default 9092) and `SCHEMA_REGISTRY_HOST_PORT` (default 8081) work the same
+way. PostgreSQL is bound to `127.0.0.1` only.
 
 `docker compose ... down -v` also deletes the data volume; the role initialisation script runs
 again on the next start.
