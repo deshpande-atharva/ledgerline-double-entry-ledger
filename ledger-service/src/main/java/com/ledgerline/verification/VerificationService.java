@@ -253,7 +253,8 @@ public class VerificationService {
                     Map.of(
                         "paymentId", o.paymentId(),
                         "status", o.status(),
-                        "since", o.since().toString()))));
+                        "since", o.since().toString(),
+                        "reason", o.reason()))));
     warnings.addAll(
         warnings(
             ReviewSeverity.CALLBACK_NEEDS_REVIEW,

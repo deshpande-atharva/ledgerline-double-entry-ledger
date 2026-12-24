@@ -218,7 +218,8 @@ public class PaymentConsistencyQueries {
         limit);
   }
 
-  public List<OverduePayment> overdueInFlight(LedgerId ledgerId, Instant before, int limit) {
+  public List<OverduePayment> overdueInFlight(
+      LedgerId ledgerId, Instant before, Instant escalateBefore, int limit) {
     return jdbc.sql(
             "SELECT id, status, updated_at FROM ledger.payment_intents"
                 + " WHERE ledger_id = :ledgerId"
@@ -227,11 +228,11 @@ public class PaymentConsistencyQueries {
         .param("ledgerId", ledgerId.value())
         .param("before", PaymentRepository.sql(before))
         .param("limit", limit)
-        .query((rs, n) ->
-            new OverduePayment(
-                rs.getString("id"),
-                rs.getString("status"),
-                PaymentRepository.instant(rs, "updated_at")))
+        .query((rs, n) -> {
+          Instant since = PaymentRepository.instant(rs, "updated_at");
+          return new OverduePayment(
+              rs.getString("id"), rs.getString("status"), since, since.isBefore(escalateBefore));
+        })
         .list();
   }
 
@@ -365,11 +366,12 @@ public class PaymentConsistencyQueries {
   /**
    * The number of open review items across the database, by severity: contradicting callbacks
    * (CRITICAL); unmatched callbacks past their retry window and unconfirmed fences older than
-   * {@code fenceBefore} (HIGH); callbacks pending since before {@code pendingBefore} and payments
-   * in flight since before {@code inFlightBefore} (MEDIUM).
+   * {@code fenceBefore} and payments in flight since before {@code escalateBefore} (HIGH);
+   * callbacks pending since before {@code pendingBefore} and payments in flight since before {@code
+   * inFlightBefore} but not before {@code escalateBefore} (MEDIUM).
    */
   public Map<ReviewSeverity, Long> reviewItemCounts(
-      Instant pendingBefore, Instant fenceBefore, Instant inFlightBefore) {
+      Instant pendingBefore, Instant fenceBefore, Instant inFlightBefore, Instant escalateBefore) {
     return jdbc.sql(
             "SELECT"
                 + " (SELECT count(*) FROM ledger.processor_callbacks WHERE status = 'CONFLICT')"
@@ -377,15 +379,20 @@ public class PaymentConsistencyQueries {
                 + " (SELECT count(*) FROM ledger.processor_callbacks"
                 + "   WHERE status = 'UNMATCHED' AND next_retry_at IS NULL)"
                 + " + (SELECT count(*) FROM ledger.payment_intents WHERE status = 'FAILED'"
-                + "   AND fence_state = 'PENDING' AND updated_at < :fenceBefore) AS high,"
+                + "   AND fence_state = 'PENDING' AND updated_at < :fenceBefore)"
+                + " + (SELECT count(*) FROM ledger.payment_intents"
+                + "   WHERE status IN ('AUTHORIZING', 'CAPTURING', 'CANCELING')"
+                + "   AND updated_at < :escalateBefore) AS high,"
                 + " (SELECT count(*) FROM ledger.processor_callbacks"
                 + "   WHERE status = 'PENDING' AND received_at < :pendingBefore)"
                 + " + (SELECT count(*) FROM ledger.payment_intents"
                 + "   WHERE status IN ('AUTHORIZING', 'CAPTURING', 'CANCELING')"
-                + "   AND updated_at < :inFlightBefore) AS medium")
+                + "   AND updated_at < :inFlightBefore AND updated_at >= :escalateBefore)"
+                + " AS medium")
         .param("pendingBefore", PaymentRepository.sql(pendingBefore))
         .param("fenceBefore", PaymentRepository.sql(fenceBefore))
         .param("inFlightBefore", PaymentRepository.sql(inFlightBefore))
+        .param("escalateBefore", PaymentRepository.sql(escalateBefore))
         .query((rs, n) ->
             Map.of(
                 ReviewSeverity.CRITICAL, rs.getLong("critical"),

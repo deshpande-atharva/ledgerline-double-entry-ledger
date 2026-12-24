@@ -8,11 +8,13 @@ package com.ledgerline.payments.domain;
  * <ul>
  *   <li>{@code CRITICAL}: a processor contradicts a recorded definite outcome; money may have moved
  *       differently from what the ledger says.
- *   <li>{@code HIGH}: a failed authorization's fence is unconfirmed past its threshold, or a
- *       callback stayed unmatched past its retry window; a processor may hold funds or know of an
- *       operation the ledger does not.
+ *   <li>{@code HIGH}: a failed authorization's fence is unconfirmed past its threshold, a callback
+ *       stayed unmatched past its retry window, or a payment is still in flight past the escalation
+ *       threshold; a processor may hold funds or know of an operation the ledger does not, or
+ *       recovery has not run for far longer than it should.
  *   <li>{@code MEDIUM}: a callback is still unprocessed past its threshold, or a payment is still
- *       in flight past the recovery threshold; automatic handling is late.
+ *       in flight past the recovery threshold but not yet past the escalation threshold; automatic
+ *       handling is late.
  * </ul>
  */
 public enum ReviewSeverity {
@@ -24,6 +26,12 @@ public enum ReviewSeverity {
   public static final String FENCE_NOT_CONFIRMED = "fence_not_confirmed";
   public static final String PAYMENT_IN_FLIGHT_OVERDUE = "payment_in_flight_overdue";
 
+  /** Reason of an in-flight payment past the recovery threshold. */
+  public static final String OVERDUE = "OVERDUE";
+
+  /** Reason of an in-flight payment past the longer escalation threshold. */
+  public static final String ESCALATED = "ESCALATED";
+
   /** The severity of a review item, from its check and, for callbacks, the callback status. */
   public static ReviewSeverity of(String check, String reason) {
     return switch (check) {
@@ -34,6 +42,7 @@ public enum ReviewSeverity {
             default -> MEDIUM;
           };
       case FENCE_NOT_CONFIRMED -> HIGH;
+      case PAYMENT_IN_FLIGHT_OVERDUE -> ESCALATED.equals(reason) ? HIGH : MEDIUM;
       default -> MEDIUM;
     };
   }

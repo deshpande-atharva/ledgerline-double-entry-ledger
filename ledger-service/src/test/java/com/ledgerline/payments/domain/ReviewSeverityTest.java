@@ -17,5 +17,9 @@ class ReviewSeverityTest {
     assertThat(ReviewSeverity.of("fence_not_confirmed", null)).isEqualTo(ReviewSeverity.HIGH);
     assertThat(ReviewSeverity.of("payment_in_flight_overdue", null))
         .isEqualTo(ReviewSeverity.MEDIUM);
+    assertThat(ReviewSeverity.of("payment_in_flight_overdue", "OVERDUE"))
+        .isEqualTo(ReviewSeverity.MEDIUM);
+    assertThat(ReviewSeverity.of("payment_in_flight_overdue", "ESCALATED"))
+        .isEqualTo(ReviewSeverity.HIGH);
   }
 }

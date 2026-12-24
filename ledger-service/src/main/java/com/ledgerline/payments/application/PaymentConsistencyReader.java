@@ -31,6 +31,7 @@ public class PaymentConsistencyReader {
   private final Clock clock;
   private final Duration callbackPendingWarning;
   private final Duration fenceWarning;
+  private final Duration inFlightEscalation;
 
   PaymentConsistencyReader(
       PaymentConsistencyQueries queries,
@@ -38,7 +39,16 @@ public class PaymentConsistencyReader {
       Clock clock,
       @Value("${ledgerline.payments.verification.callback-pending-warning:5m}")
           Duration callbackPendingWarning,
-      @Value("${ledgerline.payments.verification.fence-warning:15m}") Duration fenceWarning) {
+      @Value("${ledgerline.payments.verification.fence-warning:15m}") Duration fenceWarning,
+      @Value("${ledgerline.payments.verification.in-flight-escalation:2h}")
+          Duration inFlightEscalation) {
+    if (inFlightEscalation.compareTo(settings.interruptedAfter()) <= 0) {
+      throw new IllegalArgumentException(
+          "ledgerline.payments.verification.in-flight-escalation must exceed the recovery"
+              + " threshold of "
+              + settings.interruptedAfter());
+    }
+    this.inFlightEscalation = inFlightEscalation;
     this.queries = queries;
     this.settings = settings;
     this.clock = clock;
@@ -92,7 +102,8 @@ public class PaymentConsistencyReader {
     return queries.reviewItemCounts(
         now.minus(callbackPendingWarning),
         now.minus(fenceWarning),
-        now.minus(settings.interruptedAfter()));
+        now.minus(settings.interruptedAfter()),
+        now.minus(inFlightEscalation));
   }
 
   /** Failed card authorizations whose fence is still unconfirmed after the warning threshold. */
@@ -121,10 +132,14 @@ public class PaymentConsistencyReader {
     return queries.processorAssignmentIssues(ledgerId, limit);
   }
 
-  /** Payments in flight for longer than the recovery threshold: recovery should have run. */
+  /**
+   * Payments in flight for longer than the recovery threshold: recovery should have run. Those in
+   * flight for longer than the escalation threshold are marked escalated.
+   */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<OverduePayment> overdueInFlight(LedgerId ledgerId, int limit) {
+    Instant now = clock.instant();
     return queries.overdueInFlight(
-        ledgerId, clock.instant().minus(settings.interruptedAfter()), limit);
+        ledgerId, now.minus(settings.interruptedAfter()), now.minus(inFlightEscalation), limit);
   }
 }

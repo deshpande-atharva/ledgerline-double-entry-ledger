@@ -1085,7 +1085,8 @@ for invariants the system itself guarantees; a warning is a review item with a s
 | A failed authorization whose fence is unconfirmed after `ledgerline.payments.verification.fence-warning`, default 15 minutes (`fence_not_confirmed`) | The verifier run of the payment's ledger | HIGH |
 | A callback matching no payment after its retry window (`callback_needs_review`, `UNMATCHED`) | `GET /v1/processor-integrations/{code}/review-items` | HIGH |
 | A callback still unprocessed after `ledgerline.payments.verification.callback-pending-warning`, default 5 minutes (`callback_needs_review`, `PENDING`) | The integration's review items (or the payment's ledger once matched) | MEDIUM |
-| A payment in flight for longer than the recovery threshold (`payment_in_flight_overdue`) | The verifier run of the payment's ledger | MEDIUM |
+| A payment in flight for longer than the recovery threshold (`payment_in_flight_overdue`, `OVERDUE`) | The verifier run of the payment's ledger | MEDIUM |
+| A payment in flight for longer than `ledgerline.payments.verification.in-flight-escalation`, default 2 hours, which must exceed the recovery threshold (`payment_in_flight_overdue`, `ESCALATED`) | The verifier run of the payment's ledger | HIGH |
 
 The gauge `ledger_review_items{severity}` counts the open review items of each severity across the
 database, from one query reused for `ledgerline.review-items.cache` (default 15 s). Alert

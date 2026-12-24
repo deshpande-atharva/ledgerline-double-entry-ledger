@@ -245,6 +245,38 @@ class PaymentVerificationIT extends PaymentsApiTest {
         });
   }
 
+  @Test
+  void paymentInFlightPastTheEscalationThresholdIsAHighSeverityWarning() throws SQLException {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID medium =
+        id(createPayment(key(), cardPayment(f.merchantId(), "5.00", "tok_visa_ok", "MANUAL")));
+    UUID high =
+        id(createPayment(key(), cardPayment(f.merchantId(), "6.00", "tok_visa_ok", "MANUAL")));
+    long highBefore = reviewItems(ReviewSeverity.HIGH);
+    long mediumBefore = reviewItems(ReviewSeverity.MEDIUM);
+
+    tamper(
+        PAYMENT_TRIGGERS,
+        "UPDATE ledger.payment_intents SET status = 'CAPTURING',"
+            + " updated_at = now() - interval '1 hour' WHERE id = ?",
+        medium);
+    tamper(
+        PAYMENT_TRIGGERS,
+        "UPDATE ledger.payment_intents SET status = 'CANCELING',"
+            + " updated_at = now() - interval '3 hours' WHERE id = ?",
+        high);
+
+    VerificationRun run = verify(f);
+    assertThat(run.violations()).isEmpty();
+    assertThat(run.warnings())
+        .filteredOn(w -> w.check().equals("payment_in_flight_overdue"))
+        .extracting(
+            w -> w.detail().get("paymentId") + ":" + w.detail().get("reason") + ":" + w.severity())
+        .containsExactlyInAnyOrder(medium + ":OVERDUE:MEDIUM", high + ":ESCALATED:HIGH");
+    assertThat(reviewItems(ReviewSeverity.HIGH)).isGreaterThanOrEqualTo(highBefore + 1);
+    assertThat(reviewItems(ReviewSeverity.MEDIUM)).isGreaterThanOrEqualTo(mediumBefore + 1);
+  }
+
   private static final List<String> REFUND_TRIGGERS =
       List.of(
           "payment_refunds payment_refunds_lifecycle",
