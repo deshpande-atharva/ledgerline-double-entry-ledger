@@ -219,10 +219,12 @@ test instead of the build.
 - **Schema compatibility.** `SchemaHistoryTest` (unit) requires each schema in `src/main/avro` to
   equal the last recorded version in `src/main/avro-history` unless a new version is recorded
   (`-PupdateSchemaHistory=true`). `SchemaRegistryCompatibilityIT` registers the current schemas
-  against a real registry with BACKWARD compatibility, shows that an incompatible change (a new
-  field without a default, a changed field type) is rejected and a compatible one (a new optional
-  field with a default) is accepted, and that a reader on the older schema reads events written
-  with the newer one.
+  against a real registry with FULL_TRANSITIVE compatibility. It shows that a new field without a
+  default, a removed field without a default, a changed field type, and a schema compatible only
+  with the latest version are rejected before anything is registered; that adding or removing a
+  field with a default is accepted; and that a reader on the older schema reads events written with
+  the newer one. `SchemaHistoryTest` checks the same rule offline: the current schema reads every
+  recorded version and every recorded version reads the current schema.
 - **Round trips.** Every event maps to Avro JSON and Avro binary and back without loss, with money
   as `long` minor units and decimals as strings (`EventRoundTripTest`).
 - **Completeness.** Owner-role raw-SQL tests show that a posted transaction, payment timeline

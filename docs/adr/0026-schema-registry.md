@@ -1,4 +1,4 @@
-# ADR-0026: Confluent Schema Registry with Avro and BACKWARD compatibility
+# ADR-0026: Confluent Schema Registry with Avro and FULL_TRANSITIVE compatibility
 
 - Status: Accepted
 - Date: 2026-12-24
@@ -35,18 +35,37 @@ mode, and `io.confluent:kafka-avro-serializer:8.2.5` with Apache Avro 1.12.1.
   `PaymentStatusChanged` and `RefundStatusChanged`, so that refund events share the payment's key
   and partition. `TopicNameStrategy` allows one schema per topic. Subjects are the full record
   names, for example `com.ledgerline.events.v1.PaymentStatusChanged`.
-- **Compatibility: BACKWARD** for every subject (set on registration, and as the registry default
-  in Compose). New consumers can read old events. Enum-like values (statuses, kinds, directions)
-  are strings, so adding a value is not a schema change.
+- **Compatibility: FULL_TRANSITIVE** for every subject (set on registration, and as the registry
+  default in Compose and tests). A new schema must read data written with every earlier version,
+  and every earlier version must read data written with it. Enum-like values (statuses, kinds,
+  directions) are strings, so adding a value is not a schema change. This replaced the initial
+  BACKWARD setting; see "Change: FULL_TRANSITIVE" below.
 - **Schemas** live in `ledger-service/src/main/avro`, one file per event, namespace
   `com.ledgerline.events.v1`, compiled by a `buildSrc` task. The last registered version of each
   subject is kept in `src/main/avro-history`. A unit test fails if a schema differs from its
   history without a recorded new version, and an integration test registers the current schemas
   against a real registry and fails on an incompatible change. `./gradlew registerSchemas
   -PschemaRegistryUrl=...` registers them; the service never auto-registers.
-- **Avro BACKWARD rules, as observed.** Adding a field with a default and removing a field are
-  both accepted; adding a field without a default and changing a field's type are rejected.
-  Removing a field is BACKWARD compatible because a new reader simply ignores it in old data.
+- **Avro rules under FULL_TRANSITIVE, as tested.** Adding or removing a field that has a default
+  is accepted. Adding a field without a default, removing a field without a default, and changing
+  a field's type are rejected, as is a schema compatible with the latest version but not with an
+  older one. The registrar checks every existing version of a subject in both directions with
+  Avro's own resolution rules before it registers anything, then registers under
+  FULL_TRANSITIVE, so the registry enforces the same rule again.
+
+## Change: FULL_TRANSITIVE
+
+The first version of this decision used BACKWARD. Under BACKWARD, removing a field is accepted
+because a new reader ignores it in old data, so the build did not stop a removal that an older
+consumer still needed. FULL_TRANSITIVE closes that gap for two reasons:
+
+- Projection rebuilds replay a topic from the earliest offset, so the current consumers must read
+  every historical version, not only the previous one (transitive).
+- Consumers are deployed independently of the producer, so a consumer that has not been upgraded
+  yet must read events written with the newer schema (forward as well as backward).
+
+The cost is that a field can be added or removed only if it has a default; a required field can
+never be removed, only deprecated by documentation.
 
 ## Consequences
 
@@ -58,4 +77,5 @@ mode, and `io.confluent:kafka-avro-serializer:8.2.5` with Apache Avro 1.12.1.
 ## Revisit when
 
 - The Community License terms conflict with a deployment target: switch to Apicurio.
-- A consumer needs FORWARD or FULL compatibility.
+- A required field must be removed: that needs a new subject (a new record name or namespace
+  version) and a migration plan for consumers, not a compatibility exception.

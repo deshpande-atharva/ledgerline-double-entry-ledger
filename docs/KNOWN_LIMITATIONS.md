@@ -105,9 +105,6 @@
   correlation id; only HTTP requests propagate `X-Correlation-Id`.
 - Published outbox rows, inbox rows and dead-letter replay records are kept indefinitely; the
   retention policy is deferred.
-- Schema evolution is checked against BACKWARD compatibility only. Under Avro's rules removing a
-  field is BACKWARD compatible, so the build does not stop a field removal that an older reader
-  still needs; the schema history review does.
 - The merchant activity projection is eventually consistent; its lag is exposed but not bounded.
 - Kafka runs as a single KRaft node with replication factor 1 in Compose and tests; no multi-broker
   or failover behaviour of Kafka itself is tested.

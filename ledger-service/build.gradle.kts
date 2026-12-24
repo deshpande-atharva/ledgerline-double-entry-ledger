@@ -37,7 +37,7 @@ tasks.register<JavaExec>("registerSchemas") {
     group = "events"
     description =
         "Registers the event schemas with a Schema Registry (-PschemaRegistryUrl=...), failing on" +
-        " any schema that is not BACKWARD compatible."
+        " any schema that is not FULL_TRANSITIVE compatible with its subject."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass = "com.ledgerline.outbox.SchemaRegistrar"
     args(providers.gradleProperty("schemaRegistryUrl").orElse("http://localhost:8081").get())

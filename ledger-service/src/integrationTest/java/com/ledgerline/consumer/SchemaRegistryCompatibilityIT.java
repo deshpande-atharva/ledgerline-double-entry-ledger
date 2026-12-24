@@ -58,11 +58,11 @@ class SchemaRegistryCompatibilityIT extends PostgresTestSupport {
   }
 
   @Test
-  void everySubjectHasBackwardCompatibilityAndThisBuildsSchemaAsItsLatestVersion()
+  void everySubjectHasFullTransitiveCompatibilityAndThisBuildsSchemaAsItsLatestVersion()
       throws Exception {
     for (Class<? extends SpecificRecord> type : EventTypes.ALL) {
       String subject = EventTypes.subject(type);
-      assertThat(client.getCompatibility(subject)).isEqualTo("BACKWARD");
+      assertThat(client.getCompatibility(subject)).isEqualTo("FULL_TRANSITIVE");
       Schema latest =
           new Schema.Parser().parse(client.getLatestSchemaMetadata(subject).getSchema());
       assertThat(latest).isEqualTo(SpecificData.get().getSchema(type));
@@ -70,7 +70,8 @@ class SchemaRegistryCompatibilityIT extends PostgresTestSupport {
   }
 
   @Test
-  void theRecordedHistoryFollowedByThisBuildRegistersUnderBackwardCompatibility() throws Exception {
+  void theRecordedHistoryFollowedByThisBuildRegistersUnderFullTransitiveCompatibility()
+      throws Exception {
     String prefix = "history-check-" + UUID.randomUUID() + ".";
     Path history = Path.of(System.getProperty("ledgerline.schema-history.dir"));
     for (Class<? extends SpecificRecord> type : EventTypes.ALL) {
@@ -85,7 +86,7 @@ class SchemaRegistryCompatibilityIT extends PostgresTestSupport {
         registrar.register(Map.of(subject, new Schema.Parser().parse(Files.readString(version))));
       }
       registrar.register(Map.of(subject, SpecificData.get().getSchema(type)));
-      assertThat(client.getCompatibility(subject)).isEqualTo("BACKWARD");
+      assertThat(client.getCompatibility(subject)).isEqualTo("FULL_TRANSITIVE");
     }
   }
 
@@ -109,9 +110,57 @@ class SchemaRegistryCompatibilityIT extends PostgresTestSupport {
   }
 
   @Test
-  void removingAFieldIsBackwardCompatibleUnderAvroResolutionRules() throws Exception {
+  void removingAFieldWithoutADefaultIsRejected() throws Exception {
+    Schema removed = without(PAYMENT, "amount_minor");
+    assertThat(client.testCompatibility(PAYMENT_SUBJECT, new AvroSchema(removed))).isFalse();
+    assertRejectedByTheRegistrar(removed);
+  }
+
+  @Test
+  void removingAFieldWithADefaultIsAccepted() throws Exception {
     Schema removed = without(PAYMENT, "attempt_id");
     assertThat(client.testCompatibility(PAYMENT_SUBJECT, new AvroSchema(removed))).isTrue();
+    String subject = "removal-check-" + UUID.randomUUID() + "." + PAYMENT_SUBJECT;
+    SchemaRegistrar registrar = new SchemaRegistrar(client);
+    registrar.register(Map.of(subject, PAYMENT));
+    registrar.register(Map.of(subject, removed));
+    assertThat(client.getAllVersions(subject)).hasSize(2);
+  }
+
+  @Test
+  void addingAFieldWithoutADefaultIsRejected() throws Exception {
+    Schema added = withField(PAYMENT, field("risk_score", "\"long\"", false));
+    assertThat(client.testCompatibility(PAYMENT_SUBJECT, new AvroSchema(added))).isFalse();
+    assertRejectedByTheRegistrar(added);
+  }
+
+  @Test
+  void aSchemaIncompatibleOnlyWithAnOlderVersionIsRejected() throws Exception {
+    String subject = "transitive-check-" + UUID.randomUUID() + "." + PAYMENT_SUBJECT;
+    Schema channelRequired = withField(PAYMENT, field("channel", "\"string\"", false));
+    Schema channelOptional = withField(PAYMENT, field("channel", "[\"null\", \"string\"]", true));
+    SchemaRegistrar registrar = new SchemaRegistrar(client);
+    registrar.register(Map.of(subject, channelRequired));
+    client.updateCompatibility(subject, "NONE");
+    client.register(subject, new AvroSchema(channelOptional));
+    client.updateCompatibility(subject, SchemaRegistrar.COMPATIBILITY);
+    assertThat(client.getAllVersions(subject)).hasSize(2);
+
+    assertThat(SchemaRegistrar.mutuallyCompatible(PAYMENT, channelOptional)).isTrue();
+    assertThat(SchemaRegistrar.mutuallyCompatible(PAYMENT, channelRequired)).isFalse();
+    assertThatThrownBy(() -> registrar.register(Map.of(subject, PAYMENT)))
+        .isInstanceOf(SchemaRegistrar.IncompatibleSchemaException.class)
+        .hasMessageContaining(subject);
+    assertThat(client.getAllVersions(subject)).hasSize(2);
+  }
+
+  private void assertRejectedByTheRegistrar(Schema incompatible) throws Exception {
+    int versionsBefore = client.getAllVersions(PAYMENT_SUBJECT).size();
+    assertThatThrownBy(
+            () -> new SchemaRegistrar(client).register(Map.of(PAYMENT_SUBJECT, incompatible)))
+        .isInstanceOf(SchemaRegistrar.IncompatibleSchemaException.class)
+        .hasMessageContaining(PAYMENT_SUBJECT);
+    assertThat(client.getAllVersions(PAYMENT_SUBJECT)).hasSize(versionsBefore);
   }
 
   @Test

@@ -18,10 +18,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
- * Every published schema has a committed history, one file per released version, and the schema of
- * this build must read every historical version (BACKWARD compatibility, the rule the Schema
- * Registry enforces per subject). A changed schema fails here until it is recorded as a new version
- * with {@code -PupdateSchemaHistory=true}; an incompatible one fails either way.
+ * Every published schema has a committed history, one file per released version. The schema of this
+ * build must read every historical version, and every historical version must read it
+ * (FULL_TRANSITIVE compatibility, the rule the Schema Registry enforces per subject). A changed
+ * schema fails here until it is recorded as a new version with {@code -PupdateSchemaHistory=true};
+ * an incompatible one fails either way.
  */
 class SchemaHistoryTest {
 
@@ -68,6 +69,20 @@ class SchemaHistoryTest {
           SchemaCompatibility.checkReaderWriterCompatibility(current, parse(version));
       assertThat(result.getType())
           .as("%s reading %s: %s", EventTypes.subject(type), version.getFileName(), result)
+          .isEqualTo(SchemaCompatibility.SchemaCompatibilityType.COMPATIBLE);
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("eventTypes")
+  void everyRecordedVersionReadsTheCurrentSchema(Class<? extends SpecificRecord> type)
+      throws IOException {
+    Schema current = SpecificData.get().getSchema(type);
+    for (Path version : versions(type)) {
+      SchemaCompatibility.SchemaPairCompatibility result =
+          SchemaCompatibility.checkReaderWriterCompatibility(parse(version), current);
+      assertThat(result.getType())
+          .as("%s as read by %s: %s", EventTypes.subject(type), version.getFileName(), result)
           .isEqualTo(SchemaCompatibility.SchemaCompatibilityType.COMPATIBLE);
     }
   }

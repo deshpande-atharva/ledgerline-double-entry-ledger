@@ -860,7 +860,7 @@ transaction. End-to-end exactly-once delivery is not claimed.
 | `AccountingPeriodClosed` | `ledgerline.periods` | period id | a period is closed, with its closing balances |
 
 Schemas are Avro records in namespace `com.ledgerline.events.v1`
-(`ledger-service/src/main/avro`), registered under `RecordNameStrategy` subjects with BACKWARD
+(`ledger-service/src/main/avro`), registered under `RecordNameStrategy` subjects with FULL_TRANSITIVE
 compatibility ([ADR-0026](adr/0026-schema-registry.md)). Each event carries an envelope: event id,
 event type and schema version, occurred and recorded time, aggregate type, id and version
 (contiguous per aggregate from 1), ledger id, correlation id (from `X-Correlation-Id` on HTTP

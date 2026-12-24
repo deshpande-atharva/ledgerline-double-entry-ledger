@@ -15,7 +15,7 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * One Kafka broker (KRaft) and one Schema Registry per test JVM, on a private Docker network, with
  * bounded heaps and memory limits. Started on first use, after which this build's event schemas are
- * registered with BACKWARD compatibility, as a deployment registers them.
+ * registered with FULL_TRANSITIVE compatibility, as a deployment registers them.
  */
 public final class EventInfrastructure {
 
@@ -45,7 +45,7 @@ public final class EventInfrastructure {
           .withEnv("SCHEMA_REGISTRY_HOST_NAME", "schema-registry")
           .withEnv("SCHEMA_REGISTRY_LISTENERS", "http://0.0.0.0:8081")
           .withEnv("SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS", "PLAINTEXT://kafka:19092")
-          .withEnv("SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL", "backward")
+          .withEnv("SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL", "full_transitive")
           .withEnv("SCHEMA_REGISTRY_HEAP_OPTS", "-Xms128m -Xmx256m")
           .withCreateContainerCmdModifier(
               cmd -> cmd.getHostConfig().withMemory(REGISTRY_MEMORY_BYTES))
