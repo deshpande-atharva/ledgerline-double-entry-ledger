@@ -28,3 +28,4 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0020](0020-processor-simulator-and-resilience.md) | Processor simulator, circuit breaker and contract tests | Accepted |
 | [0021](0021-authorization-fencing.md) | Fencing failed authorizations | Accepted |
 | [0022](0022-processor-callback-inbox.md) | Processor callbacks through a durable inbox | Accepted |
+| [0023](0023-append-only-migrations.md) | Append-only database migrations | Accepted |
