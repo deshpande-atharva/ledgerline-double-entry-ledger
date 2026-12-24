@@ -51,7 +51,8 @@ record PaymentResponse(
     Instant updatedAt,
     long version,
     List<Attempt> attempts,
-    List<Event> events) {
+    List<Event> events,
+    List<RefundResponse> refunds) {
 
   record Attempt(
       UUID id,
@@ -66,7 +67,9 @@ record PaymentResponse(
       AttemptOutcome outcome,
       @Schema(nullable = true) Integer httpStatus,
       @Schema(nullable = true) String errorClass,
-      @Schema(nullable = true) Long latencyMs) {}
+      @Schema(nullable = true) Long latencyMs,
+      @Schema(nullable = true, description = "REFUND requests: the refund they belong to")
+          UUID refundId) {}
 
   record Event(
       int seq,

@@ -31,6 +31,10 @@ public interface ProcessorClient {
    */
   ProcessorResult inquire(Processor processor, String idempotencyKey, PaymentOperation operation);
 
+  /** Refunds part or all of a captured authorization. */
+  ProcessorResult refund(
+      Processor processor, String idempotencyKey, String authorizationReference, long amountMinor);
+
   /**
    * Fences an authorization key: a cancel without an authorization reference, sent under the key of
    * an authorization the processor had no record of. The processor voids any authorization created

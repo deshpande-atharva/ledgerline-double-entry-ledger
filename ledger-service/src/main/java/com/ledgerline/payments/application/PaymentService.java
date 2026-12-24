@@ -14,7 +14,11 @@ import com.ledgerline.payments.domain.PaymentId;
 import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.ProcessorResult;
+import com.ledgerline.payments.domain.Refund;
+import com.ledgerline.payments.domain.RefundId;
+import com.ledgerline.payments.domain.RefundStatus;
 import com.ledgerline.payments.persistence.PaymentRepository;
+import com.ledgerline.payments.persistence.RefundRepository;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,19 +40,25 @@ public class PaymentService {
   private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
   private final PaymentSteps steps;
+  private final RefundSteps refundSteps;
   private final PaymentRepository payments;
+  private final RefundRepository refunds;
   private final ProcessorClient processors;
   private final ProcessorCallObserver observer;
   private final PaymentMetrics metrics;
 
   PaymentService(
       PaymentSteps steps,
+      RefundSteps refundSteps,
       PaymentRepository payments,
+      RefundRepository refunds,
       ProcessorClient processors,
       ObjectProvider<ProcessorCallObserver> observer,
       PaymentMetrics metrics) {
     this.steps = steps;
+    this.refundSteps = refundSteps;
     this.payments = payments;
+    this.refunds = refunds;
     this.processors = processors;
     this.observer = observer.getIfAvailable(() -> ProcessorCallObserver.NONE);
     this.metrics = metrics;
@@ -86,6 +96,52 @@ public class PaymentService {
     }
     run(start, request.principal());
     return new PaymentOutcome(view(id), false);
+  }
+
+  /**
+   * Refunds {@code amountMinor} of a captured payment. A replay returns the refund as it now
+   * stands, after first trying to resolve it if its outcome is unknown.
+   */
+  public RefundOutcome refund(
+      PaymentRequest request, PaymentId id, long amountMinor, String reason) {
+    RefundSteps.Started started = refundSteps.start(request, id, amountMinor, reason);
+    if (started.replayed()) {
+      if (findRefund(started.refundId()).status() == RefundStatus.UNKNOWN) {
+        resolveRefund(started.refundId(), request.principal());
+      }
+      return new RefundOutcome(findRefund(started.refundId()), true);
+    }
+    started.send().ifPresent(send -> executeRefund(send, request.principal()));
+    return new RefundOutcome(findRefund(started.refundId()), false);
+  }
+
+  /**
+   * Resolves a refund whose outcome is unknown with its payment's processor. Returns false if there
+   * was nothing to do.
+   */
+  public boolean resolveRefund(RefundId id, PrincipalId principal) {
+    Optional<Send> inquiry = refundSteps.startResolution(id);
+    if (inquiry.isEmpty()) {
+      return false;
+    }
+    ProcessorResult answer = call(inquiry.get());
+    Optional<Send> resend;
+    try {
+      observer.beforeOutcomeRecorded(inquiry.get().attempt().id(), answer);
+      resend = refundSteps.completeInquiry(inquiry.get().attempt().id(), answer, principal);
+    } catch (RuntimeException e) {
+      log.warn(
+          "Inquiry answer for refund {} not recorded; recovery will retry ({})",
+          id,
+          e.getClass().getSimpleName());
+      return true;
+    }
+    resend.ifPresent(send -> executeRefund(send, principal));
+    return true;
+  }
+
+  public Optional<Refund> refund(RefundId id) {
+    return refunds.find(id);
   }
 
   /**
@@ -138,7 +194,8 @@ public class PaymentService {
   public Optional<PaymentView> find(PaymentId id) {
     return payments
         .find(id)
-        .map(p -> new PaymentView(p, payments.attempts(id), payments.events(id)));
+        .map(p ->
+            new PaymentView(p, payments.attempts(id), payments.events(id), refunds.forPayment(id)));
   }
 
   private Payment captureAutomatically(Payment payment, PrincipalId principal) {
@@ -182,6 +239,27 @@ public class PaymentService {
     }
   }
 
+  private void executeRefund(Send send, PrincipalId principal) {
+    ProcessorResult answer = call(send);
+    try {
+      observer.beforeOutcomeRecorded(send.attempt().id(), answer);
+      refundSteps.complete(send.attempt().id(), answer, principal);
+    } catch (RuntimeException e) {
+      log.warn(
+          "Processor answer for a refund of payment {} not recorded; recovery will resolve it ({})",
+          send.payment().id(),
+          e.getClass().getSimpleName());
+    }
+  }
+
+  private Refund findRefund(RefundId id) {
+    return refunds
+        .find(id)
+        .orElseThrow(() ->
+            new PaymentException(
+                PaymentErrorCode.REFUND_NOT_FOUND, "refund " + id + " does not exist"));
+  }
+
   private ProcessorResult call(Send send) {
     var attempt = send.attempt();
     var processor = send.processor();
@@ -209,6 +287,12 @@ public class PaymentService {
                 processors.cancel(
                     processor, attempt.processorKey(), payment.processorReference().orElseThrow());
             case FENCE -> processors.fence(processor, attempt.processorKey());
+            case REFUND ->
+                processors.refund(
+                    processor,
+                    attempt.processorKey(),
+                    payment.processorReference().orElseThrow(),
+                    attempt.amountMinor().orElseThrow());
           };
     }
     metrics.processorCall(processor.code(), attempt.operation(), attempt.kind().name(), result);
@@ -218,7 +302,8 @@ public class PaymentService {
   private PaymentView view(PaymentId id) {
     return payments
         .find(id)
-        .map(p -> new PaymentView(p, payments.attempts(id), payments.events(id)))
+        .map(p ->
+            new PaymentView(p, payments.attempts(id), payments.events(id), refunds.forPayment(id)))
         .orElseThrow(() ->
             new PaymentException(
                 PaymentErrorCode.PAYMENT_NOT_FOUND, "payment " + id + " does not exist"));

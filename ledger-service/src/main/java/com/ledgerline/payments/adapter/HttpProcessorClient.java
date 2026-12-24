@@ -101,6 +101,15 @@ public class HttpProcessorClient implements ProcessorClient {
   }
 
   @Override
+  public ProcessorResult refund(
+      Processor processor, String idempotencyKey, String authorizationReference, long amountMinor) {
+    ObjectNode body = json.createObjectNode();
+    body.put("authorizationReference", authorizationReference);
+    body.put("amountMinor", amountMinor);
+    return send(processor, "/refunds", idempotencyKey, body, PaymentOperation.REFUND);
+  }
+
+  @Override
   public ProcessorResult fence(Processor processor, String idempotencyKey) {
     return send(
         processor, "/cancels", idempotencyKey, json.createObjectNode(), PaymentOperation.FENCE);
@@ -225,6 +234,7 @@ public class HttpProcessorClient implements ProcessorClient {
           case AUTHORIZE -> "AUTHORIZED";
           case CAPTURE -> "CAPTURED";
           case CANCEL, FENCE -> "CANCELED";
+          case REFUND -> "REFUNDED";
         };
     if (state.equals(expected)
         && (operation != PaymentOperation.AUTHORIZE || reference.isPresent())) {

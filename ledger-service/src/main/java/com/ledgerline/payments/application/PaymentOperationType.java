@@ -4,5 +4,6 @@ package com.ledgerline.payments.application;
 public enum PaymentOperationType {
   CREATE_PAYMENT,
   CAPTURE_PAYMENT,
-  CANCEL_PAYMENT
+  CANCEL_PAYMENT,
+  REFUND_PAYMENT
 }

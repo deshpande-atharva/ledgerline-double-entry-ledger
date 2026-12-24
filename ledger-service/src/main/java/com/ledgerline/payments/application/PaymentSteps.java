@@ -27,11 +27,14 @@ import com.ledgerline.payments.domain.PaymentRules;
 import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.Processor;
 import com.ledgerline.payments.domain.ProcessorResult;
+import com.ledgerline.payments.domain.Refund;
+import com.ledgerline.payments.domain.RefundStatus;
 import com.ledgerline.payments.persistence.PaymentIdempotencyRepository;
 import com.ledgerline.payments.persistence.PaymentIdempotencyRepository.BoundKey;
 import com.ledgerline.payments.persistence.PaymentPartyRepository;
 import com.ledgerline.payments.persistence.PaymentRepository;
 import com.ledgerline.payments.persistence.PaymentRepository.Interrupted;
+import com.ledgerline.payments.persistence.RefundRepository;
 import com.ledgerline.shared.money.Money;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -87,6 +90,7 @@ public class PaymentSteps {
   private static final Pattern DIGIT_RUN = Pattern.compile("[0-9]{12,}");
 
   private final PaymentRepository payments;
+  private final RefundRepository refunds;
   private final PaymentPartyRepository parties;
   private final PaymentIdempotencyRepository keys;
   private final PaymentLedger ledger;
@@ -98,6 +102,7 @@ public class PaymentSteps {
 
   PaymentSteps(
       PaymentRepository payments,
+      RefundRepository refunds,
       PaymentPartyRepository parties,
       PaymentIdempotencyRepository keys,
       PaymentLedger ledger,
@@ -107,6 +112,7 @@ public class PaymentSteps {
       Clock clock,
       PlatformTransactionManager transactionManager) {
     this.payments = payments;
+    this.refunds = refunds;
     this.parties = parties;
     this.keys = keys;
     this.ledger = ledger;
@@ -227,6 +233,9 @@ public class PaymentSteps {
       throw new IllegalArgumentException("only an inquiry can find no record");
     }
     Attempt unlocked = attempt(attemptId);
+    if (unlocked.refundId().isPresent()) {
+      throw new IllegalArgumentException("refund attempts are completed by RefundSteps");
+    }
     Payment payment = lock(unlocked.paymentId());
     Attempt attempt = attempt(attemptId);
     if (attempt.outcome() != AttemptOutcome.PENDING) {
@@ -414,7 +423,8 @@ public class PaymentSteps {
   /**
    * Crash recovery: completes, as UNKNOWN, attempts still pending longer than the request timeouts
    * plus a margin (the process that sent them is presumed gone), and moves their in-flight payments
-   * to the matching unknown state for the resolver. Payments locked by a live request are skipped.
+   * to the matching unknown state for the resolver; an interrupted refund becomes UNKNOWN in the
+   * same way. Payments locked by a live request are skipped.
    */
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public int recoverInterrupted(int limit) {
@@ -425,7 +435,9 @@ public class PaymentSteps {
       payments.completeAttempt(
           i.attempt().id(), ProcessorResult.of(AttemptOutcome.UNKNOWN, null, "INTERRUPTED"), now);
       Payment payment = i.payment();
-      if (payment.status().inFlight()) {
+      if (i.attempt().refundId().isPresent()) {
+        recoverRefund(payment, i.attempt(), now);
+      } else if (payment.status().inFlight()) {
         PaymentOperation operation = PaymentOperation.pendingIn(payment.status()).orElseThrow();
         Payment unknown =
             payments.update(payment.withStatus(operation.unknown()).withNextResolutionAt(now));
@@ -436,6 +448,26 @@ public class PaymentSteps {
     }
     metrics.recovered(interrupted.size());
     return interrupted.size();
+  }
+
+  private void recoverRefund(Payment payment, Attempt attempt, Instant now) {
+    Refund refund = refunds.find(attempt.refundId().orElseThrow()).orElseThrow();
+    if (refund.status().terminal()) {
+      return;
+    }
+    Refund unknown =
+        (refund.status() == RefundStatus.UNKNOWN
+                ? refund
+                : refund.withStatus(RefundStatus.UNKNOWN, now))
+            .withNextResolutionAt(now);
+    refunds.update(unknown);
+    payments.appendEvent(
+        payment,
+        payment.status(),
+        payment.status(),
+        "REFUND_RECOVERED",
+        attempt.id(),
+        HoldService.SYSTEM_PRINCIPAL);
   }
 
   private Start startCardAuthorization(Payment payment, PrincipalId principal) {

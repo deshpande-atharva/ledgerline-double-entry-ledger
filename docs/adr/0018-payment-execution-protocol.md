@@ -56,6 +56,17 @@ inside one database transaction because no external party is involved.
 of one operation reuses it, so the processor deduplicates. The generation advances only after the
 processor recorded a definite rejection under the previous key, which it would otherwise replay.
 
+**Refunds.** A card refund runs the same protocol with the refund as its subject: Transaction A
+locks the payment, checks the amount against the captured amount less every refund that has not
+failed, records the refund `PROCESSING` and a `PENDING` `REFUND` attempt; Transaction B records the
+answer and, only on a confirmed refund, posts the `REFUND` transaction and moves the payment to the
+status its refunded total implies. A refund's processor key is
+`pay_<payment>_refund_<refund>_1`: each refund is a new record with its own key, reused by every
+resend and inquiry of that refund. An unknown refund keeps its amount reserved and is resolved,
+re-sent after the settle window or recovered after a crash exactly as a capture is. Refunds of one
+payment may be in flight together; each has its own pending request, and the payment lock orders
+their checks. A wallet refund needs no processor and completes in Transaction A.
+
 **Resolving unknown outcomes.** A resolver leases due unknown payments (`FOR UPDATE SKIP LOCKED`
 on the payment rows, moving `next_resolution_at` forward) and asks the payment's own processor
 for the recorded result under the original key. The answer is applied by the same Transaction B

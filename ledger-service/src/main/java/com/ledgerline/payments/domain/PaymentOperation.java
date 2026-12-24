@@ -2,14 +2,16 @@ package com.ledgerline.payments.domain;
 
 /**
  * The operations sent to a processor for a payment. Authorize, capture and cancel each have an
- * in-flight and an unknown status; a fence (a cancel under a failed authorization's key) leaves the
- * payment's status unchanged and has neither.
+ * in-flight and an unknown status. A fence (a cancel under a failed authorization's key) and a
+ * refund have neither: a fence leaves the payment's status unchanged, and a refund's progress is
+ * the refund's own status.
  */
 public enum PaymentOperation {
   AUTHORIZE(PaymentStatus.AUTHORIZING, PaymentStatus.AUTH_UNKNOWN),
   CAPTURE(PaymentStatus.CAPTURING, PaymentStatus.CAPTURE_UNKNOWN),
   CANCEL(PaymentStatus.CANCELING, PaymentStatus.CANCEL_UNKNOWN),
-  FENCE(null, null);
+  FENCE(null, null),
+  REFUND(null, null);
 
   private final PaymentStatus inFlight;
   private final PaymentStatus unknown;

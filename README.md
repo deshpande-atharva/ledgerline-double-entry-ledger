@@ -57,11 +57,14 @@ The ledger core and its posting API are implemented and tested. Implemented:
 - handling of uncertain processor outcomes: requests that time out after sending are marked
   unknown and resolved only by asking the same processor or resending with the same key;
   interrupted requests are recovered; new payments avoid a processor whose circuit breaker is open;
+- refunds of captured payments: several partial refunds, card refunds through the payment's
+  processor and wallet refunds credited at once, never more in total than was captured, with a
+  ledger entry only for a confirmed refund;
 - a separate processor simulator application with configurable failure modes, used by the tests;
 - balance rebuild from the journal: verify by default, repair only on request and only when a
   difference exists.
 
-Not built yet: refunds, processor callbacks and authorization expiry for payments; rate feeds and
+Not built yet: processor callbacks and authorization expiry for payments; rate feeds and
 FX revaluation; maker-checker approval of adjustments; messaging and webhooks; settlement;
 reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
@@ -224,6 +227,10 @@ curl -s -X POST http://localhost:8080/v1/payments \
 curl -s -X POST http://localhost:8080/v1/payments/$PAYMENT/capture \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: capture-5002' -d '{"amount":{"amount":"12.00","currency":"USD"}}'
+curl -s -X POST http://localhost:8080/v1/payments/$PAYMENT/refunds \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: refund-5002' \
+  -d '{"amount":{"amount":"5.00","currency":"USD"},"reason":"item returned"}'
 curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/balance-rebuilds \
   -H "Authorization: Bearer $TOKEN"
 ```

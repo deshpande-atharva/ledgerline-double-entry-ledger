@@ -11,6 +11,16 @@ public final class PaymentSqlErrors {
 
   private PaymentSqlErrors() {}
 
+  /** The SQLSTATE of the first PostgreSQL error in {@code e}'s causes. */
+  public static Optional<String> sqlState(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof PSQLException psql) {
+        return Optional.ofNullable(psql.getSQLState());
+      }
+    }
+    return Optional.empty();
+  }
+
   /** The unique constraint {@code e} violated, if it is a unique violation. */
   public static Optional<String> uniqueViolation(Throwable e) {
     for (Throwable t = e; t != null; t = t.getCause()) {

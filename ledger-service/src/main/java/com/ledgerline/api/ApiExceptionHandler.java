@@ -73,13 +73,15 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           PaymentErrorCode.DUPLICATE_PROCESSOR_CODE,
           PaymentErrorCode.PAYMENT_OPERATION_IN_PROGRESS,
           PaymentErrorCode.PAYMENT_OUTCOME_UNKNOWN,
-          PaymentErrorCode.PAYMENT_NOT_AUTHORIZED);
+          PaymentErrorCode.PAYMENT_NOT_AUTHORIZED,
+          PaymentErrorCode.PAYMENT_NOT_REFUNDABLE);
 
   @ExceptionHandler(PaymentException.class)
   ResponseEntity<Object> paymentRule(PaymentException e, WebRequest request) {
     HttpStatus status =
         switch (e.code()) {
-          case MERCHANT_NOT_FOUND, PROCESSOR_NOT_FOUND, PAYMENT_NOT_FOUND -> HttpStatus.NOT_FOUND;
+          case MERCHANT_NOT_FOUND, PROCESSOR_NOT_FOUND, PAYMENT_NOT_FOUND, REFUND_NOT_FOUND ->
+              HttpStatus.NOT_FOUND;
           case NO_PROCESSOR_AVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
           default ->
               PAYMENT_CONFLICTS.contains(e.code())

@@ -23,8 +23,9 @@ import tools.jackson.databind.node.ObjectNode;
  * server, which can close a connection without answering: closing an exchange before sending
  * response headers drops the connection, which is how {@link FaultMode#DROP_AFTER} is simulated.
  *
- * <p>Processor API: {@code POST /authorizations}, {@code POST /captures}, {@code POST /cancels}
- * (each with an Idempotency-Key header) and {@code GET /operations/{idempotencyKey}}.
+ * <p>Processor API: {@code POST /authorizations}, {@code POST /captures}, {@code POST /cancels},
+ * {@code POST /refunds} (each with an Idempotency-Key header) and {@code GET
+ * /operations/{idempotencyKey}}.
  *
  * <p>Admin API: {@code GET|PUT /admin/settings}, {@code POST /admin/faults}, {@code POST
  * /admin/refuse}, {@code POST /admin/reset}, {@code GET /admin/stats} and {@code GET
@@ -129,6 +130,8 @@ public class SimulatorHttpServer implements SmartLifecycle {
         reply = engine.submit(Operation.CAPTURE, key, body(exchange));
       } else if ("POST".equals(method) && "/cancels".equals(path)) {
         reply = engine.submit(Operation.CANCEL, key, body(exchange));
+      } else if ("POST".equals(method) && "/refunds".equals(path)) {
+        reply = engine.submit(Operation.REFUND, key, body(exchange));
       } else if ("GET".equals(method) && path.startsWith("/operations/")) {
         reply = engine.inquire(path.substring("/operations/".length()));
       } else {

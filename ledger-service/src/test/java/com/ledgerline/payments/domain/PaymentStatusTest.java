@@ -4,33 +4,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class PaymentStatusTest {
 
+  private static final Pattern MIGRATION = Pattern.compile("V(\\d+)__.*\\.sql");
   private static final Pattern TRANSITION =
       Pattern.compile("\\('(CARD|WALLET)',\\s*'([A-Z_]+)',\\s*'([A-Z_]+)'\\)");
 
   @Test
   void javaTransitionTableEqualsTheDatabaseTable() throws IOException {
     Set<String> database = new HashSet<>();
-    try (InputStream in = getClass().getResourceAsStream("/db/migration/V15__payments.sql")) {
-      String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-      String function =
-          sql.substring(
-              sql.indexOf("CREATE FUNCTION ledger.payment_transition_allowed"),
-              sql.indexOf("CREATE FUNCTION ledger.guard_payment_intent"));
-      Matcher m = TRANSITION.matcher(function);
-      while (m.find()) {
-        database.add(m.group(1) + ":" + m.group(2) + ":" + m.group(3));
-      }
+    String function = latestTransitionFunction();
+    Matcher m = TRANSITION.matcher(function);
+    while (m.find()) {
+      database.add(m.group(1) + ":" + m.group(2) + ":" + m.group(3));
     }
     Set<String> java = new HashSet<>();
     for (PaymentMethod method : PaymentMethod.values()) {
@@ -43,8 +41,42 @@ class PaymentStatusTest {
       }
     }
 
-    assertThat(database).hasSize(25);
+    assertThat(database).hasSize(31);
     assertThat(java).isEqualTo(database);
+  }
+
+  /**
+   * The body of the last migration's definition of the transition function: later migrations
+   * replace it, so the database applies the definition of the highest version.
+   */
+  private String latestTransitionFunction() throws IOException {
+    Path directory;
+    try {
+      directory = Path.of(getClass().getResource("/db/migration").toURI());
+    } catch (URISyntaxException e) {
+      throw new IOException(e);
+    }
+    String latest = null;
+    int latestVersion = -1;
+    try (Stream<Path> files = Files.list(directory)) {
+      for (Path file : files.toList()) {
+        Matcher version = MIGRATION.matcher(file.getFileName().toString());
+        if (!version.matches()) {
+          continue;
+        }
+        String sql = Files.readString(file, StandardCharsets.UTF_8);
+        int start = sql.indexOf("FUNCTION ledger.payment_transition_allowed");
+        int number = Integer.parseInt(version.group(1));
+        if (start >= 0 && number > latestVersion) {
+          int bodyStart = sql.indexOf("$$", start);
+          int bodyEnd = sql.indexOf("$$", bodyStart + 2);
+          latest = sql.substring(bodyStart, bodyEnd);
+          latestVersion = number;
+        }
+      }
+    }
+    assertThat(latest).as("a migration defines the transition function").isNotNull();
+    return latest;
   }
 
   @Test
@@ -89,7 +121,7 @@ class PaymentStatusTest {
   @Test
   void eachOperationHasItsOwnInFlightAndUnknownState() {
     for (PaymentOperation op : PaymentOperation.values()) {
-      if (op == PaymentOperation.FENCE) {
+      if (op == PaymentOperation.FENCE || op == PaymentOperation.REFUND) {
         assertThat(op.changesStatus()).isFalse();
         assertThatThrownBy(op::inFlight).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(op::unknown).isInstanceOf(IllegalStateException.class);
@@ -104,7 +136,8 @@ class PaymentStatusTest {
     assertThat(PaymentOperation.pendingIn(PaymentStatus.AUTHORIZED)).isEmpty();
     for (PaymentStatus status : PaymentStatus.values()) {
       assertThat(PaymentOperation.pendingIn(status))
-          .isNotEqualTo(Optional.of(PaymentOperation.FENCE));
+          .isNotEqualTo(Optional.of(PaymentOperation.FENCE))
+          .isNotEqualTo(Optional.of(PaymentOperation.REFUND));
     }
   }
 }

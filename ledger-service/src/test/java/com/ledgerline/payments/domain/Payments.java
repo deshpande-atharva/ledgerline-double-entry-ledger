@@ -54,6 +54,29 @@ final class Payments {
         Optional.empty());
   }
 
+  static Payment captured(PaymentStatus status, long capturedMinor) {
+    return card(status, capturedMinor).toBuilder()
+        .capturedAmountMinor(Optional.of(capturedMinor))
+        .feeMinor(Optional.of(0L))
+        .build();
+  }
+
+  static Refund refund(long amountMinor, RefundStatus status) {
+    Instant now = Instant.parse("2026-12-02T10:00:00Z");
+    return new Refund(
+        RefundId.random(),
+        PaymentId.of(new UUID(1, 1)),
+        LedgerId.of(new UUID(2, 2)),
+        amountMinor,
+        "customer request",
+        status,
+        Optional.empty(),
+        Optional.empty(),
+        PrincipalId.of(new UUID(0, 0)),
+        now,
+        status.terminal() ? Optional.of(now) : Optional.empty());
+  }
+
   static List<Attempt> none() {
     return List.of();
   }

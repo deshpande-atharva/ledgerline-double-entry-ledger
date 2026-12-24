@@ -7,6 +7,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Refunds (migration V18): several partial refunds per captured payment, card refunds through the
+  payment's processor under the two-transaction protocol and wallet refunds credited at once;
+  refunds in progress or of unknown outcome reserve their amount, a database check keeps the
+  refunds that have not failed within the captured amount, and only a confirmed refund posts a
+  `REFUND` transaction; payment statuses `PARTIALLY_REFUNDED` and `REFUNDED`;
+  `POST /v1/payments/{paymentId}/refunds`, `GET /v1/refunds/{refundId}`; fees are not refunded.
 - Payment orchestration (migration V15): merchants and processors (admin endpoints), payment
   intents for CARD through a processor and WALLET through ledger holds, with authorize, capture
   (once, partial allowed) and cancel, automatic or manual capture, attempts and a timeline;

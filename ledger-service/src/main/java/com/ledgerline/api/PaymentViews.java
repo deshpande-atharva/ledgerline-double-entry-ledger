@@ -8,6 +8,9 @@ import com.ledgerline.payments.domain.Merchant;
 import com.ledgerline.payments.domain.Payment;
 import com.ledgerline.payments.domain.Processor;
 import com.ledgerline.payments.domain.ProcessorId;
+import com.ledgerline.payments.domain.Refund;
+import com.ledgerline.payments.domain.RefundId;
+import com.ledgerline.shared.money.CurrencyCode;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -88,7 +91,8 @@ class PaymentViews {
                     a.outcome(),
                     a.httpStatus().orElse(null),
                     a.errorClass().orElse(null),
-                    a.latencyMillis().orElse(null)))
+                    a.latencyMillis().orElse(null),
+                    a.refundId().map(RefundId::value).orElse(null)))
             .toList(),
         view.events().stream()
             .map(e ->
@@ -100,6 +104,21 @@ class PaymentViews {
                     e.attemptId().map(id -> id.value()).orElse(null),
                     e.principal().value(),
                     e.recordedAt()))
-            .toList());
+            .toList(),
+        view.refunds().stream().map(r -> refund(r, p.currency())).toList());
+  }
+
+  RefundResponse refund(Refund r, CurrencyCode currency) {
+    return new RefundResponse(
+        r.id().value(),
+        r.paymentId().value(),
+        r.ledgerId().value(),
+        money.format(r.amountMinor(), currency),
+        r.reason(),
+        r.status(),
+        r.refundTransactionId().map(TransactionId::value).orElse(null),
+        r.createdBy().value(),
+        r.createdAt(),
+        r.completedAt().orElse(null));
   }
 }

@@ -339,6 +339,31 @@ Half-even rounding avoids a systematic bias when many fees fall on an exact half
 rounds to 0 and 1.5 cents to 2. The cap means a merchant is never charged more than the payment
 itself; the merchant payable can still be reduced to zero by a fixed fee on a tiny payment.
 
+### Refunds and the fee policy
+
+A refund returns part or all of a captured payment to the customer. A payment can be refunded
+several times; the refunds that have not failed never add up to more than the captured amount.
+A refund still in progress, or whose outcome is unknown, keeps its amount reserved against that
+limit, so two refunds racing each other cannot together exceed it; a refund that definitively
+failed releases its amount. The payment's status follows from the total actually refunded:
+`CAPTURED` while nothing is, `PARTIALLY_REFUNDED` while part is, `REFUNDED` once all of it is.
+
+| Payment | Ledger effect of a confirmed refund (one `REFUND` transaction) |
+|---|---|
+| Card | Debit the merchant payable, credit the processor's receivable: the processor returns the money to the cardholder and will pay out that much less. |
+| Wallet | Debit the merchant payable, credit the customer's wallet. No processor is involved, so the refund is confirmed when it is recorded. |
+
+A card refund follows the same protocol as a capture: the refund is recorded with a pending
+request in one database transaction, the processor is called with none open, and the answer is
+recorded in another. Nothing is posted until the processor confirms; an unknown answer is
+resolved with the same processor under the refund's own key (`pay_<payment>_refund_<refund>_1`,
+fixed for the refund, since every refund is a new record).
+
+Fees are not refunded: the merchant keeps paying the fee charged at capture, so a fully refunded
+payment leaves the merchant payable short by the fee. This is a policy choice, common among card
+acquirers, and the reason the merchant payable is allowed to go negative. Refunding the fee in
+proportion would be a configurable policy; it is not offered.
+
 ### Worked example (USD, amounts in cents)
 
 A merchant with `fee_bps = 290` and `fee_fixed = 30` takes a card payment of 100.00, authorized and

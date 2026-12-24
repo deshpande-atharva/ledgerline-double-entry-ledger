@@ -8,7 +8,8 @@ import java.util.Set;
  * Payment states. In-flight states (AUTHORIZING, CAPTURING, CANCELING) hold the payment while a
  * processor request is outstanding; unknown states record that the processor may have acted and the
  * outcome must be resolved with that same processor. WALLET payments move between CREATED,
- * AUTHORIZED, DECLINED, CAPTURED and CANCELED only. The database enforces the same table.
+ * AUTHORIZED, DECLINED, CAPTURED and CANCELED, then on to PARTIALLY_REFUNDED and REFUNDED as
+ * refunds succeed. The database enforces the same table.
  */
 public enum PaymentStatus {
   CREATED,
@@ -22,7 +23,9 @@ public enum PaymentStatus {
   CAPTURE_UNKNOWN,
   CANCELING,
   CANCELED,
-  CANCEL_UNKNOWN;
+  CANCEL_UNKNOWN,
+  PARTIALLY_REFUNDED,
+  REFUNDED;
 
   private static final Map<PaymentStatus, Set<PaymentStatus>> CARD =
       Map.ofEntries(
@@ -33,12 +36,16 @@ public enum PaymentStatus {
           Map.entry(CAPTURING, EnumSet.of(CAPTURED, CAPTURE_UNKNOWN, AUTHORIZED)),
           Map.entry(CAPTURE_UNKNOWN, EnumSet.of(CAPTURED, AUTHORIZED)),
           Map.entry(CANCELING, EnumSet.of(CANCELED, CANCEL_UNKNOWN, AUTHORIZED)),
-          Map.entry(CANCEL_UNKNOWN, EnumSet.of(CANCELED, AUTHORIZED)));
+          Map.entry(CANCEL_UNKNOWN, EnumSet.of(CANCELED, AUTHORIZED)),
+          Map.entry(CAPTURED, EnumSet.of(PARTIALLY_REFUNDED, REFUNDED)),
+          Map.entry(PARTIALLY_REFUNDED, EnumSet.of(REFUNDED)));
 
   private static final Map<PaymentStatus, Set<PaymentStatus>> WALLET =
       Map.of(
           CREATED, EnumSet.of(AUTHORIZED, DECLINED),
-          AUTHORIZED, EnumSet.of(CAPTURED, CANCELED));
+          AUTHORIZED, EnumSet.of(CAPTURED, CANCELED),
+          CAPTURED, EnumSet.of(PARTIALLY_REFUNDED, REFUNDED),
+          PARTIALLY_REFUNDED, EnumSet.of(REFUNDED));
 
   public boolean canMoveTo(PaymentMethod method, PaymentStatus next) {
     Map<PaymentStatus, Set<PaymentStatus>> table = method == PaymentMethod.CARD ? CARD : WALLET;
@@ -46,7 +53,12 @@ public enum PaymentStatus {
   }
 
   public boolean terminal() {
-    return this == DECLINED || this == FAILED || this == CAPTURED || this == CANCELED;
+    return this == DECLINED || this == FAILED || this == CANCELED || this == REFUNDED;
+  }
+
+  /** Whether the payment was captured: CAPTURED, or captured and since partly or fully refunded. */
+  public boolean captured() {
+    return this == CAPTURED || this == PARTIALLY_REFUNDED || this == REFUNDED;
   }
 
   public boolean inFlight() {

@@ -20,8 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The simulated processor: authorizations, captures and cancels, each idempotent by its
- * Idempotency-Key, plus status inquiry by key. All state is in memory.
+ * The simulated processor: authorizations, captures, cancels and refunds, each idempotent by its
+ * Idempotency-Key, plus status inquiry by key. All state is in memory. A captured authorization can
+ * be refunded several times up to its captured amount.
  *
  * <p>A cancel without an authorization reference is a fence of its own key: it voids an
  * authorization created under that key, if any, and tombstones the key so that an authorization
@@ -44,6 +45,8 @@ public class ProcessorEngine {
     final String currency;
     final String cardToken;
     String state = "AUTHORIZED";
+    long capturedMinor;
+    long refundedMinor;
 
     Authorization(long amountMinor, String currency, String cardToken) {
       this.amountMinor = amountMinor;
@@ -71,6 +74,7 @@ public class ProcessorEngine {
   private final Map<Operation, Deque<FaultMode>> scripted = new EnumMap<>(Operation.class);
   private volatile SimulatorSettings settings = SimulatorSettings.DEFAULT;
   private Random random;
+  private long generation;
 
   ProcessorEngine(JsonMapper json, SimulatorProperties properties) {
     this.json = json;
@@ -98,6 +102,7 @@ public class ProcessorEngine {
     }
     settings = SimulatorSettings.DEFAULT;
     random = new Random(properties.seed());
+    generation++;
   }
 
   public SimulatorSettings settings() {
@@ -124,8 +129,9 @@ public class ProcessorEngine {
   }
 
   /**
-   * How many operations of this kind changed processor state: authorizations created, captures and
-   * cancels applied to an authorization. Rejections, declines and replays are not counted.
+   * How many operations of this kind changed processor state: authorizations created, captures,
+   * cancels and refunds applied to an authorization. Rejections, declines and replays are not
+   * counted.
    */
   public long applied(Operation operation) {
     return applied.get(operation).get();
@@ -141,7 +147,7 @@ public class ProcessorEngine {
     return count == null ? 0 : count.get();
   }
 
-  /** How many authorization, capture or cancel requests (not inquiries) carried this key. */
+  /** How many submitted requests (not inquiries) carried this key. */
   public long submittedWithKey(String key) {
     return count(submittedByKey, key);
   }
@@ -189,7 +195,7 @@ public class ProcessorEngine {
     return recorded.containsKey(key);
   }
 
-  /** Handles an authorization, capture or cancel request. */
+  /** Handles an authorization, capture, cancel or refund request. */
   public Reply submit(Operation operation, String idempotencyKey, String body) {
     received.get(operation).incrementAndGet();
     if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -314,6 +320,7 @@ public class ProcessorEngine {
       case AUTHORIZE -> authorize(request, mode);
       case CAPTURE -> capture(request);
       case CANCEL -> cancel(request);
+      case REFUND -> refund(request);
       case INQUIRY -> throw new IllegalArgumentException("inquiries are not submitted");
     };
   }
@@ -356,6 +363,7 @@ public class ProcessorEngine {
         return error(422, "amount_exceeds_authorization");
       }
       authorization.state = "CAPTURED";
+      authorization.capturedMinor = amount;
     }
     applied.get(Operation.CAPTURE).incrementAndGet();
     ObjectNode body = json.createObjectNode();
@@ -364,6 +372,42 @@ public class ProcessorEngine {
     body.put("amountMinor", amount);
     body.put("currency", authorization.currency);
     return Reply.of(200, json.writeValueAsString(body));
+  }
+
+  private Reply refund(JsonNode request) {
+    Authorization authorization =
+        authorizations.get(request.path("authorizationReference").asString(""));
+    long amount = request.path("amountMinor").asLong(0);
+    if (authorization == null) {
+      return error(404, "authorization_not_found");
+    }
+    synchronized (authorization) {
+      if (!"CAPTURED".equals(authorization.state)) {
+        return error(409, "authorization_not_refundable");
+      }
+      if (amount <= 0 || amount > authorization.capturedMinor - authorization.refundedMinor) {
+        return error(422, "amount_exceeds_refundable");
+      }
+      authorization.refundedMinor += amount;
+    }
+    applied.get(Operation.REFUND).incrementAndGet();
+    ObjectNode body = json.createObjectNode();
+    body.put("reference", reference("ref"));
+    body.put("status", "REFUNDED");
+    body.put("amountMinor", amount);
+    body.put("currency", authorization.currency);
+    return Reply.of(200, json.writeValueAsString(body));
+  }
+
+  /** The total refunded from the authorization with this reference, or 0 if there is none. */
+  public long refundedFrom(String authorizationReference) {
+    Authorization a = authorizations.get(authorizationReference);
+    if (a == null) {
+      return 0;
+    }
+    synchronized (a) {
+      return a.refundedMinor;
+    }
   }
 
   private Reply cancel(JsonNode request) {
@@ -432,7 +476,7 @@ public class ProcessorEngine {
     String token =
         switch (operation) {
           case AUTHORIZE -> request.path("cardToken").asString("");
-          case CAPTURE, CANCEL -> {
+          case CAPTURE, CANCEL, REFUND -> {
             Authorization a =
                 authorizations.get(request.path("authorizationReference").asString(""));
             yield a == null ? "" : a.cardToken;
@@ -468,8 +512,15 @@ public class ProcessorEngine {
     return random.nextDouble();
   }
 
+  /**
+   * A reference that is reproducible for a seed but never repeats across resets, as a real
+   * processor never hands out a reference twice: a request still naming a reference from before a
+   * reset finds nothing rather than an unrelated new authorization.
+   */
   private synchronized String reference(String prefix) {
     return prefix
+        + "_"
+        + generation
         + "_"
         + new UUID(random.nextLong(), random.nextLong()).toString().replace("-", "");
   }

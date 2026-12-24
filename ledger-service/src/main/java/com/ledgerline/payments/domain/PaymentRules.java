@@ -20,7 +20,8 @@ public final class PaymentRules {
             case AUTHORIZE -> PaymentStatus.AUTHORIZED;
             case CAPTURE -> PaymentStatus.CAPTURED;
             case CANCEL -> PaymentStatus.CANCELED;
-            case FENCE -> throw new IllegalArgumentException("a fence leaves the status unchanged");
+            case FENCE, REFUND ->
+                throw new IllegalArgumentException(operation + " has its own outcome rules");
           };
       case DECLINED ->
           operation == PaymentOperation.AUTHORIZE
@@ -46,6 +47,64 @@ public final class PaymentRules {
       case PENDING, NOT_FOUND ->
           throw new IllegalArgumentException(outcome + " is not an outcome of a fence");
     };
+  }
+
+  /** The refund status after a refund request's outcome. */
+  public static RefundStatus refundAfter(AttemptOutcome outcome) {
+    return switch (outcome) {
+      case SUCCEEDED -> RefundStatus.SUCCEEDED;
+      case DECLINED, FAILED_DEFINITE, FAILED_NOT_SENT -> RefundStatus.FAILED;
+      case UNKNOWN -> RefundStatus.UNKNOWN;
+      case PENDING, NOT_FOUND ->
+          throw new IllegalArgumentException(outcome + " does not decide a refund's status");
+    };
+  }
+
+  /**
+   * The payment status after refunds: CAPTURED while nothing is refunded, PARTIALLY_REFUNDED while
+   * less than the captured amount is, REFUNDED once all of it is.
+   */
+  public static PaymentStatus statusAfterRefunds(long capturedMinor, long refundedMinor) {
+    if (refundedMinor < 0 || refundedMinor > capturedMinor) {
+      throw new IllegalArgumentException(
+          "refunded " + refundedMinor + " outside 0.." + capturedMinor);
+    }
+    if (refundedMinor == 0) {
+      return PaymentStatus.CAPTURED;
+    }
+    return refundedMinor < capturedMinor
+        ? PaymentStatus.PARTIALLY_REFUNDED
+        : PaymentStatus.REFUNDED;
+  }
+
+  /**
+   * The amount still available to refund: captured less every refund that is not FAILED, so refunds
+   * in progress or of unknown outcome keep their amount reserved.
+   */
+  public static long refundable(long capturedMinor, List<Refund> refunds) {
+    long reserved = 0;
+    for (Refund refund : refunds) {
+      if (refund.status().reserves()) {
+        reserved = Math.addExact(reserved, refund.amountMinor());
+      }
+    }
+    return Math.max(0, capturedMinor - reserved);
+  }
+
+  /** The total of SUCCEEDED refunds. */
+  public static long refunded(List<Refund> refunds) {
+    long total = 0;
+    for (Refund refund : refunds) {
+      if (refund.status() == RefundStatus.SUCCEEDED) {
+        total = Math.addExact(total, refund.amountMinor());
+      }
+    }
+    return total;
+  }
+
+  /** The processor key of a refund: one per refund record, reused by every resend and inquiry. */
+  public static String refundKey(PaymentId payment, RefundId refund) {
+    return "pay_" + payment.value() + "_refund_" + refund.value() + "_1";
   }
 
   /** What an inquiry that found no record of the operation means. */
@@ -160,6 +219,48 @@ public final class PaymentRules {
     throw new PaymentException(
         PaymentErrorCode.PAYMENT_NOT_AUTHORIZED,
         "payment " + payment.id() + " is " + status + ", not AUTHORIZED");
+  }
+
+  /**
+   * Checks that {@code amountMinor} may be refunded from a payment: it must be captured, have no
+   * operation in flight or of unknown outcome, and the amount must fit in what refunds that have
+   * not failed leave of the captured amount.
+   */
+  public static void requireRefundable(Payment payment, long amountMinor, List<Refund> refunds) {
+    PaymentStatus status = payment.status();
+    if (status.inFlight() || status == PaymentStatus.CREATED) {
+      throw new PaymentException(
+          PaymentErrorCode.PAYMENT_OPERATION_IN_PROGRESS,
+          "payment " + payment.id() + " has an operation in progress (" + status + ")");
+    }
+    if (status.unknown()) {
+      throw new PaymentException(
+          PaymentErrorCode.PAYMENT_OUTCOME_UNKNOWN,
+          "the outcome of the last operation on payment "
+              + payment.id()
+              + " is unknown ("
+              + status
+              + ")");
+    }
+    if (!status.captured()) {
+      throw new PaymentException(
+          PaymentErrorCode.PAYMENT_NOT_REFUNDABLE,
+          "payment " + payment.id() + " is " + status + "; only a captured payment is refundable");
+    }
+    if (amountMinor <= 0) {
+      throw new PaymentException(
+          PaymentErrorCode.INVALID_PAYMENT, "refund amount must be positive");
+    }
+    long refundable = refundable(payment.capturedAmountMinor().orElseThrow(), refunds);
+    if (amountMinor > refundable) {
+      throw new PaymentException(
+          PaymentErrorCode.REFUND_EXCEEDS_CAPTURED,
+          "refund amount "
+              + amountMinor
+              + " exceeds the "
+              + refundable
+              + " not yet refunded or reserved by refunds in progress");
+    }
   }
 
   public static void requireCapturable(Payment payment, long amountMinor) {

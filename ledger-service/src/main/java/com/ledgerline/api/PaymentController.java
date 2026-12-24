@@ -9,6 +9,7 @@ import com.ledgerline.payments.application.PaymentOutcome;
 import com.ledgerline.payments.application.PaymentRequest;
 import com.ledgerline.payments.application.PaymentService;
 import com.ledgerline.payments.application.PaymentView;
+import com.ledgerline.payments.application.RefundOutcome;
 import com.ledgerline.payments.domain.Merchant;
 import com.ledgerline.payments.domain.MerchantId;
 import com.ledgerline.payments.domain.Payment;
@@ -16,6 +17,8 @@ import com.ledgerline.payments.domain.PaymentErrorCode;
 import com.ledgerline.payments.domain.PaymentException;
 import com.ledgerline.payments.domain.PaymentId;
 import com.ledgerline.payments.domain.PaymentStatus;
+import com.ledgerline.payments.domain.Refund;
+import com.ledgerline.payments.domain.RefundId;
 import com.ledgerline.security.ApiKeyPrincipal;
 import com.ledgerline.shared.money.Money;
 import io.swagger.v3.oas.annotations.Operation;
@@ -233,8 +236,95 @@ class PaymentController {
   }
 
   @Operation(
+      summary = "Refund a payment",
+      description =
+          "Requires scope ledger:post and an Idempotency-Key. Refunds part or all of a captured"
+              + " payment; a payment may be refunded several times while the refunds that have not"
+              + " failed stay within the captured amount (REFUND_EXCEEDS_CAPTURED otherwise)."
+              + " Refunds in progress or of unknown outcome keep their amount reserved. A CARD"
+              + " refund goes to the payment's processor; a WALLET refund credits the wallet at"
+              + " once. Fees are not refunded. 409 PAYMENT_NOT_REFUNDABLE for a payment that was"
+              + " not captured, 409 PAYMENT_OUTCOME_UNKNOWN or PAYMENT_OPERATION_IN_PROGRESS while"
+              + " an operation on it is unresolved. 201 when the refund reached a definite outcome"
+              + " (the body's status says which), 202 when it is in progress or unknown. A replay"
+              + " returns the refund's current state with Idempotent-Replayed: true.")
+  @Parameter(
+      name = IdempotentEndpoint.IDEMPOTENCY_KEY,
+      in = ParameterIn.HEADER,
+      required = true,
+      description = KEY_DESCRIPTION,
+      schema =
+          @Schema(type = "string", minLength = 1, maxLength = 255, pattern = "^[\\x21-\\x7E]+$"))
+  @ApiResponse(
+      responseCode = "201",
+      description = "Refund reached a definite outcome",
+      headers = {
+        @Header(
+            name = IdempotentEndpoint.REPLAYED,
+            description = "true when the response is a replay"),
+        @Header(name = "Location", description = "URL of the refund")
+      },
+      content =
+          @Content(
+              mediaType = MediaType.APPLICATION_JSON_VALUE,
+              schema = @Schema(implementation = RefundResponse.class)))
+  @ApiResponse(
+      responseCode = "202",
+      description = "Refund in progress or of unknown outcome",
+      content =
+          @Content(
+              mediaType = MediaType.APPLICATION_JSON_VALUE,
+              schema = @Schema(implementation = RefundResponse.class)))
+  @PostMapping(
+      path = "/v1/payments/{paymentId}/refunds",
+      consumes = MediaType.APPLICATION_JSON_VALUE,
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  ResponseEntity<RefundResponse> refund(
+      @PathVariable UUID paymentId,
+      @Parameter(hidden = true)
+          @RequestHeader(name = IdempotentEndpoint.IDEMPOTENCY_KEY, required = false)
+          String idempotencyKey,
+      @RequestBody JsonNode body,
+      @AuthenticationPrincipal ApiKeyPrincipal principal) {
+    IdempotencyKey key = endpoint.key(idempotencyKey);
+    Payment existing = lookup(principal, paymentId).payment();
+    RefundPaymentRequest request = endpoint.parse(body, RefundPaymentRequest.class);
+    Money amount = money.parse(request.amount());
+    if (!amount.currency().equals(existing.currency())) {
+      throw new PaymentException(
+          PaymentErrorCode.PAYMENT_CURRENCY_MISMATCH,
+          "payment " + paymentId + " is in " + existing.currency());
+    }
+    RefundOutcome outcome =
+        payments.refund(
+            paymentRequest(principal, key, "/v1/payments/" + paymentId + "/refunds", body),
+            existing.id(),
+            amount.amountMinor(),
+            request.reason());
+    Refund refund = outcome.refund();
+    return ResponseEntity.status(
+            refund.status().terminal() ? HttpStatus.CREATED : HttpStatus.ACCEPTED)
+        .location(URI.create("/v1/refunds/" + refund.id()))
+        .header(IdempotentEndpoint.REPLAYED, Boolean.toString(outcome.replayed()))
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(views.refund(refund, existing.currency()));
+  }
+
+  @Operation(summary = "Get a refund", description = "Requires scope ledger:read.")
+  @GetMapping(path = "/v1/refunds/{refundId}", produces = MediaType.APPLICATION_JSON_VALUE)
+  RefundResponse getRefund(
+      @PathVariable UUID refundId, @AuthenticationPrincipal ApiKeyPrincipal principal) {
+    Refund refund =
+        payments.refund(RefundId.of(refundId)).orElseThrow(() -> ApiException.notFound("refund"));
+    LedgerAccess.require(principal, refund.ledgerId(), "refund");
+    Payment payment = lookup(principal, refund.paymentId().value()).payment();
+    return views.refund(refund, payment.currency());
+  }
+
+  @Operation(
       summary = "Get a payment",
-      description = "Requires scope ledger:read. Includes processor attempts and the timeline.")
+      description =
+          "Requires scope ledger:read. Includes processor attempts, the timeline and refunds.")
   @GetMapping(path = "/v1/payments/{paymentId}", produces = MediaType.APPLICATION_JSON_VALUE)
   PaymentResponse get(
       @PathVariable UUID paymentId, @AuthenticationPrincipal ApiKeyPrincipal principal) {

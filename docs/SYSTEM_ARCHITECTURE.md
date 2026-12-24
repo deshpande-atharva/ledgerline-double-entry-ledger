@@ -634,13 +634,21 @@ changes). Events and idempotency keys are immutable (`LL105`, `LL106`); merchant
 are immutable (`LL091`) and their accounts must have the right kind (`LL090`). Deferred triggers
 check at commit that a captured card payment has exactly the matching `PAYMENT_CAPTURE`
 transaction, that a wallet payment agrees with its hold and fee transaction (`LL100`), and that
-every `PAYMENT_CAPTURE` and `PAYMENT_FEE` transaction is recorded by a payment (`LL102`).
+every `PAYMENT_CAPTURE`, `PAYMENT_FEE` and `REFUND` transaction is recorded by a payment or refund
+(`LL102`). Refunds (`payment_refunds`) are created `PROCESSING` and move only to `SUCCEEDED`,
+`FAILED` or `UNKNOWN`, and from `UNKNOWN` to a final status (`LL109`). A deferred check, which
+locks the payment row first so that concurrent refunds are checked one after the other, requires
+the refunds that have not failed to stay within the captured amount (`LL111`), the payment status
+to match the refunded total, and every `SUCCEEDED` refund to have its posted `REFUND` transaction
+moving exactly its amount (`LL110`).
 
 ### Payment state machine
 
 Card payments go through in-flight and unknown states; wallet payments use the subset
-`CREATED -> AUTHORIZED | DECLINED`, `AUTHORIZED -> CAPTURED | CANCELED`, each step inside one
-database transaction. The Java table (`PaymentStatus`) and the database function
+`CREATED -> AUTHORIZED | DECLINED`, `AUTHORIZED -> CAPTURED | CANCELED` and the refund statuses,
+each step inside one database transaction. After capture the status follows the total refunded:
+`PARTIALLY_REFUNDED` while part of the captured amount is, `REFUNDED` once all of it is; refunds
+in progress or of unknown outcome do not change it. The Java table (`PaymentStatus`) and the database function
 `payment_transition_allowed` are compared by a unit test.
 
 ```mermaid
@@ -667,10 +675,13 @@ stateDiagram-v2
     CANCELING --> AUTHORIZED: not applied
     CANCEL_UNKNOWN --> CANCELED
     CANCEL_UNKNOWN --> AUTHORIZED: not applied
+    CAPTURED --> PARTIALLY_REFUNDED: refund confirmed
+    CAPTURED --> REFUNDED: refund confirmed
+    PARTIALLY_REFUNDED --> REFUNDED: refund confirmed
     DECLINED --> [*]
     FAILED --> [*]
-    CAPTURED --> [*]
     CANCELED --> [*]
+    REFUNDED --> [*]
 ```
 
 An AUTOMATIC payment starts its capture, as a separate attempt, right after a successful

@@ -1776,8 +1776,8 @@ paths:
       - Payments
   /v1/payments/{paymentId}:
     get:
-      description: Requires scope ledger:read. Includes processor attempts and the
-        timeline.
+      description: "Requires scope ledger:read. Includes processor attempts, the timeline\
+        \ and refunds."
       operationId: get_3
       parameters:
       - in: path
@@ -2002,6 +2002,107 @@ paths:
       summary: Capture a payment
       tags:
       - Payments
+  /v1/payments/{paymentId}/refunds:
+    post:
+      description: "Requires scope ledger:post and an Idempotency-Key. Refunds part\
+        \ or all of a captured payment; a payment may be refunded several times while\
+        \ the refunds that have not failed stay within the captured amount (REFUND_EXCEEDS_CAPTURED\
+        \ otherwise). Refunds in progress or of unknown outcome keep their amount\
+        \ reserved. A CARD refund goes to the payment's processor; a WALLET refund\
+        \ credits the wallet at once. Fees are not refunded. 409 PAYMENT_NOT_REFUNDABLE\
+        \ for a payment that was not captured, 409 PAYMENT_OUTCOME_UNKNOWN or PAYMENT_OPERATION_IN_PROGRESS\
+        \ while an operation on it is unresolved. 201 when the refund reached a definite\
+        \ outcome (the body's status says which), 202 when it is in progress or unknown.\
+        \ A replay returns the refund's current state with Idempotent-Replayed: true."
+      operationId: refund
+      parameters:
+      - in: path
+        name: paymentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundResponse"
+          description: Refund reached a definite outcome
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the refund
+              style: simple
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundResponse"
+          description: Refund in progress or of unknown outcome
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Refund a payment
+      tags:
+      - Payments
   /v1/periods/{periodId}:
     get:
       description: Includes the closing balances of a closed period. Requires scope
@@ -2196,6 +2297,69 @@ paths:
       summary: Get a processor
       tags:
       - Merchants and processors
+  /v1/refunds/{refundId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: getRefund
+      parameters:
+      - in: path
+        name: refundId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a refund
+      tags:
+      - Payments
   /v1/transactions/{transactionId}:
     get:
       description: Requires scope ledger:read.
@@ -2498,6 +2662,7 @@ components:
           - CAPTURE
           - CANCEL
           - FENCE
+          - REFUND
         outcome:
           type: string
           enum:
@@ -2513,6 +2678,12 @@ components:
           format: uuid
         processorIdempotencyKey:
           type: string
+        refundId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "REFUND requests: the refund they belong to"
         sentAt:
           type: string
           format: date-time
@@ -2869,6 +3040,8 @@ components:
           - CANCELING
           - CANCELED
           - CANCEL_UNKNOWN
+          - PARTIALLY_REFUNDED
+          - REFUNDED
         principal:
           type: string
           format: uuid
@@ -2893,6 +3066,8 @@ components:
           - CANCELING
           - CANCELED
           - CANCEL_UNKNOWN
+          - PARTIALLY_REFUNDED
+          - REFUNDED
     FxConversionResponse:
       type: object
       properties:
@@ -3182,6 +3357,10 @@ components:
           type:
           - string
           - "null"
+        refunds:
+          type: array
+          items:
+            $ref: "#/components/schemas/RefundResponse"
         status:
           type: string
           description: "Current status. In-flight statuses (AUTHORIZING, CAPTURING,\
@@ -3201,6 +3380,8 @@ components:
           - CANCELING
           - CANCELED
           - CANCEL_UNKNOWN
+          - PARTIALLY_REFUNDED
+          - REFUNDED
         updatedAt:
           type: string
           format: date-time
@@ -3359,6 +3540,50 @@ components:
         receivableAccountId:
           type: string
           format: uuid
+    RefundResponse:
+      type: object
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        completedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        refundTransactionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "The REFUND ledger transaction, once SUCCEEDED"
+        status:
+          type: string
+          description: "PROCESSING: the processor request is outstanding; UNKNOWN:\
+            \ the processor may have refunded and the outcome is being resolved with\
+            \ it. Both keep the amount reserved. Only SUCCEEDED has a ledger effect;\
+            \ FAILED releases the amount"
+          enum:
+          - PROCESSING
+          - SUCCEEDED
+          - FAILED
+          - UNKNOWN
     ReleaseHoldRequest: {}
     ReverseTransactionRequest:
       type: object

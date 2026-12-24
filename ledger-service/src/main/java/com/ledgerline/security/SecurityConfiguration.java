@@ -90,7 +90,8 @@ class SecurityConfiguration {
                     HttpMethod.POST,
                     "/v1/payments",
                     "/v1/payments/*/capture",
-                    "/v1/payments/*/cancel")
+                    "/v1/payments/*/cancel",
+                    "/v1/payments/*/refunds")
                 .hasAuthority(POST)
                 .requestMatchers(HttpMethod.GET, "/v1/**")
                 .hasAuthority(READ)

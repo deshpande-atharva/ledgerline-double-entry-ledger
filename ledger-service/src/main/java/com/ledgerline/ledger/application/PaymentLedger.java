@@ -133,6 +133,37 @@ public class PaymentLedger {
         .transactionId();
   }
 
+  /**
+   * Posts a confirmed refund effective now as one REFUND transaction: a debit of the merchant's
+   * payable and a credit of {@code refunded}, the processor's receivable for a card payment or the
+   * customer's wallet for a wallet payment. The merchant payable may go negative; fees are not
+   * refunded.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public TransactionId postRefund(
+      PrincipalId principal,
+      LedgerId ledgerId,
+      AccountId merchantPayable,
+      AccountId refunded,
+      Money amount,
+      String description,
+      String externalReference) {
+    return posting
+        .record(
+            principal,
+            command(
+                ledgerId,
+                description,
+                now(),
+                List.of(
+                    EntryLine.debit(merchantPayable, amount), EntryLine.credit(refunded, amount)),
+                externalReference,
+                TransactionKind.REFUND),
+            TransactionStatus.POSTED,
+            null)
+        .transactionId();
+  }
+
   /** Authorizes the hold of a wallet payment: wallet to merchant payable, pending. */
   @Transactional(propagation = Propagation.MANDATORY)
   public Hold authorizeWalletHold(PrincipalId principal, AuthorizeHoldCommand command) {

@@ -50,6 +50,18 @@ public class DatabaseRejections {
     return LedgerSqlErrors.translate(e).<RuntimeException>map(x -> x).orElse(e);
   }
 
+  /**
+   * Records a backstop rejection recognised by another module, which reports it as {@code error}.
+   */
+  public void recordBackstop(String constraint, String sqlState, String error) {
+    counter(constraint, true).increment();
+    log.warn(
+        "Database backstop rejected a write: constraint={} sqlState={} error={}",
+        constraint,
+        sqlState,
+        error);
+  }
+
   private boolean firstTime(Throwable e) {
     synchronized (recorded) {
       return recorded.add(e);

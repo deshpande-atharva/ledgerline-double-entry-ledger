@@ -2,6 +2,7 @@ package com.ledgerline.payments.application;
 
 import com.ledgerline.ledger.application.HoldService;
 import com.ledgerline.payments.domain.PaymentId;
+import com.ledgerline.payments.domain.RefundId;
 import com.ledgerline.payments.persistence.PaymentRepository;
 import java.time.Clock;
 import java.util.List;
@@ -22,6 +23,7 @@ public class PaymentJobs {
   private static final Logger log = LoggerFactory.getLogger(PaymentJobs.class);
 
   private final PaymentSteps steps;
+  private final RefundSteps refundSteps;
   private final PaymentService service;
   private final PaymentRepository payments;
   private final PaymentSettings settings;
@@ -30,6 +32,7 @@ public class PaymentJobs {
 
   PaymentJobs(
       PaymentSteps steps,
+      RefundSteps refundSteps,
       PaymentService service,
       PaymentRepository payments,
       PaymentSettings settings,
@@ -39,6 +42,7 @@ public class PaymentJobs {
       throw new IllegalArgumentException("batch-size must be positive");
     }
     this.steps = steps;
+    this.refundSteps = refundSteps;
     this.service = service;
     this.payments = payments;
     this.settings = settings;
@@ -51,7 +55,7 @@ public class PaymentJobs {
     return steps.recoverInterrupted(batchSize);
   }
 
-  /** Resolves unknown payments that are due, each with its own processor. */
+  /** Resolves unknown payments and refunds that are due, each with its payment's own processor. */
   public int resolveDue() {
     List<PaymentId> due = steps.leaseDue(batchSize);
     int resolved = 0;
@@ -63,6 +67,18 @@ public class PaymentJobs {
       } catch (RuntimeException e) {
         log.warn(
             "Resolution of payment {} failed; it is retried after its lease ({})",
+            id,
+            e.getClass().getSimpleName());
+      }
+    }
+    for (RefundId id : refundSteps.leaseDue(batchSize)) {
+      try {
+        if (service.resolveRefund(id, HoldService.SYSTEM_PRINCIPAL)) {
+          resolved++;
+        }
+      } catch (RuntimeException e) {
+        log.warn(
+            "Resolution of refund {} failed; it is retried after its lease ({})",
             id,
             e.getClass().getSimpleName());
       }

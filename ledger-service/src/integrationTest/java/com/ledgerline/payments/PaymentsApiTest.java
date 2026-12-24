@@ -235,6 +235,62 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
     }
   }
 
+  protected static String refundBody(String amount, String reason) {
+    return "{\"amount\":{\"amount\":\"%s\",\"currency\":\"USD\"},\"reason\":\"%s\"}"
+        .formatted(amount, reason);
+  }
+
+  protected Response refund(UUID paymentId, String key, String amount) {
+    return postWithKey(
+        "/v1/payments/" + paymentId + "/refunds",
+        admin,
+        key,
+        refundBody(amount, "customer request"));
+  }
+
+  protected JsonNode refundOf(UUID refundId) {
+    Response response = get("/v1/refunds/" + refundId, admin);
+    assertThat(response.status()).as(response.text()).isEqualTo(200);
+    return response.json();
+  }
+
+  /** Runs recovery and resolution until the refund reaches {@code status} or time runs out. */
+  protected JsonNode awaitRefund(UUID refundId, String status, java.time.Duration timeout) {
+    long deadline = System.nanoTime() + timeout.toNanos();
+    JsonNode current = refundOf(refundId);
+    while (!current.path("status").asString().equals(status)) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("refund " + refundId + " is not " + status + ": " + current);
+      }
+      jobs.recoverInterrupted();
+      jobs.resolveDue();
+      try {
+        Thread.sleep(50);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(e);
+      }
+      current = refundOf(refundId);
+    }
+    return current;
+  }
+
+  /** The number of POSTED REFUND transactions recorded by refunds of a payment. */
+  protected static long refundTransactions(UUID paymentId) {
+    return count(
+        "SELECT count(*) FROM ledger.ledger_transactions t JOIN ledger.payment_refunds r"
+            + " ON t.id = r.refund_transaction_id"
+            + " WHERE r.payment_id = ? AND t.kind = 'REFUND' AND t.status = 'POSTED'",
+        paymentId);
+  }
+
+  /** The number of REFUND transactions in a ledger, recorded by a refund or not. */
+  protected static long ledgerRefundTransactions(UUID ledgerId) {
+    return count(
+        "SELECT count(*) FROM ledger.ledger_transactions WHERE ledger_id = ? AND kind = 'REFUND'",
+        ledgerId);
+  }
+
   /** The number of ledger transactions of {@code kind} recorded for a payment. */
   protected static long paymentTransactions(UUID paymentId, String kind) {
     return count(

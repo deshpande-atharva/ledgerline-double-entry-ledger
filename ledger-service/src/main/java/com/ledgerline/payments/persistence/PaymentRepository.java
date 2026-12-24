@@ -20,6 +20,7 @@ import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.ProcessorId;
 import com.ledgerline.payments.domain.ProcessorResult;
+import com.ledgerline.payments.domain.RefundId;
 import com.ledgerline.shared.money.CurrencyCode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -49,7 +50,7 @@ public class PaymentRepository {
   private static final String ATTEMPT_COLUMNS =
       "id, payment_id, processor_id, operation, request_kind, processor_idempotency_key,"
           + " attempt_no, amount_minor, sent_at, completed_at, outcome, http_status, error_class,"
-          + " latency_ms";
+          + " latency_ms, refund_id";
 
   private final JdbcClient jdbc;
 
@@ -144,9 +145,10 @@ public class PaymentRepository {
     jdbc.sql(
             "INSERT INTO ledger.payment_attempts (id, payment_id, processor_id, operation,"
                 + " request_kind, processor_idempotency_key, attempt_no, amount_minor, sent_at,"
-                + " completed_at, outcome, http_status, error_class, latency_ms)"
+                + " completed_at, outcome, http_status, error_class, latency_ms, refund_id)"
                 + " VALUES (:id, :paymentId, :processorId, :operation, :kind, :key, :attemptNo,"
-                + " :amount, :sentAt, :completedAt, :outcome, :httpStatus, :errorClass, :latency)")
+                + " :amount, :sentAt, :completedAt, :outcome, :httpStatus, :errorClass, :latency,"
+                + " :refundId)")
         .param("id", a.id().value())
         .param("paymentId", a.paymentId().value())
         .param("processorId", a.processorId().value())
@@ -161,6 +163,7 @@ public class PaymentRepository {
         .param("httpStatus", a.httpStatus().orElse(null))
         .param("errorClass", a.errorClass().orElse(null))
         .param("latency", a.latencyMillis().orElse(null))
+        .param("refundId", a.refundId().map(RefundId::value).orElse(null))
         .update();
   }
 
@@ -277,27 +280,27 @@ public class PaymentRepository {
    */
   public record Interrupted(Payment payment, Attempt attempt) {}
 
+  /**
+   * Locks the payments of PENDING attempts sent before {@code sentBefore}, skipping payments locked
+   * by a live request, and returns each such attempt with its payment. A payment can have several
+   * (one per refund).
+   */
   public List<Interrupted> lockInterrupted(Instant sentBefore, int limit) {
-    List<PaymentId> ids =
+    List<AttemptId> ids =
         jdbc.sql(
-                "SELECT p.id FROM ledger.payment_intents p"
+                "SELECT a.id FROM ledger.payment_intents p"
                     + " JOIN ledger.payment_attempts a ON a.payment_id = p.id"
                     + " AND a.outcome = 'PENDING'"
                     + " WHERE a.sent_at < :cutoff ORDER BY a.sent_at LIMIT :limit"
                     + " FOR UPDATE OF p SKIP LOCKED")
             .param("cutoff", sql(sentBefore))
             .param("limit", limit)
-            .query((rs, n) -> PaymentId.of(rs.getObject("id", UUID.class)))
+            .query((rs, n) -> AttemptId.of(rs.getObject("id", UUID.class)))
             .list();
     return ids.stream()
         .map(id -> {
-          Payment payment = find(id).orElseThrow();
-          Attempt pending =
-              attempts(id).stream()
-                  .filter(a -> a.outcome() == AttemptOutcome.PENDING)
-                  .findFirst()
-                  .orElseThrow();
-          return new Interrupted(payment, pending);
+          Attempt pending = findAttempt(id).orElseThrow();
+          return new Interrupted(find(pending.paymentId()).orElseThrow(), pending);
         })
         .toList();
   }
@@ -343,8 +346,19 @@ public class PaymentRepository {
     jdbc.sql(
             "SET CONSTRAINTS ledger.payment_intents_consistent_with_ledger,"
                 + " ledger.ledger_transactions_payment_recorded,"
-                + " ledger.entries_payment_transaction_consistent IMMEDIATE")
+                + " ledger.entries_payment_transaction_consistent,"
+                + " ledger.payment_refunds_consistent_with_payment IMMEDIATE")
         .update();
+  }
+
+  /**
+   * Checks the payment's refunds against it now, then defers the check again, so that the refund
+   * limit is enforced as soon as a refund is recorded while later writes of the same transaction
+   * are still checked together at the end.
+   */
+  public void checkRefundsNow() {
+    jdbc.sql("SET CONSTRAINTS ledger.payment_refunds_consistent_with_payment IMMEDIATE").update();
+    jdbc.sql("SET CONSTRAINTS ledger.payment_refunds_consistent_with_payment DEFERRED").update();
   }
 
   static OffsetDateTime sql(Instant instant) {
@@ -418,6 +432,7 @@ public class PaymentRepository {
         AttemptOutcome.valueOf(rs.getString("outcome")),
         status,
         Optional.ofNullable(rs.getString("error_class")),
-        optionalLong(rs, "latency_ms"));
+        optionalLong(rs, "latency_ms"),
+        optional(rs, "refund_id", RefundId::of));
   }
 }

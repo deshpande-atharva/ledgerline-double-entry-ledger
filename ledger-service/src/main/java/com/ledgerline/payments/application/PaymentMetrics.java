@@ -4,7 +4,9 @@ import com.ledgerline.payments.domain.PaymentMethod;
 import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.ProcessorResult;
+import com.ledgerline.payments.domain.RefundStatus;
 import com.ledgerline.payments.persistence.PaymentRepository;
+import com.ledgerline.payments.persistence.RefundRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -23,8 +25,12 @@ public class PaymentMetrics {
 
   private final MeterRegistry registry;
 
-  PaymentMetrics(MeterRegistry registry, PaymentRepository payments, Clock clock) {
+  PaymentMetrics(
+      MeterRegistry registry, PaymentRepository payments, RefundRepository refunds, Clock clock) {
     this.registry = registry;
+    Gauge.builder("ledger.payments.refunds.unknown", refunds, RefundRepository::unknownCount)
+        .description("Refunds whose processor outcome is unknown")
+        .register(registry);
     Gauge.builder("ledger.payments.unknown", payments, p -> p.unknownSummary().count())
         .description("Payments whose last processor outcome is unknown")
         .register(registry);
@@ -44,6 +50,15 @@ public class PaymentMetrics {
   void status(PaymentMethod method, PaymentStatus status) {
     Counter.builder("ledger.payments.outcomes")
         .description("Payment status changes, by method and resulting status")
+        .tag("method", method.name())
+        .tag("status", status.name())
+        .register(registry)
+        .increment();
+  }
+
+  void refund(PaymentMethod method, RefundStatus status) {
+    Counter.builder("ledger.payments.refunds")
+        .description("Refund status changes, by payment method and resulting refund status")
         .tag("method", method.name())
         .tag("status", status.name())
         .register(registry)

@@ -5,5 +5,6 @@ public enum Operation {
   AUTHORIZE,
   CAPTURE,
   CANCEL,
+  REFUND,
   INQUIRY
 }

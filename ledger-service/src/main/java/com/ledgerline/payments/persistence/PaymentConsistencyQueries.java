@@ -57,15 +57,16 @@ public class PaymentConsistencyQueries {
             + "       AND e.account_id = p.fee_account_id AND e.direction = 'CREDIT'"
             + "       AND e.amount_minor = p.fee_minor) AS fee"
             + "   FROM ledger.entries e WHERE e.transaction_id = t.id) l ON true"
-            + " WHERE p.ledger_id = :ledgerId AND p.method = 'CARD' AND p.status = 'CAPTURED'"
+            + " WHERE p.ledger_id = :ledgerId AND p.method = 'CARD'"
+            + "   AND p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
             + ") x WHERE reason IS NOT NULL ORDER BY payment_id LIMIT :limit",
         ledgerId,
         limit);
   }
 
   /**
-   * Ledger effects without a confirmed outcome: a payment not CAPTURED that records capture or fee
-   * transactions, a payment transaction no captured payment records, a hold on a wallet payment
+   * Ledger effects without a confirmed outcome: a payment never captured that records capture or
+   * fee transactions, a payment transaction no captured payment records, a hold on a wallet payment
    * that was never authorized, or a captured or authorized card payment with no successful
    * processor answer for that operation.
    */
@@ -75,7 +76,8 @@ public class PaymentConsistencyQueries {
                 + " SELECT 'paymentId' AS subject_type, p.id AS subject_id,"
                 + "   'EFFECT_WITHOUT_CAPTURE' AS reason"
                 + " FROM ledger.payment_intents p"
-                + " WHERE p.ledger_id = :ledgerId AND p.status <> 'CAPTURED'"
+                + " WHERE p.ledger_id = :ledgerId"
+                + "   AND p.status NOT IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
                 + "   AND (p.capture_transaction_id IS NOT NULL OR p.fee_transaction_id IS NOT NULL"
                 + "     OR p.captured_amount_minor IS NOT NULL)"
                 + " UNION ALL"
@@ -83,26 +85,28 @@ public class PaymentConsistencyQueries {
                 + " FROM ledger.ledger_transactions t"
                 + " WHERE t.ledger_id = :ledgerId AND t.kind IN ('PAYMENT_CAPTURE', 'PAYMENT_FEE')"
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_intents p"
-                + "     WHERE p.status = 'CAPTURED'"
+                + "     WHERE p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
                 + "       AND t.id IN (p.capture_transaction_id, p.fee_transaction_id))"
                 + " UNION ALL"
                 + " SELECT 'paymentId', p.id, 'HOLD_WITHOUT_AUTHORIZATION'"
                 + " FROM ledger.payment_intents p"
                 + " WHERE p.ledger_id = :ledgerId AND p.method = 'WALLET' AND p.hold_id IS NOT NULL"
-                + "   AND p.status NOT IN ('AUTHORIZED', 'CAPTURED', 'CANCELED')"
+                + "   AND p.status NOT IN ('AUTHORIZED', 'CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED',"
+                + "     'CANCELED')"
                 + " UNION ALL"
                 + " SELECT 'paymentId', p.id, 'AUTHORIZATION_NOT_CONFIRMED'"
                 + " FROM ledger.payment_intents p"
                 + " WHERE p.ledger_id = :ledgerId AND p.method = 'CARD'"
                 + "   AND p.status IN ('AUTHORIZED', 'CAPTURING', 'CAPTURE_UNKNOWN', 'CAPTURED',"
-                + "     'CANCELING', 'CANCEL_UNKNOWN', 'CANCELED')"
+                + "     'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELING', 'CANCEL_UNKNOWN', 'CANCELED')"
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_attempts a"
                 + "     WHERE a.payment_id = p.id AND a.operation = 'AUTHORIZE'"
                 + "       AND a.outcome = 'SUCCEEDED')"
                 + " UNION ALL"
                 + " SELECT 'paymentId', p.id, 'CAPTURE_NOT_CONFIRMED'"
                 + " FROM ledger.payment_intents p"
-                + " WHERE p.ledger_id = :ledgerId AND p.method = 'CARD' AND p.status = 'CAPTURED'"
+                + " WHERE p.ledger_id = :ledgerId AND p.method = 'CARD'"
+                + "   AND p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_attempts a"
                 + "     WHERE a.payment_id = p.id AND a.operation = 'CAPTURE'"
                 + "       AND a.outcome = 'SUCCEEDED' AND a.amount_minor = p.captured_amount_minor)"
@@ -129,11 +133,12 @@ public class PaymentConsistencyQueries {
             + "     OR h.destination_account_id <> m.payable_account_id"
             + "     OR h.authorized_amount_minor <> p.amount_minor OR h.currency <> p.currency"
             + "     OR NOT ((p.status = 'AUTHORIZED' AND h.state IN ('AUTHORIZED', 'EXPIRED'))"
-            + "       OR (p.status = 'CAPTURED' AND h.state = 'CAPTURED'"
+            + "       OR (p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED') AND h.state = 'CAPTURED'"
             + "         AND h.captured_amount_minor = p.captured_amount_minor)"
             + "       OR (p.status = 'CANCELED' AND h.state = 'RELEASED')))"
             + "     THEN 'HOLD_MISMATCH'"
-            + "   WHEN p.status = 'CAPTURED' AND (p.fee_minor > 0) <> (p.fee_transaction_id IS NOT NULL)"
+            + "   WHEN p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED')"
+            + "     AND (p.fee_minor > 0) <> (p.fee_transaction_id IS NOT NULL)"
             + "     THEN 'FEE_TRANSACTION_MISSING'"
             + "   WHEN p.fee_transaction_id IS NOT NULL AND (ft.status <> 'POSTED'"
             + "     OR ft.kind <> 'PAYMENT_FEE' OR fl.total <> 2 OR fl.debit <> 1 OR fl.credit <> 1)"

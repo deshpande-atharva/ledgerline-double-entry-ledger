@@ -260,11 +260,183 @@ class PaymentDatabaseIT extends PostgresTestSupport {
   }
 
   @Test
-  void refundKindIsReserved() {
+  void refundTransactionWithoutARefundIsRejected() throws SQLException {
+    refundPosting(100, receivableA);
+
+    assertCommitFails("LL102", "has no payment recording it");
+  }
+
+  @Test
+  void partialThenFullRefundCommits() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    UUID first = refundRow(payment, 400);
+    succeed(first, refundPosting(400, receivableA));
+    move(payment, "PARTIALLY_REFUNDED", null);
+    UUID second = refundRow(payment, 600);
+    succeed(second, refundPosting(600, receivableA));
+    move(payment, "REFUNDED", null);
+
+    assertThatCode(connection::commit).doesNotThrowAnyException();
+  }
+
+  @Test
+  void refundsInProgressCannotExceedTheCapturedAmount() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    refundRow(payment, 600);
+    sql.update(
+        "UPDATE ledger.payment_refunds SET status = 'UNKNOWN' WHERE id = ?",
+        refundRow(payment, 401));
+
+    assertCommitFails("LL111", "exceed the captured amount");
+  }
+
+  @Test
+  void failedRefundReleasesItsReservation() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    sql.update(
+        "UPDATE ledger.payment_refunds SET status = 'FAILED', completed_at = now() WHERE id = ?",
+        refundRow(payment, 1_000));
+    refundRow(payment, 1_000);
+
+    assertThatCode(connection::commit).doesNotThrowAnyException();
+  }
+
+  @Test
+  void concurrentRefundsAreCheckedOneAfterTheOther() throws Exception {
+    UUID payment = capturedCardPayment(1_000);
+    connection.commit();
+    try (Connection other = connectAsOwner()) {
+      other.setAutoCommit(false);
+      RawLedgerSql otherSql = new RawLedgerSql(other);
+      otherSql.update("SET lock_timeout = '10s'");
+      sql.update("SET lock_timeout = '10s'");
+      refundRow(otherSql, payment, 600);
+      refundRow(payment, 600);
+      connection.commit();
+
+      assertSqlState(other::commit, "LL111", "exceed the captured amount");
+    }
+    assertThat(
+            countWhere("SELECT count(*) FROM ledger.payment_refunds WHERE payment_id = ?", payment))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void neverCapturedPaymentCannotBeRefunded() throws SQLException {
+    refundRow(authorizedCardPayment(1_000), 100);
+
+    assertCommitFails("LL110", "never captured");
+  }
+
+  @Test
+  void paymentStatusMustFollowTheRefundedTotal() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    succeed(refundRow(payment, 400), refundPosting(400, receivableA));
+
+    assertCommitFails("LL110", "is CAPTURED but 400 of 1000 is refunded");
+  }
+
+  @Test
+  void refundPostingMustMoveTheRefundAmount() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    succeed(refundRow(payment, 400), refundPosting(300, receivableA));
+    move(payment, "PARTIALLY_REFUNDED", null);
+
+    assertCommitFails("LL110", "does not move the refund amount");
+  }
+
+  @Test
+  void cardRefundMustCreditTheProcessorReceivable() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    succeed(refundRow(payment, 400), refundPosting(400, cash));
+    move(payment, "PARTIALLY_REFUNDED", null);
+
+    assertCommitFails("LL110", "does not move the refund amount");
+  }
+
+  @Test
+  void succeededRefundNeedsItsTransaction() throws SQLException {
+    UUID refund = refundRow(capturedCardPayment(1_000), 400);
+
     assertSqlState(
-        () -> sql.transaction(ledger, "POSTED", "REFUND", null, EFFECTIVE),
+        () ->
+            sql.update(
+                "UPDATE ledger.payment_refunds SET status = 'SUCCEEDED', completed_at = now()"
+                    + " WHERE id = ?",
+                refund),
         "23514",
-        "ledger_transactions_refund_reserved");
+        "payment_refunds_transaction_on_success");
+  }
+
+  @Test
+  void refundsMoveOnlyForwardAndAreRetained() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+    UUID refund = refundRow(payment, 400);
+    sql.update(
+        "UPDATE ledger.payment_refunds SET status = 'FAILED', completed_at = now() WHERE id = ?",
+        refund);
+    sql.update("SAVEPOINT s");
+
+    assertSqlState(
+        () ->
+            sql.update(
+                "UPDATE ledger.payment_refunds SET status = 'UNKNOWN', completed_at = NULL"
+                    + " WHERE id = ?",
+                refund),
+        "LL109",
+        "may not move from FAILED to UNKNOWN");
+    sql.update("ROLLBACK TO SAVEPOINT s");
+    assertSqlState(
+        () -> sql.update("UPDATE ledger.payment_refunds SET amount_minor = 1 WHERE id = ?", refund),
+        "LL109",
+        "immutable");
+    sql.update("ROLLBACK TO SAVEPOINT s");
+    assertSqlState(
+        () -> sql.update("DELETE FROM ledger.payment_refunds WHERE id = ?", refund),
+        "LL109",
+        "retained");
+  }
+
+  @Test
+  void refundsAreNeverTruncated() {
+    assertSqlState(
+        () -> sql.update("TRUNCATE ledger.payment_refunds CASCADE"), "LL012", "truncate");
+  }
+
+  @Test
+  void refundsAreCreatedWithoutAnOutcome() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+
+    assertSqlState(
+        () ->
+            sql.update(
+                "INSERT INTO ledger.payment_refunds (id, payment_id, ledger_id, amount_minor,"
+                    + " reason, status, completed_at, created_by_api_key_id)"
+                    + " VALUES (?, ?, ?, 100, 'r', 'FAILED', now(), ?)",
+                UUID.randomUUID(),
+                payment,
+                ledger,
+                SYSTEM_PRINCIPAL),
+        "LL109",
+        "created PROCESSING");
+  }
+
+  @Test
+  void refundAttemptMustBelongToARefundOfThatPayment() throws SQLException {
+    UUID payment = capturedCardPayment(1_000);
+
+    assertSqlState(
+        () ->
+            sql.update(
+                "INSERT INTO ledger.payment_attempts (id, payment_id, processor_id, operation,"
+                    + " request_kind, processor_idempotency_key, attempt_no, amount_minor,"
+                    + " sent_at, outcome) VALUES (?, ?, ?, 'REFUND', 'SEND', 'k', 9, 100, now(),"
+                    + " 'PENDING')",
+                UUID.randomUUID(),
+                payment,
+                processorA),
+        "23514",
+        "refund");
   }
 
   @Test
@@ -485,6 +657,57 @@ class PaymentDatabaseIT extends PostgresTestSupport {
     fence(payment, "pay_" + payment + "_authorize_1", 2);
 
     assertThatCode(connection::commit).doesNotThrowAnyException();
+  }
+
+  private UUID capturedCardPayment(long amount) throws SQLException {
+    UUID payment = authorizedCardPayment(amount);
+    move(payment, "CAPTURING", null);
+    capture(payment, amount, 0, capturePosting(amount, amount, 0));
+    return payment;
+  }
+
+  private UUID refundRow(UUID payment, long amount) throws SQLException {
+    return refundRow(sql, payment, amount);
+  }
+
+  private UUID refundRow(RawLedgerSql on, UUID payment, long amount) throws SQLException {
+    UUID id = UUID.randomUUID();
+    on.update(
+        "INSERT INTO ledger.payment_refunds (id, payment_id, ledger_id, amount_minor, reason,"
+            + " status, created_by_api_key_id) VALUES (?, ?, ?, ?, 'customer request',"
+            + " 'PROCESSING', ?)",
+        id,
+        payment,
+        ledger,
+        amount,
+        SYSTEM_PRINCIPAL);
+    return id;
+  }
+
+  private UUID refundPosting(long amount, UUID credited) throws SQLException {
+    UUID txn = sql.transaction(ledger, "POSTED", "REFUND", null, EFFECTIVE);
+    sql.entry(txn, ledger, payable, "USD", "DEBIT", amount, "POSTED", ++version);
+    sql.entry(txn, ledger, credited, "USD", "CREDIT", amount, "POSTED", ++version);
+    return txn;
+  }
+
+  private void succeed(UUID refund, UUID txn) throws SQLException {
+    sql.update(
+        "UPDATE ledger.payment_refunds SET status = 'SUCCEEDED', refund_transaction_id = ?,"
+            + " completed_at = now() WHERE id = ?",
+        txn,
+        refund);
+  }
+
+  private static long countWhere(String query, UUID parameter) throws SQLException {
+    try (Connection c = connectAsOwner();
+        java.sql.PreparedStatement statement = c.prepareStatement(query)) {
+      statement.setObject(1, parameter);
+      try (java.sql.ResultSet rs = statement.executeQuery()) {
+        rs.next();
+        return rs.getLong(1);
+      }
+    }
   }
 
   private UUID failedCardPayment() throws SQLException {

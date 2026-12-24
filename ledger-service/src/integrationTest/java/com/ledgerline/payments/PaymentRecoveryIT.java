@@ -77,6 +77,31 @@ class PaymentRecoveryIT extends PaymentsApiTest {
     assertThat(postedBalance(f.merchantPayable())).isEqualTo(1_950);
   }
 
+  @Test
+  void refundAnswerLostToACrashIsRecoveredAndPostedOnce() {
+    PaymentFixture f = fixture(0, "0.00", null);
+    UUID paymentId =
+        id(createPayment(key(), cardPayment(f.merchantId(), "10.00", "tok_visa_ok", "AUTOMATIC")));
+    int before = crashes.crashes();
+    crashes.crashNext(1);
+    Response refund = refund(paymentId, key(), "4.00");
+    assertThat(refund.status()).as(refund.text()).isEqualTo(202);
+    assertThat(refund.json().path("status").asString()).isEqualTo("PROCESSING");
+    assertThat(crashes.crashes()).isEqualTo(before + 1);
+    assertThat(refundTransactions(paymentId)).isZero();
+
+    Response blocked = refund(paymentId, key(), "6.01");
+    assertThat(blocked.code()).isEqualTo("REFUND_EXCEEDS_CAPTURED");
+
+    awaitRefund(id(refund), "SUCCEEDED", Duration.ofSeconds(20));
+    assertThat(SIM_A.engine().applied(Operation.REFUND)).isEqualTo(1);
+    assertThat(refundTransactions(paymentId)).isEqualTo(1);
+    JsonNode payment = payment(paymentId);
+    assertThat(payment.path("status").asString()).isEqualTo("PARTIALLY_REFUNDED");
+    assertThat(payment.path("events").findValuesAsString("cause"))
+        .contains("REFUND_SENT", "REFUND_RECOVERED", "INQUIRY_REFUND_SUCCEEDED");
+  }
+
   private static String key() {
     return UUID.randomUUID().toString();
   }

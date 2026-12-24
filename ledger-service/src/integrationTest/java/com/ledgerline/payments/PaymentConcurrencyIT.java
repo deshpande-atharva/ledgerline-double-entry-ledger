@@ -186,6 +186,51 @@ class PaymentConcurrencyIT extends PaymentsApiTest {
     assertThat(SIM_A.engine().processed(Operation.CAPTURE)).isEqualTo(trials);
   }
 
+  @Test
+  void concurrentPartialRefundsNeverExceedTheCapturedAmount() throws Exception {
+    PaymentFixture f = fixture(0, "0.00", "1000.00");
+    int trials = 6;
+    int refunders = 10;
+    for (int trial = 0; trial < trials; trial++) {
+      String body =
+          trial % 2 == 0
+              ? cardPayment(f.merchantId(), "10.00", "tok_visa_ok", "AUTOMATIC")
+              : walletPayment(f.merchantId(), "10.00", f.wallet(), "AUTOMATIC");
+      UUID paymentId = id(createPayment(key(), body));
+      List<Callable<Response>> tasks = new ArrayList<>();
+      for (int i = 0; i < refunders; i++) {
+        tasks.add(() -> refund(paymentId, key(), "3.00"));
+      }
+      List<Response> responses = race(tasks);
+      long succeeded =
+          responses.stream()
+              .filter(
+                  r -> r.status() == 201 && r.json().path("status").asString().equals("SUCCEEDED"))
+              .count();
+      assertThat(responses)
+          .as(responses.toString())
+          .allSatisfy(r ->
+              assertThat(
+                      r.status() == 201
+                          || (r.status() == 422 && r.code().equals("REFUND_EXCEEDS_CAPTURED")))
+                  .as(r.text())
+                  .isTrue());
+      assertThat(succeeded).isEqualTo(3);
+      assertThat(refundTransactions(paymentId)).isEqualTo(3);
+      assertThat(
+              count(
+                  "SELECT coalesce(sum(amount_minor), 0) FROM ledger.payment_refunds"
+                      + " WHERE payment_id = ? AND status <> 'FAILED'",
+                  paymentId))
+          .isLessThanOrEqualTo(1_000);
+      assertThat(payment(paymentId).path("status").asString()).isEqualTo("PARTIALLY_REFUNDED");
+    }
+    assertThat(SIM_A.engine().applied(Operation.REFUND)).isEqualTo(9);
+    System.out.printf(
+        "concurrent-refunds: trials=%d refunders=%d succeeded-per-payment=3%n", trials, refunders);
+    assertClean(f);
+  }
+
   private void assertClean(PaymentFixture f) {
     VerificationRun run =
         verification.run(
