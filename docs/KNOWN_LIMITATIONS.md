@@ -14,9 +14,12 @@
   processor (no rotation overlap), and no secret store yet. The callback inbox keeps every
   delivery without a retention policy. Conflicting callbacks and callbacks still unmatched after
   their retry window are kept for review; there is no review workflow yet.
-- The verifier reports callbacks needing review as warnings per ledger. A callback that matched no
-  payment has no ledger of its own; it is reported to every ledger with a processor of that code
-  that existed when the callback arrived, because processor codes are unique only within a ledger.
+- Callbacks needing review are split by owner: a contradicting callback is a warning of the
+  ledger of its payment; a callback that matched no payment belongs to its processor integration
+  and is listed by `GET /v1/processor-integrations/{code}/review-items`, not by any ledger's
+  verifier run. There is no review workflow yet.
+- Processor integrations are immutable: changing an integration's base URL or secret reference,
+  or disabling it, needs a new integration code (and new per-ledger processors) for now.
 - One capture per payment; the uncaptured remainder of a card authorization is recorded but has
   no ledger effect.
 - A payment's outcome can remain unknown while its processor does not answer inquiries. Inquiries

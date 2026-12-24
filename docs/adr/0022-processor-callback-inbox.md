@@ -27,15 +27,19 @@ the fact, the status inquiry; callbacks must not become a second way with differ
 
 Option 3.
 
-- **Authentication.** `POST /v1/processor-callbacks/{processorCode}` takes no API key. The body is
-  signed: `Processor-Signature` is the hex HMAC-SHA256 of `Processor-Timestamp + "." + body`
-  under a secret shared with that processor, compared in constant time. The timestamp (epoch
-  seconds) must be within `ledgerline.payments.callbacks.allowed-skew` (default 5 minutes) of the
-  server's time, which bounds replay of a captured delivery. Secrets come from configuration or
-  the environment (`ledgerline.payments.callbacks.secrets[<CODE>]`), are never committed, never
-  stored in the database and never logged; moving them to a secret store is planned with the
-  cloud deployment. An unknown processor code fails like a bad signature (401), so codes cannot
-  be probed. Bodies are limited to 16 KiB and read strictly (known fields only, typed). Nothing is
+- **Authentication.** `POST /v1/processor-callbacks/{integrationCode}` takes no API key. The
+  path names a processor integration: an external processor endpoint shared by all ledgers,
+  whose code is unique across the database. The body is signed: `Processor-Signature` is the hex
+  HMAC-SHA256 of `Processor-Timestamp + "." + body` under the secret the integration refers to,
+  compared in constant time. The timestamp (epoch seconds) must be within
+  `ledgerline.payments.callbacks.allowed-skew` (default 5 minutes) of the server's time, which
+  bounds replay of a captured delivery. The integration stores only the name of its secret
+  (`callback_secret_ref`, by default its code); the secret comes from configuration or the
+  environment (`ledgerline.payments.callbacks.secrets[<ref>]`), is never committed, never stored
+  in the database and never logged; moving secrets to a secret store is planned with the cloud
+  deployment. An unknown integration, or one whose secret is not configured, fails like a bad
+  signature (401), so codes cannot be probed. A stored callback belongs to its integration, and
+  the request it names is looked up only among that integration's processors. Bodies are limited to 16 KiB and read strictly (known fields only, typed). Nothing is
   stored for a refused delivery.
 - **Durability before acknowledgement.** A verified delivery is inserted into
   `processor_callbacks` and processed in one transaction that commits before the 2xx answer. The

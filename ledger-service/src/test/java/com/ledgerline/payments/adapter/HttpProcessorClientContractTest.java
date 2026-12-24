@@ -333,6 +333,7 @@ class HttpProcessorClientContractTest {
         ProcessorId.of(UUID.randomUUID()),
         LedgerId.of(UUID.randomUUID()),
         "SIM",
+        UUID.randomUUID(),
         baseUrl,
         CurrencyCode.of("USD"),
         AccountId.of(UUID.randomUUID()),

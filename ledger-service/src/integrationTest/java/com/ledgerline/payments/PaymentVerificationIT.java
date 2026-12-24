@@ -9,6 +9,7 @@ import com.ledgerline.verification.VerificationService;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -384,8 +385,19 @@ class PaymentVerificationIT extends PaymentsApiTest {
     assertThat(run.warnings())
         .filteredOn(w -> w.check().equals("callback_needs_review"))
         .extracting(w -> w.detail().get("callbackId") + ":" + w.detail().get("reason"))
-        .containsExactlyInAnyOrder(
-            conflict + ":CONFLICT", unmatched + ":UNMATCHED", pending + ":PENDING");
+        .containsExactly(conflict + ":CONFLICT");
+
+    Response review = get("/v1/processor-integrations/SIM-A/review-items", admin);
+    assertThat(review.status()).as(review.text()).isEqualTo(200);
+    List<String> items = new ArrayList<>();
+    review
+        .json()
+        .path("items")
+        .forEach(
+            i -> items.add(i.path("callbackId").asString() + ":" + i.path("reason").asString()));
+    assertThat(items)
+        .contains(unmatched + ":UNMATCHED", pending + ":PENDING")
+        .doesNotContain(conflict + ":CONFLICT");
   }
 
   @Test
@@ -430,9 +442,10 @@ class PaymentVerificationIT extends PaymentsApiTest {
     try (Connection owner = connectAsOwner()) {
       update(
           owner,
-          "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
-              + " signature_verified, raw_body, status, received_at)"
-              + " VALUES (?, 'SIM-A', ?, true, '{}', 'PENDING', "
+          "INSERT INTO ledger.processor_callbacks (id, processor_code, integration_id,"
+              + " processor_event_id, signature_verified, raw_body, status, received_at)"
+              + " VALUES (?, 'SIM-A', (SELECT id FROM ledger.processor_integrations"
+              + " WHERE code = 'SIM-A'), ?, true, '{}', 'PENDING', "
               + receivedAt
               + ")",
           id,

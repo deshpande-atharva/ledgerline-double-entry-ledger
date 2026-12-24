@@ -10,6 +10,7 @@ import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.ProcessorCallback;
 import com.ledgerline.payments.persistence.CallbackRepository;
 import com.ledgerline.payments.persistence.CallbackRepository.Received;
+import com.ledgerline.payments.persistence.PaymentPartyRepository;
 import com.ledgerline.payments.persistence.PaymentRepository;
 import java.time.Clock;
 import java.time.Instant;
@@ -48,6 +49,7 @@ public class CallbackService {
 
   private final CallbackRepository callbacks;
   private final PaymentRepository payments;
+  private final PaymentPartyRepository parties;
   private final PaymentSteps steps;
   private final RefundSteps refundSteps;
   private final PaymentService service;
@@ -62,6 +64,7 @@ public class CallbackService {
   CallbackService(
       CallbackRepository callbacks,
       PaymentRepository payments,
+      PaymentPartyRepository parties,
       PaymentSteps steps,
       RefundSteps refundSteps,
       PaymentService service,
@@ -73,6 +76,7 @@ public class CallbackService {
       PlatformTransactionManager transactionManager) {
     this.callbacks = callbacks;
     this.payments = payments;
+    this.parties = parties;
     this.steps = steps;
     this.refundSteps = refundSteps;
     this.service = service;
@@ -88,12 +92,16 @@ public class CallbackService {
   }
 
   /**
-   * Verifies a delivery's signature against the processor's configured secret. An unknown processor
-   * code fails like a wrong signature, so callers cannot probe which codes exist.
+   * Verifies a delivery's signature against the secret its processor integration refers to. An
+   * unknown integration code, or one whose secret is not configured, fails like a wrong signature,
+   * so callers cannot probe which codes exist.
    */
   public CallbackSignature.Verdict verify(
-      String processorCode, String timestamp, String signature, String body) {
-    Optional<String> secret = settings.secret(processorCode);
+      String integrationCode, String timestamp, String signature, String body) {
+    Optional<String> secret =
+        parties
+            .findIntegration(integrationCode)
+            .flatMap(integration -> settings.secret(integration.callbackSecretRef()));
     if (secret.isEmpty()) {
       return CallbackSignature.Verdict.BAD_SIGNATURE;
     }

@@ -72,6 +72,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
       Set.of(
           PaymentErrorCode.DUPLICATE_MERCHANT_CODE,
           PaymentErrorCode.DUPLICATE_PROCESSOR_CODE,
+          PaymentErrorCode.DUPLICATE_PROCESSOR_INTEGRATION,
           PaymentErrorCode.PAYMENT_OPERATION_IN_PROGRESS,
           PaymentErrorCode.PAYMENT_OUTCOME_UNKNOWN,
           PaymentErrorCode.PAYMENT_NOT_AUTHORIZED,

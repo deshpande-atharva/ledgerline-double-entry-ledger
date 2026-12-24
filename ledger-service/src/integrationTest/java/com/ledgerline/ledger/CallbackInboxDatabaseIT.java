@@ -29,6 +29,12 @@ class CallbackInboxDatabaseIT extends PostgresTestSupport {
     connection = connectAsOwner();
     connection.setAutoCommit(false);
     sql = new RawLedgerSql(connection);
+    sql.update(
+        "INSERT INTO ledger.processor_integrations (id, code, base_url, callback_secret_ref,"
+            + " enabled, created_by_api_key_id) VALUES (?, 'SIM-A', 'http://localhost:1', 'SIM-A',"
+            + " true, ?) ON CONFLICT (code) DO NOTHING",
+        UUID.randomUUID(),
+        RawLedgerSql.SYSTEM_PRINCIPAL);
   }
 
   @AfterEach
@@ -40,9 +46,9 @@ class CallbackInboxDatabaseIT extends PostgresTestSupport {
   private UUID received(String event, String status) throws SQLException {
     UUID id = UUID.randomUUID();
     sql.update(
-        "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
+        "INSERT INTO ledger.processor_callbacks (id, processor_code, integration_id, processor_event_id,"
             + " signature_verified, raw_body, status, processed_at)"
-            + " VALUES (?, 'SIM-A', ?, true, '{}', ?, CASE WHEN ? = 'PENDING' THEN NULL"
+            + " VALUES (?, 'SIM-A', (SELECT id FROM ledger.processor_integrations WHERE code = 'SIM-A'), ?, true, '{}', ?, CASE WHEN ? = 'PENDING' THEN NULL"
             + " ELSE now() END)",
         id,
         event,
@@ -75,8 +81,8 @@ class CallbackInboxDatabaseIT extends PostgresTestSupport {
     assertSqlState(
         () ->
             sql.update(
-                "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
-                    + " signature_verified, raw_body, status) VALUES (?, 'SIM-A', ?, false, '{}',"
+                "INSERT INTO ledger.processor_callbacks (id, processor_code, integration_id, processor_event_id,"
+                    + " signature_verified, raw_body, status) VALUES (?, 'SIM-A', (SELECT id FROM ledger.processor_integrations WHERE code = 'SIM-A'), ?, false, '{}',"
                     + " 'PENDING')",
                 UUID.randomUUID(),
                 event()),
@@ -163,8 +169,8 @@ class CallbackInboxDatabaseIT extends PostgresTestSupport {
     assertSqlState(
         () ->
             sql.update(
-                "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
-                    + " signature_verified, raw_body, status) VALUES (?, 'SIM-A', ?, true, '{}',"
+                "INSERT INTO ledger.processor_callbacks (id, processor_code, integration_id, processor_event_id,"
+                    + " signature_verified, raw_body, status) VALUES (?, 'SIM-A', (SELECT id FROM ledger.processor_integrations WHERE code = 'SIM-A'), ?, true, '{}',"
                     + " 'DUPLICATE')",
                 UUID.randomUUID(),
                 event()),

@@ -617,7 +617,8 @@ flowchart LR
 | Table | Purpose |
 |---|---|
 | `merchants` | Merchant with its payable account (credit-normal liability that may go negative), fee schedule (`fee_bps` 0 to 10000, `fee_fixed_minor`) and currency. Immutable. |
-| `processors` | Processor per ledger and currency: code, base URL, receivable account (debit-normal asset), priority, enabled flag. Immutable. |
+| `processor_integrations` | External processor endpoint shared by all ledgers: code unique across the database, base URL, the name of the configuration key holding its callback signing secret (`callback_secret_ref`, never the secret), enabled flag. Immutable. A disabled integration takes no new payments but still answers inquiries and has its callbacks accepted. |
+| `processors` | A ledger's use of an integration, per currency: the integration (its code is the processor's code, bound by a composite foreign key), receivable account (debit-normal asset), priority, enabled flag. Routing uses enabled processors of enabled integrations. Immutable. |
 | `payment_intents` | The payment and its state machine: method, amount, capture mode, simulated card token or wallet account, assigned processor, hold, captured amount, fee, capture and fee transactions, `next_resolution_at`, version. |
 | `payment_attempts` | One row per processor request: operation, `SEND` or `INQUIRY`, processor idempotency key, attempt number, outcome, HTTP status, error class, latency. Append-only except completing a pending attempt once. |
 | `payment_events` | Append-only timeline (sequence per payment, from and to status, cause, attempt, principal). Designed to be published through the outbox later. |
@@ -644,8 +645,9 @@ every `PAYMENT_CAPTURE`, `PAYMENT_FEE` and `REFUND` transaction is recorded by a
 locks the payment row first so that concurrent refunds are checked one after the other, requires
 the refunds that have not failed to stay within the captured amount (`LL111`), the payment status
 to match the refunded total, and every `SUCCEEDED` refund to have its posted `REFUND` transaction
-moving exactly its amount (`LL110`). Processor callbacks have one effective row per processor
-code and event id (a partial unique index; repeated deliveries are kept as `DUPLICATE`), are
+moving exactly its amount (`LL110`). Processor callbacks belong to exactly one processor
+integration (`integration_id`, bound to the delivered code), have one effective row per
+integration code and event id (a partial unique index; repeated deliveries are kept as `DUPLICATE`), are
 received `PENDING` or `DUPLICATE`, keep their delivery immutable and their match write-once,
 settle once (an `UNMATCHED` callback may still be matched later), stay frozen once settled, and
 are never deleted or truncated (`LL112`).
@@ -787,8 +789,8 @@ sequenceDiagram
     participant P as Processor
     participant A as Callback endpoint
     participant DB as PostgreSQL
-    P->>A: POST /v1/processor-callbacks/{code} (Processor-Timestamp, Processor-Signature)
-    A->>A: secret for code, HMAC check (constant time), timestamp within 5 minutes, strict JSON
+    P->>A: POST /v1/processor-callbacks/{integration code} (Processor-Timestamp, Processor-Signature)
+    A->>A: integration's secret reference, HMAC check (constant time), timestamp within 5 minutes, strict JSON
     alt refused
         A-->>P: 401 or 400, nothing stored
     else verified
@@ -796,7 +798,7 @@ sequenceDiagram
         alt event already received
             A->>DB: insert row DUPLICATE
         else first delivery
-            A->>DB: savepoint: find request by key and operation, lock payment row
+            A->>DB: savepoint: find request by key and operation among the integration's processors, lock payment row
             alt operation awaited under this key
                 A->>DB: complete pending attempts, same transition as an inquiry (posting if confirmed), APPLIED
             else outcome already recorded

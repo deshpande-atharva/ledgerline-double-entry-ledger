@@ -63,6 +63,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("period_closing_balances", List.of("INSERT", "SELECT")),
                 Map.entry("processor_callbacks", List.of("INSERT", "SELECT")),
                 Map.entry("processors", List.of("INSERT", "SELECT")),
+                Map.entry("processor_integrations", List.of("INSERT", "SELECT")),
                 Map.entry("schema_info", List.of("INSERT", "SELECT")),
                 Map.entry("verification_runs", List.of("INSERT", "SELECT"))));
   }
@@ -229,8 +230,12 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
         "DELETE FROM ledger.verification_runs",
         "UPDATE ledger.merchants SET fee_bps = fee_bps",
         "DELETE FROM ledger.merchants",
-        "UPDATE ledger.processors SET base_url = base_url",
+        "UPDATE ledger.processors SET priority = priority",
+        "UPDATE ledger.processors SET integration_id = integration_id",
         "DELETE FROM ledger.processors",
+        "UPDATE ledger.processor_integrations SET base_url = base_url",
+        "UPDATE ledger.processor_integrations SET enabled = enabled",
+        "DELETE FROM ledger.processor_integrations",
         "UPDATE ledger.payment_intents SET amount_minor = amount_minor",
         "UPDATE ledger.payment_intents SET merchant_id = merchant_id",
         "DELETE FROM ledger.payment_intents",

@@ -147,14 +147,34 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
   }
 
   protected JsonNode processor(UUID ledgerId, String code, Simulator simulator, int priority) {
+    integration(code, simulator.url());
     Response created =
         post(
             "/v1/ledgers/" + ledgerId + "/processors",
             admin,
             """
-            {"code":"%s","baseUrl":"%s","currency":"USD","priority":%d,"enabled":true}\
+            {"integrationCode":"%s","currency":"USD","priority":%d,"enabled":true}\
             """
-                .formatted(code, simulator.url(), priority));
+                .formatted(code, priority));
+    assertThat(created.status()).as(created.text()).isEqualTo(201);
+    return created.json();
+  }
+
+  /**
+   * Registers the processor integration {@code code} at {@code baseUrl}, or confirms it exists with
+   * that URL: integrations are shared by every ledger of the database.
+   */
+  protected JsonNode integration(String code, String baseUrl) {
+    Response created =
+        post(
+            "/v1/processor-integrations",
+            admin,
+            "{\"code\":\"%s\",\"baseUrl\":\"%s\",\"enabled\":true}".formatted(code, baseUrl));
+    if (created.status() == 409) {
+      Response existing = get("/v1/processor-integrations/" + code, admin);
+      assertThat(existing.json().path("baseUrl").asString()).isEqualTo(baseUrl);
+      return existing.json();
+    }
     assertThat(created.status()).as(created.text()).isEqualTo(201);
     return created.json();
   }

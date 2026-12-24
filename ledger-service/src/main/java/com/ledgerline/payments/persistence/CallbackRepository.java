@@ -43,9 +43,10 @@ public class CallbackRepository {
    */
   public boolean insertPending(UUID id, String processorCode, String eventId, String rawBody) {
     return jdbc.sql(
-                "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
-                    + " signature_verified, raw_body, status)"
-                    + " VALUES (:id, :code, :event, true, :body, 'PENDING')"
+                "INSERT INTO ledger.processor_callbacks (id, processor_code, integration_id,"
+                    + " processor_event_id, signature_verified, raw_body, status)"
+                    + " VALUES (:id, :code, (SELECT id FROM ledger.processor_integrations"
+                    + " WHERE code = :code), :event, true, :body, 'PENDING')"
                     + " ON CONFLICT (processor_code, processor_event_id)"
                     + " WHERE status <> 'DUPLICATE' DO NOTHING")
             .param("id", id)
@@ -59,9 +60,10 @@ public class CallbackRepository {
   /** Stores a repeated delivery of an event already received, settled as DUPLICATE. */
   public void insertDuplicate(UUID id, String processorCode, String eventId, String rawBody) {
     jdbc.sql(
-            "INSERT INTO ledger.processor_callbacks (id, processor_code, processor_event_id,"
-                + " signature_verified, raw_body, status, processed_at, note)"
-                + " VALUES (:id, :code, :event, true, :body, 'DUPLICATE', now(),"
+            "INSERT INTO ledger.processor_callbacks (id, processor_code, integration_id,"
+                + " processor_event_id, signature_verified, raw_body, status, processed_at, note)"
+                + " VALUES (:id, :code, (SELECT id FROM ledger.processor_integrations"
+                + " WHERE code = :code), :event, true, :body, 'DUPLICATE', now(),"
                 + " 'repeated delivery of an event already received')")
         .param("id", id)
         .param("code", processorCode)

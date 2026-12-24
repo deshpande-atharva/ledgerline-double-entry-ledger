@@ -207,14 +207,18 @@ curl -s http://localhost:8080/v1/ledgers/$LEDGER/fx-positions -H "Authorization:
 ```
 
 Payments run against a processor. Start the simulator in a second terminal
-(`./gradlew :processor-simulator:bootRun`; API on port 8090, admin on 8091), register it and a
-merchant, then pay by card or from the funded wallet. `$MERCHANT` and `$PAYMENT` are ids returned
-by the merchant and wallet payment requests:
+(`./gradlew :processor-simulator:bootRun`; API on port 8090, admin on 8091), register it once as a
+processor integration (shared by all ledgers; a 409 means it is already registered), let the
+ledger route to it, register a merchant, then pay by card or from the funded wallet. `$MERCHANT`
+and `$PAYMENT` are ids returned by the merchant and wallet payment requests:
 
 ```sh
+curl -s -X POST http://localhost:8080/v1/processor-integrations \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"code":"SIM-A","baseUrl":"http://localhost:8090","enabled":true}'
 curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/processors \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"code":"SIM-A","baseUrl":"http://localhost:8090","currency":"USD","priority":1,"enabled":true}'
+  -d '{"integrationCode":"SIM-A","currency":"USD","priority":1,"enabled":true}'
 curl -s -X POST http://localhost:8080/v1/ledgers/$LEDGER/merchants \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"code":"SHOP-1","name":"Demo shop","currency":"USD","feeBps":290,

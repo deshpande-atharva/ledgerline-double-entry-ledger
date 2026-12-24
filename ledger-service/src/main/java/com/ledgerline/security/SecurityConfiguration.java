@@ -84,6 +84,7 @@ class SecurityConfiguration {
                 .hasAuthority(POST)
                 .requestMatchers(
                     HttpMethod.POST,
+                    "/v1/processor-integrations",
                     "/v1/ledgers/*/merchants",
                     "/v1/ledgers/*/processors",
                     "/v1/ledgers/*/balance-rebuilds")
@@ -95,6 +96,8 @@ class SecurityConfiguration {
                     "/v1/payments/*/cancel",
                     "/v1/payments/*/refunds")
                 .hasAuthority(POST)
+                .requestMatchers(HttpMethod.GET, "/v1/processor-integrations/**")
+                .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.GET, "/v1/**")
                 .hasAuthority(READ)
                 .anyRequest()

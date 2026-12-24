@@ -205,8 +205,9 @@ public class PaymentRepository {
                 + " FROM ledger.payment_attempts WHERE id = (SELECT a.id"
                 + "   FROM ledger.payment_attempts a"
                 + "   JOIN ledger.processors p ON p.id = a.processor_id"
+                + "   JOIN ledger.processor_integrations i ON i.id = p.integration_id"
                 + "   WHERE a.processor_idempotency_key = :key AND a.operation = :operation"
-                + "   AND a.request_kind = 'SEND' AND p.code = :code"
+                + "   AND a.request_kind = 'SEND' AND i.code = :code"
                 + "   ORDER BY a.attempt_no LIMIT 1)")
         .param("key", key)
         .param("operation", operation.name())

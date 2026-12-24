@@ -296,37 +296,56 @@ public class PaymentConsistencyQueries {
   }
 
   /**
-   * Stored processor callbacks that need an operator: callbacks that contradict a recorded outcome,
-   * callbacks that matched no request within their retry window, and callbacks whose processing has
-   * been failing since before {@code pendingBefore}. A callback that matched a payment belongs to
-   * that payment's ledger; one that matched nothing names only its processor code, and is
-   * attributed to each ledger with a processor of that code created before the callback arrived.
+   * Callbacks matched to a payment of the ledger that need review: contradicting a recorded
+   * outcome, or still pending after the warning threshold. Callbacks matching no payment belong to
+   * their processor integration only (see {@link #integrationReviewItems}).
    */
   public List<ConsistencyIssue> callbackReviewItems(
       LedgerId ledgerId, Instant pendingBefore, int limit) {
     return jdbc.sql(
             "SELECT c.id, c.status, c.processor_code, c.received_at FROM"
                 + " ledger.processor_callbacks c"
-                + " LEFT JOIN ledger.payment_intents p ON p.id = c.payment_id"
-                + " WHERE (c.status = 'CONFLICT'"
-                + "     OR (c.status = 'UNMATCHED' AND c.next_retry_at IS NULL)"
+                + " JOIN ledger.payment_intents p ON p.id = c.payment_id"
+                + " WHERE p.ledger_id = :ledgerId"
+                + "   AND (c.status = 'CONFLICT'"
                 + "     OR (c.status = 'PENDING' AND c.received_at < :pendingBefore))"
-                + "   AND (p.ledger_id = :ledgerId"
-                + "     OR (c.payment_id IS NULL AND EXISTS (SELECT 1 FROM ledger.processors pr"
-                + "       WHERE pr.ledger_id = :ledgerId AND pr.code = c.processor_code"
-                + "         AND pr.created_at <= c.received_at)))"
                 + " ORDER BY c.received_at, c.id LIMIT :limit")
         .param("ledgerId", ledgerId.value())
         .param("pendingBefore", PaymentRepository.sql(pendingBefore))
         .param("limit", limit)
-        .query((rs, n) ->
-            new ConsistencyIssue(
-                rs.getString("status"),
-                Map.of(
-                    "callbackId", rs.getString("id"),
-                    "processorCode", rs.getString("processor_code"),
-                    "receivedAt", PaymentRepository.instant(rs, "received_at").toString())))
+        .query(PaymentConsistencyQueries::callbackIssue)
         .list();
+  }
+
+  /**
+   * Callbacks of a processor integration that match no payment and need review: unmatched after
+   * their retry window, or still pending after the warning threshold.
+   */
+  public List<ConsistencyIssue> integrationReviewItems(
+      String integrationCode, Instant pendingBefore, int limit) {
+    return jdbc.sql(
+            "SELECT c.id, c.status, c.processor_code, c.received_at FROM"
+                + " ledger.processor_callbacks c"
+                + " JOIN ledger.processor_integrations i ON i.id = c.integration_id"
+                + " WHERE i.code = :code AND c.payment_id IS NULL"
+                + "   AND ((c.status = 'UNMATCHED' AND c.next_retry_at IS NULL)"
+                + "     OR (c.status = 'PENDING' AND c.received_at < :pendingBefore))"
+                + " ORDER BY c.received_at, c.id LIMIT :limit")
+        .param("code", integrationCode)
+        .param("pendingBefore", PaymentRepository.sql(pendingBefore))
+        .param("limit", limit)
+        .query(PaymentConsistencyQueries::callbackIssue)
+        .list();
+  }
+
+  private static ConsistencyIssue callbackIssue(java.sql.ResultSet rs, int row)
+      throws java.sql.SQLException {
+    return new ConsistencyIssue(
+        rs.getString("status"),
+        Map.of(
+            "callbackId", rs.getString("id"),
+            "processorCode", rs.getString("processor_code"),
+            "receivedAt", PaymentRepository.instant(rs, "received_at").toString()));
   }
 
   /**

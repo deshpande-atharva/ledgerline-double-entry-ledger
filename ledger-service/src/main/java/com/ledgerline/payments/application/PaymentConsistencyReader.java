@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,13 +51,23 @@ public class PaymentConsistencyReader {
   }
 
   /**
-   * Callbacks for review: contradicting a recorded outcome, unmatched after their retry window, or
-   * still pending after the warning threshold.
+   * Callbacks of the ledger's payments for review: contradicting a recorded outcome, or still
+   * pending after the warning threshold.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<ConsistencyIssue> callbackReviewItems(LedgerId ledgerId, int limit) {
     return queries.callbackReviewItems(
         ledgerId, clock.instant().minus(callbackPendingWarning), limit);
+  }
+
+  /**
+   * Callbacks of a processor integration that match no payment and need review, in a transaction of
+   * their own: unmatched after their retry window, or pending after the warning threshold.
+   */
+  @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
+  public List<ConsistencyIssue> integrationReviewItems(String integrationCode, int limit) {
+    return queries.integrationReviewItems(
+        integrationCode, clock.instant().minus(callbackPendingWarning), limit);
   }
 
   /** Failed card authorizations whose fence is still unconfirmed after the warning threshold. */

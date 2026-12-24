@@ -4,10 +4,12 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -122,6 +124,51 @@ public abstract class PostgresTestSupport {
         new SpringApplicationBuilder(LedgerlineApplication.class).run(args.toArray(String[]::new));
     ContainerGuard.requireContainer(context.getBean(DataSource.class));
     return context;
+  }
+
+  /**
+   * Creates an empty database in the test container, set up like the main one by the role script:
+   * owned by the owner role, schema {@code ledger}, and the runtime role's default privileges.
+   */
+  protected static void createLedgerlineDatabase(String database) throws SQLException {
+    try (Connection admin = connectAsSuperuser("postgres");
+        Statement statement = admin.createStatement()) {
+      statement.execute("CREATE DATABASE " + database + " OWNER ledgerline_owner");
+      statement.execute("REVOKE ALL ON DATABASE " + database + " FROM PUBLIC");
+      statement.execute("GRANT CONNECT ON DATABASE " + database + " TO ledgerline_app");
+    }
+    try (Connection admin = connectAsSuperuser(database);
+        Statement statement = admin.createStatement()) {
+      statement.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+      statement.execute("CREATE SCHEMA ledger AUTHORIZATION ledgerline_owner");
+      statement.execute("REVOKE ALL ON SCHEMA ledger FROM PUBLIC");
+      statement.execute("GRANT USAGE ON SCHEMA ledger TO ledgerline_app");
+      statement.execute(
+          "ALTER DEFAULT PRIVILEGES FOR ROLE ledgerline_owner IN SCHEMA ledger"
+              + " GRANT SELECT, INSERT ON TABLES TO ledgerline_app");
+      statement.execute(
+          "ALTER DEFAULT PRIVILEGES FOR ROLE ledgerline_owner IN SCHEMA ledger"
+              + " GRANT USAGE, SELECT ON SEQUENCES TO ledgerline_app");
+      statement.execute(
+          "ALTER ROLE ledgerline_owner IN DATABASE " + database + " SET search_path = ledger");
+      statement.execute(
+          "ALTER ROLE ledgerline_app IN DATABASE " + database + " SET search_path = ledger");
+    }
+  }
+
+  /** Flyway for another database of the test container, migrating up to {@code target} if set. */
+  protected static Flyway flywayFor(String database, String target) {
+    var configuration =
+        Flyway.configure()
+            .dataSource(containerJdbcUrl(database), OWNER_USER, OWNER_PASSWORD)
+            .schemas("ledger")
+            .defaultSchema("ledger")
+            .createSchemas(false)
+            .cleanDisabled(true);
+    if (target != null) {
+      configuration.target(target);
+    }
+    return configuration.load();
   }
 
   /** Starts the application against another database of the test container. */

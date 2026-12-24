@@ -43,7 +43,8 @@ class ProcessorCallbackController {
       description =
           "Called by a processor, not by API clients: no API key. The body must be signed:"
               + " Processor-Signature is the hex HMAC-SHA256 of Processor-Timestamp + \".\" +"
-              + " body under the processor's shared secret, and the timestamp (epoch seconds)"
+              + " body under the secret the processor integration refers to, and the timestamp"
+              + " (epoch seconds)"
               + " must be within 5 minutes of the server's time. A verified callback is stored"
               + " before it is answered; a repeated delivery of an event is answered 200 and"
               + " stored as DUPLICATE without effect. The answer's status says how it was"
@@ -70,18 +71,18 @@ class ProcessorCallbackController {
   @ApiResponse(
       responseCode = "401",
       description =
-          "Missing or invalid signature, timestamp outside 5 minutes, or unknown processor",
+          "Missing or invalid signature, timestamp outside 5 minutes, or unknown integration",
       content = @Content(mediaType = "application/problem+json"))
   @ApiResponse(
       responseCode = "413",
       description = "Body larger than 16 KiB",
       content = @Content(mediaType = "application/problem+json"))
   @PostMapping(
-      path = "/v1/processor-callbacks/{processorCode}",
+      path = "/v1/processor-callbacks/{integrationCode}",
       consumes = MediaType.APPLICATION_JSON_VALUE,
       produces = MediaType.APPLICATION_JSON_VALUE)
   CallbackReceiptResponse receive(
-      @PathVariable String processorCode,
+      @PathVariable String integrationCode,
       @RequestHeader(name = "Processor-Timestamp", required = false) String timestamp,
       @RequestHeader(name = "Processor-Signature", required = false) String signature,
       @RequestBody String body) {
@@ -92,7 +93,8 @@ class ProcessorCallbackController {
           "CALLBACK_TOO_LARGE",
           "A callback body may have at most " + MAX_BODY_BYTES + " bytes");
     }
-    CallbackSignature.Verdict verdict = callbacks.verify(processorCode, timestamp, signature, body);
+    CallbackSignature.Verdict verdict =
+        callbacks.verify(integrationCode, timestamp, signature, body);
     if (verdict != CallbackSignature.Verdict.VALID) {
       metrics.callbackRejected(verdict.name());
       throw new ApiException(
@@ -100,7 +102,7 @@ class ProcessorCallbackController {
           "CALLBACK_SIGNATURE_INVALID",
           "The callback signature or timestamp is not valid");
     }
-    CallbackService.Receipt receipt = callbacks.receive(processorCode, body);
+    CallbackService.Receipt receipt = callbacks.receive(integrationCode, body);
     return new CallbackReceiptResponse(receipt.callbackId(), receipt.status().name());
   }
 }

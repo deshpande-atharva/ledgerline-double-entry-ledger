@@ -7,6 +7,24 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Processor integrations (migration V21): `processor_integrations` holds each external processor
+  endpoint once for all ledgers (code unique across the database, base URL, the configuration key
+  name of its callback signing secret, enabled flag); `POST /v1/processor-integrations`,
+  `GET /v1/processor-integrations/{code}` and `GET /v1/processor-integrations/{code}/review-items`
+  (scope ledger:admin with a key not restricted to a ledger). Per-ledger processors now reference
+  an integration (`POST /v1/ledgers/{ledgerId}/processors` takes `integrationCode` instead of
+  `code` and `baseUrl`), and callbacks are received at `/v1/processor-callbacks/{integrationCode}`
+  and attributed to exactly one integration. Existing processors and callbacks are migrated to
+  one integration per code; the migration stops if processors sharing a code have different base
+  URLs. Callbacks that match no payment are listed per integration instead of being reported to
+  every ledger with a processor of that code.
+- Upgrade-path tests: `UpgradePathIT` restores databases recorded at earlier migrations
+  (`upgrade/V<n>.sql`, populated through the API by representative flows), migrates them to the
+  latest version and requires a clean verifier; `generateUpgradeFixture` records a new fixture.
+- ADR-0023: applied migrations are append-only; the V20 exception is recorded.
+- Gradle test tasks stop after a configurable 45 minutes, and owner-role test connections carry
+  a 10 s lock timeout.
+
 - Verifier checks for refunds (the refunds that have not failed stay within the captured amount,
   the payment status follows the succeeded refunds, each succeeded refund has exactly one
   matching `REFUND` posting and no other refund has one) and for the exact state agreement of

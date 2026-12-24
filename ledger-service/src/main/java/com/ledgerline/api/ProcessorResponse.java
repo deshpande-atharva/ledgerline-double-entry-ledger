@@ -7,6 +7,7 @@ record ProcessorResponse(
     UUID id,
     UUID ledgerId,
     String code,
+    UUID integrationId,
     String baseUrl,
     String currency,
     UUID receivableAccountId,

@@ -53,8 +53,8 @@ class PaymentDatabaseIT extends PostgresTestSupport {
       wallet = raw.account(ledger, "WALLET", "USD", "CREDIT", true);
       feeRevenue = feeRevenueAccount(raw);
       merchant = merchant(raw, payable);
-      processorA = processor(raw, "SIM-A", receivableA);
-      processorB = processor(raw, "SIM-B", receivableB);
+      processorA = processor(raw, "RAW-A", receivableA);
+      processorB = processor(raw, "RAW-B", receivableB);
     }
     connection = connectAsOwner();
     connection.setAutoCommit(false);
@@ -589,7 +589,7 @@ class PaymentDatabaseIT extends PostgresTestSupport {
 
   @Test
   void processorReceivableMustBeADebitAsset() {
-    assertSqlState(() -> processor(sql, "SIM-C", payable), "LL090", "processor receivable");
+    assertSqlState(() -> processor(sql, "RAW-C", payable), "LL090", "processor receivable");
   }
 
   @Test
@@ -1037,14 +1037,33 @@ class PaymentDatabaseIT extends PostgresTestSupport {
     return id;
   }
 
-  private UUID processor(RawLedgerSql raw, String code, UUID receivable) throws SQLException {
+  /**
+   * A processor of the raw ledger. Its integration gets a code of its own, since integration codes
+   * are unique across the database that other tests share.
+   */
+  private UUID processor(RawLedgerSql raw, String name, UUID receivable) throws SQLException {
+    String code =
+        name
+            + "-"
+            + Long.toString(System.nanoTime() % 1_000_000_000L, 36)
+                .toUpperCase(java.util.Locale.ROOT);
+    raw.update(
+        "INSERT INTO ledger.processor_integrations (id, code, base_url, callback_secret_ref,"
+            + " enabled, created_by_api_key_id) VALUES (?, ?, 'http://localhost:1', ?, true, ?)"
+            + " ON CONFLICT (code) DO NOTHING",
+        UUID.randomUUID(),
+        code,
+        code,
+        SYSTEM_PRINCIPAL);
     UUID id = UUID.randomUUID();
     raw.update(
-        "INSERT INTO ledger.processors (id, ledger_id, code, base_url, currency,"
+        "INSERT INTO ledger.processors (id, ledger_id, code, integration_id, currency,"
             + " receivable_account_id, priority, enabled, created_by_api_key_id)"
-            + " VALUES (?, ?, ?, 'http://localhost:1', 'USD', ?, 0, true, ?)",
+            + " VALUES (?, ?, ?, (SELECT id FROM ledger.processor_integrations WHERE code = ?),"
+            + " 'USD', ?, 0, true, ?)",
         id,
         ledger,
+        code,
         code,
         receivable,
         SYSTEM_PRINCIPAL);

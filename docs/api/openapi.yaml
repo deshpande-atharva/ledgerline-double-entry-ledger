@@ -1328,11 +1328,13 @@ paths:
       - Accounting periods
   /v1/ledgers/{ledgerId}/processors:
     post:
-      description: "Requires scope ledger:admin. Opens the processor's receivable\
-        \ account (PROCESSOR_RECEIVABLE_<code>, a debit-normal asset) in the same\
-        \ transaction. Processors are immutable; new payments in the processor's currency\
-        \ are routed to enabled processors by ascending priority, skipping those whose\
-        \ circuit is open."
+      description: "Requires scope ledger:admin. Lets the ledger route payments to\
+        \ an existing processor integration, whose code becomes the processor's code,\
+        \ and opens the processor's receivable account (PROCESSOR_RECEIVABLE_<code>,\
+        \ a debit-normal asset) in the same transaction. Processors are immutable;\
+        \ new payments in the processor's currency are routed to enabled processors\
+        \ of enabled integrations by ascending priority, skipping those whose circuit\
+        \ is open."
       operationId: createProcessor
       parameters:
       - in: path
@@ -2238,20 +2240,21 @@ paths:
       summary: Close an accounting period
       tags:
       - Accounting periods
-  /v1/processor-callbacks/{processorCode}:
+  /v1/processor-callbacks/{integrationCode}:
     post:
       description: "Called by a processor, not by API clients: no API key. The body\
         \ must be signed: Processor-Signature is the hex HMAC-SHA256 of Processor-Timestamp\
-        \ + \".\" + body under the processor's shared secret, and the timestamp (epoch\
-        \ seconds) must be within 5 minutes of the server's time. A verified callback\
-        \ is stored before it is answered; a repeated delivery of an event is answered\
-        \ 200 and stored as DUPLICATE without effect. The answer's status says how\
-        \ it was processed: APPLIED, NO_OP, CONFLICT (kept for review, no effect),\
-        \ UNMATCHED (retried for a while) or PENDING (processing failed and is retried)."
+        \ + \".\" + body under the secret the processor integration refers to, and\
+        \ the timestamp (epoch seconds) must be within 5 minutes of the server's time.\
+        \ A verified callback is stored before it is answered; a repeated delivery\
+        \ of an event is answered 200 and stored as DUPLICATE without effect. The\
+        \ answer's status says how it was processed: APPLIED, NO_OP, CONFLICT (kept\
+        \ for review, no effect), UNMATCHED (retried for a while) or PENDING (processing\
+        \ failed and is retried)."
       operationId: receive
       parameters:
       - in: path
-        name: processorCode
+        name: integrationCode
         required: true
         schema:
           type: string
@@ -2292,7 +2295,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Missing or invalid signature, timestamp outside 5 minutes,\
-            \ or unknown processor"
+            \ or unknown integration"
         "404":
           content:
             application/problem+json:
@@ -2327,6 +2330,200 @@ paths:
       summary: Receive a processor callback
       tags:
       - Processor callbacks
+  /v1/processor-integrations:
+    post:
+      description: "Requires scope ledger:admin and a key not restricted to a ledger,\
+        \ since integrations are shared by all ledgers. An integration is one external\
+        \ processor endpoint: its code is unique across the system and names the callback\
+        \ path /v1/processor-callbacks/{code}; callbackSecretRef names the configuration\
+        \ key of the callback signing secret. Integrations are immutable. A disabled\
+        \ integration takes no new payments but still answers inquiries and callbacks."
+      operationId: createIntegration
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProcessorIntegrationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessorIntegrationResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Register a processor integration
+      tags:
+      - Merchants and processors
+  /v1/processor-integrations/{code}:
+    get:
+      description: Requires scope ledger:admin and a key not restricted to a ledger.
+      operationId: integration
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessorIntegrationResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a processor integration
+      tags:
+      - Merchants and processors
+  /v1/processor-integrations/{code}/review-items:
+    get:
+      description: "Requires scope ledger:admin and a key not restricted to a ledger.\
+        \ Callbacks that match no payment belong to their integration, not to a ledger:\
+        \ those unmatched after their retry window (UNMATCHED) and those still unprocessed\
+        \ after the warning threshold (PENDING). At most 100 are listed, oldest first."
+      operationId: integrationReviewItems
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IntegrationReviewItemsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List an integration's callbacks that need review
+      tags:
+      - Merchants and processors
   /v1/processors/{processorId}:
     get:
       description: Requires scope ledger:read.
@@ -3008,7 +3205,7 @@ components:
       - feeBps
       - feeFixed
       - name
-    CreateProcessorRequest:
+    CreateProcessorIntegrationRequest:
       type: object
       properties:
         baseUrl:
@@ -3017,11 +3214,27 @@ components:
           example: http://localhost:18090
           maxLength: 2048
           minLength: 1
+        callbackSecretRef:
+          type: string
+          description: Name of the configuration key under ledgerline.payments.callbacks.secrets
+            that holds the callback signing secret; defaults to the code. Never the
+            secret itself.
+          example: SIM-A
+          pattern: "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
         code:
           type: string
-          description: Code unique within the ledger
+          description: Code unique across the system
           example: SIM-A
           pattern: "[A-Z0-9][A-Z0-9_-]{0,31}"
+        enabled:
+          type: boolean
+      required:
+      - baseUrl
+      - code
+      - enabled
+    CreateProcessorRequest:
+      type: object
+      properties:
         currency:
           type: string
           description: Currency of the payments routed to this processor
@@ -3029,16 +3242,21 @@ components:
           pattern: "[A-Z]{3}"
         enabled:
           type: boolean
+        integrationCode:
+          type: string
+          description: "Code of the processor integration this ledger routes to; it\
+            \ becomes the processor's code, unique within the ledger"
+          example: SIM-A
+          pattern: "[A-Z0-9][A-Z0-9_-]{0,31}"
         priority:
           type: integer
           format: int32
           description: "Routing order: lower values are tried first"
           minimum: 0
       required:
-      - baseUrl
-      - code
       - currency
       - enabled
+      - integrationCode
       - priority
     CurrencyNet:
       type: object
@@ -3288,6 +3506,28 @@ components:
           - CAPTURED
           - RELEASED
           - EXPIRED
+    IntegrationReviewItemsResponse:
+      type: object
+      properties:
+        integrationCode:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Item"
+    Item:
+      type: object
+      properties:
+        callbackId:
+          type: string
+          format: uuid
+        check:
+          type: string
+        reason:
+          type: string
+        receivedAt:
+          type: string
+          format: date-time
     LedgerResponse:
       type: object
       properties:
@@ -3624,6 +3864,26 @@ components:
           minLength: 0
       required:
       - entries
+    ProcessorIntegrationResponse:
+      type: object
+      properties:
+        baseUrl:
+          type: string
+        callbackSecretRef:
+          type: string
+        code:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+        id:
+          type: string
+          format: uuid
     ProcessorResponse:
       type: object
       properties:
@@ -3642,6 +3902,9 @@ components:
         enabled:
           type: boolean
         id:
+          type: string
+          format: uuid
+        integrationId:
           type: string
           format: uuid
         ledgerId:

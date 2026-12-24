@@ -15,11 +15,13 @@ import com.ledgerline.payments.domain.PaymentErrorCode;
 import com.ledgerline.payments.domain.PaymentException;
 import com.ledgerline.payments.domain.Processor;
 import com.ledgerline.payments.domain.ProcessorId;
+import com.ledgerline.payments.domain.ProcessorIntegration;
 import com.ledgerline.payments.persistence.PaymentPartyRepository;
 import com.ledgerline.payments.persistence.PaymentSqlErrors;
 import com.ledgerline.shared.money.CurrencyCode;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -27,15 +29,18 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Merchants and processors. Each is created with its own ledger account in the same transaction: a
- * merchant's payable (a credit-normal liability that may go negative, since refunds and chargebacks
- * can exceed what the merchant is owed) and a processor's receivable (a debit-normal asset).
+ * Merchants, processor integrations and processors. A processor integration is a shared external
+ * endpoint; merchants and processors belong to a ledger, and each is created with its own ledger
+ * account in the same transaction: a merchant's payable (a credit-normal liability that may go
+ * negative, since refunds and chargebacks can exceed what the merchant is owed) and a processor's
+ * receivable (a debit-normal asset).
  */
 @Service
 public class PaymentAdminService {
 
   private static final Pattern CODE = Pattern.compile("[A-Z0-9][A-Z0-9_-]{0,31}");
   private static final Pattern BASE_URL = Pattern.compile("https?://[^\\s/?#]+(/[^\\s?#]*)?");
+  private static final Pattern SECRET_REF = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}");
 
   private final PaymentPartyRepository parties;
   private final PaymentLedger ledger;
@@ -93,20 +98,60 @@ public class PaymentAdminService {
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
+  public ProcessorIntegration createIntegration(
+      PrincipalId principal,
+      String code,
+      String baseUrl,
+      String callbackSecretRef,
+      boolean enabled) {
+    requireCode(code, PaymentErrorCode.INVALID_PROCESSOR_INTEGRATION);
+    if (baseUrl == null || baseUrl.length() > 2048 || !BASE_URL.matcher(baseUrl).matches()) {
+      throw invalid(
+          PaymentErrorCode.INVALID_PROCESSOR_INTEGRATION,
+          "base URL must be an http or https URL with no query or fragment");
+    }
+    String secretRef = callbackSecretRef == null ? code : callbackSecretRef;
+    if (!SECRET_REF.matcher(secretRef).matches()) {
+      throw invalid(
+          PaymentErrorCode.INVALID_PROCESSOR_INTEGRATION,
+          "callback secret reference must be 1 to 64 of letters, digits, '_', '.' or '-'");
+    }
+    try {
+      return parties.insertIntegration(
+          UUID.randomUUID(), code, baseUrl, secretRef, enabled, principal);
+    } catch (DataIntegrityViolationException e) {
+      if (PaymentSqlErrors.uniqueViolation(e)
+          .filter("processor_integrations_code_key"::equals)
+          .isPresent()) {
+        throw new PaymentException(
+            PaymentErrorCode.DUPLICATE_PROCESSOR_INTEGRATION,
+            "processor integration " + code + " already exists");
+      }
+      throw e;
+    }
+  }
+
+  @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
+  public Optional<ProcessorIntegration> integration(String code) {
+    return parties.findIntegration(code);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
   public Processor createProcessor(
       PrincipalId principal,
       LedgerId ledgerId,
-      String code,
-      String baseUrl,
+      String integrationCode,
       CurrencyCode currency,
       int priority,
       boolean enabled) {
-    requireCode(code, PaymentErrorCode.INVALID_PROCESSOR);
-    if (baseUrl == null || baseUrl.length() > 2048 || !BASE_URL.matcher(baseUrl).matches()) {
-      throw invalid(
-          PaymentErrorCode.INVALID_PROCESSOR,
-          "processor base URL must be an http or https URL with no query or fragment");
-    }
+    ProcessorIntegration integration =
+        parties
+            .findIntegration(integrationCode)
+            .orElseThrow(() ->
+                new PaymentException(
+                    PaymentErrorCode.PROCESSOR_INTEGRATION_NOT_FOUND,
+                    "no processor integration " + integrationCode));
+    String code = integration.code();
     if (priority < 0) {
       throw invalid(PaymentErrorCode.INVALID_PROCESSOR, "processor priority must be non-negative");
     }
@@ -124,8 +169,7 @@ public class PaymentAdminService {
       return parties.insertProcessor(
           ProcessorId.random(),
           ledgerId,
-          code,
-          baseUrl,
+          integration,
           currency,
           receivable.id(),
           priority,

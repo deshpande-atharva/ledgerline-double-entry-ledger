@@ -8,6 +8,7 @@ import com.ledgerline.payments.domain.Merchant;
 import com.ledgerline.payments.domain.Payment;
 import com.ledgerline.payments.domain.Processor;
 import com.ledgerline.payments.domain.ProcessorId;
+import com.ledgerline.payments.domain.ProcessorIntegration;
 import com.ledgerline.payments.domain.Refund;
 import com.ledgerline.payments.domain.RefundId;
 import com.ledgerline.shared.money.CurrencyCode;
@@ -36,11 +37,23 @@ class PaymentViews {
         m.createdAt());
   }
 
+  ProcessorIntegrationResponse integration(ProcessorIntegration i) {
+    return new ProcessorIntegrationResponse(
+        i.id(),
+        i.code(),
+        i.baseUrl(),
+        i.callbackSecretRef(),
+        i.enabled(),
+        i.createdBy().value(),
+        i.createdAt());
+  }
+
   ProcessorResponse processor(Processor p) {
     return new ProcessorResponse(
         p.id().value(),
         p.ledgerId().value(),
         p.code(),
+        p.integrationId(),
         p.baseUrl(),
         p.currency().value(),
         p.receivableAccountId().value(),

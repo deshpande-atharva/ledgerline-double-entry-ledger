@@ -88,6 +88,7 @@ class OpenApiSpecIT extends ApiIntegrationTest {
     for (String path :
         java.util.List.of(
             "/v1/ledgers/{ledgerId}/accounts",
+            "/v1/processor-integrations",
             "/v1/ledgers/{ledgerId}/periods",
             "/v1/periods/{periodId}/close",
             "/v1/ledgers/{ledgerId}/merchants",

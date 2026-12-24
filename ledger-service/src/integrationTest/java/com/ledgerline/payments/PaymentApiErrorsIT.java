@@ -116,16 +116,47 @@ class PaymentApiErrorsIT extends PaymentsApiTest {
         post(
             processors,
             admin,
-            "{\"code\":\"SIM-A\",\"baseUrl\":\"http://localhost:1\",\"currency\":\"USD\","
-                + "\"priority\":5,\"enabled\":true}");
+            "{\"integrationCode\":\"SIM-A\",\"currency\":\"USD\",\"priority\":5,"
+                + "\"enabled\":true}");
     assertThat(duplicateProcessor.code()).isEqualTo("DUPLICATE_PROCESSOR_CODE");
-    Response badUrl =
+    Response unknownIntegration =
         post(
             processors,
             admin,
-            "{\"code\":\"P9\",\"baseUrl\":\"ftp://x\",\"currency\":\"USD\","
-                + "\"priority\":5,\"enabled\":true}");
-    assertThat(badUrl.code()).isEqualTo("INVALID_PROCESSOR");
+            "{\"integrationCode\":\"NOT-REGISTERED\",\"currency\":\"USD\",\"priority\":5,"
+                + "\"enabled\":true}");
+    assertThat(unknownIntegration.status()).isEqualTo(422);
+    assertThat(unknownIntegration.code()).isEqualTo("PROCESSOR_INTEGRATION_NOT_FOUND");
+    Response badUrl =
+        post(
+            "/v1/processor-integrations",
+            admin,
+            "{\"code\":\"P9\",\"baseUrl\":\"ftp://x\",\"enabled\":true}");
+    assertThat(badUrl.code()).isEqualTo("INVALID_PROCESSOR_INTEGRATION");
+    Response duplicateIntegration =
+        post(
+            "/v1/processor-integrations",
+            admin,
+            "{\"code\":\"SIM-A\",\"baseUrl\":\"http://localhost:1\",\"enabled\":true}");
+    assertThat(duplicateIntegration.status()).isEqualTo(409);
+    assertThat(duplicateIntegration.code()).isEqualTo("DUPLICATE_PROCESSOR_INTEGRATION");
+    String restricted =
+        issueKeyForLedger(f.ledger().ledgerId(), com.ledgerline.security.Scope.LEDGER_ADMIN)
+            .token();
+    Response fromRestrictedKey =
+        post(
+            "/v1/processor-integrations",
+            restricted,
+            "{\"code\":\"P10\",\"baseUrl\":\"http://localhost:1\",\"enabled\":true}");
+    assertThat(fromRestrictedKey.status()).isEqualTo(403);
+    assertThat(fromRestrictedKey.code()).isEqualTo("LEDGER_RESTRICTED_KEY");
+    assertThat(get("/v1/processor-integrations/SIM-A", restricted).status()).isEqualTo(403);
+    assertThat(
+            get(
+                    "/v1/processor-integrations/SIM-A",
+                    issueKey(com.ledgerline.security.Scope.LEDGER_READ))
+                .status())
+        .isEqualTo(403);
     assertThat(get("/v1/processors/" + f.simA(), admin).json().path("code").asString())
         .isEqualTo("SIM-A");
   }
@@ -139,11 +170,11 @@ class PaymentApiErrorsIT extends PaymentsApiTest {
             admin,
             "{\"code\":\"M1\",\"name\":\"m\",\"currency\":\"USD\",\"feeBps\":0,"
                 + "\"feeFixed\":{\"amount\":\"0\",\"currency\":\"USD\"}}");
+    integration("OFF", SIM_A.url());
     post(
         "/v1/ledgers/" + ledger.ledgerId() + "/processors",
         admin,
-        "{\"code\":\"OFF\",\"baseUrl\":\"%s\",\"currency\":\"USD\",\"priority\":0,\"enabled\":false}"
-            .formatted(SIM_A.url()));
+        "{\"integrationCode\":\"OFF\",\"currency\":\"USD\",\"priority\":0,\"enabled\":false}");
     Response payment = createPayment(key(), cardPayment(id(merchant), "1.00", "tok_ok", "MANUAL"));
     assertThat(payment.status()).isEqualTo(503);
     assertThat(payment.code()).isEqualTo("NO_PROCESSOR_AVAILABLE");
