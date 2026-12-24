@@ -257,7 +257,11 @@ class PaymentInterleavingProperties {
         refunds.set(refund, current.withStatus(next, Instant.EPOCH));
         if (next == RefundStatus.SUCCEEDED) {
           effects.add("REFUND " + amount);
-          move(PaymentRules.statusAfterRefunds(captured, PaymentRules.refunded(refunds)));
+          PaymentStatus after =
+              PaymentRules.statusAfterRefunds(captured, PaymentRules.refunded(refunds));
+          if (after != status) {
+            move(after);
+          }
         }
         return;
       }
