@@ -62,7 +62,7 @@ class ApiKeyLoggingIT extends ApiIntegrationTest {
 
     assertThat(output.getAll()).as("TRACE logging produced output").contains("Securing GET");
     for (String token : presented) {
-      String secret = token.substring(token.lastIndexOf('_') + 1);
+      String secret = token.startsWith("ll_") ? token.substring("ll_".length() + 32 + 1) : token;
       assertThat(output.getAll()).doesNotContain(token).doesNotContain(secret);
     }
   }
