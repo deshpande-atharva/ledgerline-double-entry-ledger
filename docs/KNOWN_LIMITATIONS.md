@@ -5,13 +5,15 @@
 - Processors are simulated; there is no integration with a real processor or card network. Card
   tokens are simulated strings (`tok_...`); a check constraint rejects anything that looks like a
   card number.
-- Expiry of uncaptured card authorizations is not built yet.
+- Authorization expiry uses one configured card validity window for every processor (default 7
+  days, counted from the first authorization request) and the configured wallet hold lifetime;
+  there are no per-processor or per-card-scheme windows. Expired payments are found by a scheduled
+  job, so a payment can stay `AUTHORIZED` past its expiry until the job runs; a capture in that
+  interval is refused, a cancel is still accepted.
 - Processor callback secrets are read from configuration or the environment; one active secret per
   processor (no rotation overlap), and no secret store yet. The callback inbox keeps every
   delivery without a retention policy. Conflicting callbacks and callbacks still unmatched after
   their retry window are kept for review; there is no review workflow yet.
-  A wallet payment's hold expires after the configured lifetime (default 7 days); the payment then
-  stays `AUTHORIZED` and a later capture is rejected because the hold expired.
 - One capture per payment; the uncaptured remainder of a card authorization is recorded but has
   no ledger effect.
 - A payment's outcome can remain unknown while its processor does not answer inquiries. Inquiries
@@ -78,7 +80,7 @@
 - Ordered pessimistic locking has been validated for correctness under concurrency, but not yet
   compared with Serializable-with-retry or optimistic versioning (ADR-0005 remains Proposed).
 - Only a local smoke load run exists; no performance benchmarks have been taken.
-- No simulator, Kafka integration or UI.
+- No Kafka integration or UI. Processors are simulated by the `processor-simulator` subproject.
 
 ## Operational
 

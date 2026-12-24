@@ -63,11 +63,13 @@ The ledger core and its posting API are implemented and tested. Implemented:
 - signed processor callbacks, stored before they are acknowledged and applied as evidence of an
   outcome: duplicates have no effect, a late callback never moves a payment backwards, and a
   callback contradicting a recorded outcome is kept for review instead of applied;
+- expiry of authorizations not captured in time: a card payment expires without a ledger effect,
+  a wallet payment together with its hold, and a capture at or after the expiry is refused;
 - a separate processor simulator application with configurable failure modes, used by the tests;
 - balance rebuild from the journal: verify by default, repair only on request and only when a
   difference exists.
 
-Not built yet: authorization expiry for payments; rate feeds and
+Not built yet: rate feeds and
 FX revaluation; maker-checker approval of adjustments; messaging and webhooks; settlement;
 reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).

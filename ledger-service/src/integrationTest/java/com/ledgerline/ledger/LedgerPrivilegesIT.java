@@ -89,6 +89,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 List.of("completed_at", "error_class", "http_status", "latency_ms", "outcome"),
                 "payment_intents",
                 List.of(
+                    "authorization_expires_at",
                     "capture_transaction_id",
                     "captured_amount_minor",
                     "failure_code",

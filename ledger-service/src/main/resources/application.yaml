@@ -67,6 +67,7 @@ ledgerline:
   payments:
     idempotency-lock-timeout: 5s
     wallet-hold-expiry: 7d
+    card-authorization-validity: 7d
     processor:
       connect-timeout: 1s
       read-timeout: 3s

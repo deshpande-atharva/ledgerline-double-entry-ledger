@@ -428,7 +428,9 @@ paths:
         \ to the authorized amount, once: posts a separate HOLD_CAPTURE transaction,\
         \ effective now, for the captured amount and archives the authorization; any\
         \ remainder is released. A hold that is not AUTHORIZED is rejected with 409\
-        \ HOLD_NOT_AUTHORIZED, one past its expiry time with 409 HOLD_EXPIRED."
+        \ HOLD_NOT_AUTHORIZED, one past its expiry time with 409 HOLD_EXPIRED, the\
+        \ hold of a wallet payment with 409 HOLD_MANAGED_BY_PAYMENT (capture the payment\
+        \ instead)."
       operationId: capture_1
       parameters:
       - in: path
@@ -514,10 +516,11 @@ paths:
       - Holds
   /v1/holds/{holdId}/release:
     post:
-      description: Requires scope ledger:post and an Idempotency-Key. Archives the
-        authorization without posting anything; the source's available balance is
-        restored. The body may be omitted. A hold that is not AUTHORIZED is rejected
-        with 409 HOLD_NOT_AUTHORIZED.
+      description: "Requires scope ledger:post and an Idempotency-Key. Archives the\
+        \ authorization without posting anything; the source's available balance is\
+        \ restored. The body may be omitted. A hold that is not AUTHORIZED is rejected\
+        \ with 409 HOLD_NOT_AUTHORIZED, the hold of a wallet payment with 409 HOLD_MANAGED_BY_PAYMENT\
+        \ (cancel the payment instead)."
       operationId: release
       parameters:
       - in: path
@@ -1924,8 +1927,9 @@ paths:
         \ to the authorized amount, once; the remainder is released. The merchant's\
         \ fee is computed at capture. A payment with an operation in flight is rejected\
         \ with 409 PAYMENT_OPERATION_IN_PROGRESS, one with an unknown outcome with\
-        \ 409 PAYMENT_OUTCOME_UNKNOWN. 201 when the capture reached a definite outcome\
-        \ (the body's status says which), 202 when it is unknown."
+        \ 409 PAYMENT_OUTCOME_UNKNOWN, one at or after authorizationExpiresAt with\
+        \ 409 PAYMENT_AUTHORIZATION_EXPIRED. 201 when the capture reached a definite\
+        \ outcome (the body's status says which), 202 when it is unknown."
       operationId: capture
       parameters:
       - in: path
@@ -3139,6 +3143,7 @@ components:
           - CANCEL_UNKNOWN
           - PARTIALLY_REFUNDED
           - REFUNDED
+          - EXPIRED
         principal:
           type: string
           format: uuid
@@ -3165,6 +3170,7 @@ components:
           - CANCEL_UNKNOWN
           - PARTIALLY_REFUNDED
           - REFUNDED
+          - EXPIRED
     FxConversionResponse:
       type: object
       properties:
@@ -3367,6 +3373,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Attempt"
+        authorizationExpiresAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+          description: "When the authorization stops being capturable: the processor\
+            \ validity window (CARD) or the hold expiry (WALLET). Set once the payment\
+            \ is authorized"
         captureMode:
           type: string
           enum:
@@ -3463,7 +3477,8 @@ components:
           description: "Current status. In-flight statuses (AUTHORIZING, CAPTURING,\
             \ CANCELING) mean a processor request is outstanding; *_UNKNOWN statuses\
             \ mean the processor may have acted and the outcome is being resolved\
-            \ with that same processor"
+            \ with that same processor; EXPIRED means the authorization was neither\
+            \ captured nor canceled before authorizationExpiresAt"
           enum:
           - CREATED
           - AUTHORIZING
@@ -3479,6 +3494,7 @@ components:
           - CANCEL_UNKNOWN
           - PARTIALLY_REFUNDED
           - REFUNDED
+          - EXPIRED
         updatedAt:
           type: string
           format: date-time

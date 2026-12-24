@@ -30,6 +30,7 @@ class PaymentScheduling {
       jobs.resolveDue();
       jobs.retryCallbacks();
       jobs.captureLeftAuthorized();
+      jobs.expireAuthorizations();
     } catch (RuntimeException e) {
       log.error("Payment jobs did not complete; the next run retries", e);
     }

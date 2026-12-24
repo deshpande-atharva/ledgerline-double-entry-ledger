@@ -66,6 +66,7 @@ class PaymentViews {
         p.holdId().map(HoldId::value).orElse(null),
         p.processorId().map(ProcessorId::value).orElse(null),
         p.processorReference().orElse(null),
+        p.authorizationExpiresAt().orElse(null),
         p.capturedAmountMinor().map(a -> money.format(a, p.currency())).orElse(null),
         p.feeMinor().map(a -> money.format(a, p.currency())).orElse(null),
         p.captureTransactionId().map(TransactionId::value).orElse(null),

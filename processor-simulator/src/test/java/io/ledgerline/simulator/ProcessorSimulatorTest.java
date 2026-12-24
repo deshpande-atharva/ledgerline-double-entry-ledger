@@ -516,6 +516,31 @@ class ProcessorSimulatorTest {
   }
 
   @Test
+  void aCaptureAfterTheAuthorizationValidityIsRefused() throws Exception {
+    Simulator sim = start("--simulator.authorization-validity=300ms");
+    String valid =
+        post(sim, "/authorizations", key(), authorization(100, "tok"))
+            .body()
+            .path("reference")
+            .asString();
+    String expired =
+        post(sim, "/authorizations", key(), authorization(100, "tok"))
+            .body()
+            .path("reference")
+            .asString();
+
+    Answer inTime = post(sim, "/captures", key(), capture(valid, 100));
+    Thread.sleep(400);
+    Answer late = post(sim, "/captures", key(), capture(expired, 100));
+
+    assertThat(inTime.status()).isEqualTo(200);
+    assertThat(late.status()).isEqualTo(409);
+    assertThat(late.body().path("error").asString()).isEqualTo("authorization_expired");
+    assertThat(sim.engine().applied(Operation.CAPTURE)).isEqualTo(1);
+    assertThat(sim.engine().authorizationValidity()).isEqualTo(Duration.ofMillis(300));
+  }
+
+  @Test
   void aLateArrivalIsHeldBeforeProcessing() throws Exception {
     Simulator sim = start("--simulator.late-arrival-delay=300ms");
     sim.engine().script(Operation.AUTHORIZE, FaultMode.LATE_ARRIVAL, 1);

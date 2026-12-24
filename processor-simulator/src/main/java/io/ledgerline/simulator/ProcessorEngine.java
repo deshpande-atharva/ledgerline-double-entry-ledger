@@ -1,6 +1,7 @@
 package io.ledgerline.simulator;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.EnumMap;
@@ -22,7 +23,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The simulated processor: authorizations, captures, cancels and refunds, each idempotent by its
  * Idempotency-Key, plus status inquiry by key. All state is in memory. A captured authorization can
- * be refunded several times up to its captured amount.
+ * be refunded several times up to its captured amount. An authorization can be captured only within
+ * its validity window; a later capture is refused with 409 {@code authorization_expired}.
  *
  * <p>A cancel without an authorization reference is a fence of its own key: it voids an
  * authorization created under that key, if any, and tombstones the key so that an authorization
@@ -47,14 +49,16 @@ public class ProcessorEngine {
     final long amountMinor;
     final String currency;
     final String cardToken;
+    final Instant expiresAt;
     String state = "AUTHORIZED";
     long capturedMinor;
     long refundedMinor;
 
-    Authorization(long amountMinor, String currency, String cardToken) {
+    Authorization(long amountMinor, String currency, String cardToken, Instant expiresAt) {
       this.amountMinor = amountMinor;
       this.currency = currency;
       this.cardToken = cardToken;
+      this.expiresAt = expiresAt;
     }
   }
 
@@ -77,6 +81,7 @@ public class ProcessorEngine {
   private final AtomicLong replays = new AtomicLong();
   private final Map<Operation, Deque<FaultMode>> scripted = new EnumMap<>(Operation.class);
   private volatile SimulatorSettings settings = SimulatorSettings.DEFAULT;
+  private volatile Duration authorizationValidity;
   private Random random;
   private long generation;
 
@@ -106,6 +111,7 @@ public class ProcessorEngine {
       scripted.put(op, new ArrayDeque<>());
     }
     settings = SimulatorSettings.DEFAULT;
+    authorizationValidity = properties.authorizationValidity();
     random = new Random(properties.seed());
     generation++;
     callbacks.reset();
@@ -117,6 +123,18 @@ public class ProcessorEngine {
 
   public void configure(SimulatorSettings newSettings) {
     settings = newSettings;
+  }
+
+  public Duration authorizationValidity() {
+    return authorizationValidity;
+  }
+
+  /** Sets the validity of authorizations created from now on, until the next reset. */
+  public void authorizationValidity(Duration validity) {
+    if (validity.isNegative() || validity.isZero()) {
+      throw new IllegalArgumentException("authorization validity must be positive");
+    }
+    authorizationValidity = validity;
   }
 
   /** Applies {@code mode} to the next {@code count} requests of {@code operation}. */
@@ -347,7 +365,9 @@ public class ProcessorEngine {
       body.put("declineCode", mode == FaultMode.DECLINE ? "do_not_honor" : "insufficient_funds");
       return Reply.of(200, json.writeValueAsString(body));
     }
-    authorizations.put(reference, new Authorization(amount, currency, token));
+    authorizations.put(
+        reference,
+        new Authorization(amount, currency, token, Instant.now().plus(authorizationValidity)));
     applied.get(Operation.AUTHORIZE).incrementAndGet();
     body.put("status", "AUTHORIZED");
     body.put("amountMinor", amount);
@@ -365,6 +385,9 @@ public class ProcessorEngine {
     synchronized (authorization) {
       if (!"AUTHORIZED".equals(authorization.state)) {
         return error(409, "authorization_not_capturable");
+      }
+      if (!Instant.now().isBefore(authorization.expiresAt)) {
+        return error(409, "authorization_expired");
       }
       if (amount <= 0 || amount > authorization.amountMinor) {
         return error(422, "amount_exceeds_authorization");

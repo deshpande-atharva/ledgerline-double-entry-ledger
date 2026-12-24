@@ -132,7 +132,8 @@ class HoldController {
               + " amount, once: posts a separate HOLD_CAPTURE transaction, effective now, for the"
               + " captured amount and archives the authorization; any remainder is released. A"
               + " hold that is not AUTHORIZED is rejected with 409 HOLD_NOT_AUTHORIZED, one past"
-              + " its expiry time with 409 HOLD_EXPIRED.")
+              + " its expiry time with 409 HOLD_EXPIRED, the hold of a wallet payment with 409"
+              + " HOLD_MANAGED_BY_PAYMENT (capture the payment instead).")
   @Parameter(
       name = IdempotentEndpoint.IDEMPOTENCY_KEY,
       in = ParameterIn.HEADER,
@@ -187,7 +188,9 @@ class HoldController {
       description =
           "Requires scope ledger:post and an Idempotency-Key. Archives the authorization without"
               + " posting anything; the source's available balance is restored. The body may be"
-              + " omitted. A hold that is not AUTHORIZED is rejected with 409 HOLD_NOT_AUTHORIZED.")
+              + " omitted. A hold that is not AUTHORIZED is rejected with 409 HOLD_NOT_AUTHORIZED,"
+              + " the hold of a wallet payment with 409 HOLD_MANAGED_BY_PAYMENT (cancel the"
+              + " payment instead).")
   @Parameter(
       name = IdempotentEndpoint.IDEMPOTENCY_KEY,
       in = ParameterIn.HEADER,

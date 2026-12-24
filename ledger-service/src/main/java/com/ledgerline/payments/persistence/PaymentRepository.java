@@ -44,8 +44,8 @@ public class PaymentRepository {
           + " wallet_account_id, hold_id, processor_id, processor_reference, status, failure_code,"
           + " fee_bps, fee_fixed_minor, captured_amount_minor, fee_minor, fee_account_id,"
           + " capture_transaction_id, fee_transaction_id, description, external_reference,"
-          + " next_resolution_at, fence_state, created_by_api_key_id, created_at, updated_at,"
-          + " version";
+          + " next_resolution_at, fence_state, authorization_expires_at, created_by_api_key_id,"
+          + " created_at, updated_at, version";
 
   private static final String ATTEMPT_COLUMNS =
       "id, payment_id, processor_id, operation, request_kind, processor_idempotency_key,"
@@ -113,6 +113,7 @@ public class PaymentRepository {
                     + " capture_transaction_id = :captureTransactionId,"
                     + " fee_transaction_id = :feeTransactionId,"
                     + " next_resolution_at = :nextResolutionAt, fence_state = :fenceState,"
+                    + " authorization_expires_at = :authorizationExpiresAt,"
                     + " updated_at = now(),"
                     + " version = version + 1"
                     + " WHERE id = :id AND version = :version")
@@ -131,6 +132,9 @@ public class PaymentRepository {
             .param(
                 "nextResolutionAt", p.nextResolutionAt().map(PaymentRepository::sql).orElse(null))
             .param("fenceState", p.fenceState().map(FenceState::name).orElse(null))
+            .param(
+                "authorizationExpiresAt",
+                p.authorizationExpiresAt().map(PaymentRepository::sql).orElse(null))
             .param("id", p.id().value())
             .param("version", p.version())
             .update();
@@ -344,6 +348,24 @@ public class PaymentRepository {
         .list();
   }
 
+  /**
+   * Locks the authorized payment whose authorization expired longest ago, at or before {@code
+   * asOf}. A payment locked by a concurrent capture or cancel is skipped: once that commits the
+   * payment is no longer authorized, and if it rolls back a later run takes it.
+   */
+  public Optional<Payment> lockNextExpired(Instant asOf) {
+    return jdbc.sql(
+            "SELECT "
+                + PAYMENT_COLUMNS
+                + " FROM ledger.payment_intents"
+                + " WHERE status = 'AUTHORIZED' AND authorization_expires_at <= :asOf"
+                + " ORDER BY authorization_expires_at, id LIMIT 1"
+                + " FOR UPDATE SKIP LOCKED")
+        .param("asOf", sql(asOf))
+        .query(PaymentRepository::mapPayment)
+        .optional();
+  }
+
   /** Count and oldest last update of payments whose outcome is unknown. */
   public record UnknownSummary(long count, Optional<Instant> oldestSince) {}
 
@@ -429,6 +451,7 @@ public class PaymentRepository {
         .externalReference(Optional.ofNullable(rs.getString("external_reference")))
         .nextResolutionAt(Optional.ofNullable(instant(rs, "next_resolution_at")))
         .fenceState(Optional.ofNullable(rs.getString("fence_state")).map(FenceState::valueOf))
+        .authorizationExpiresAt(Optional.ofNullable(instant(rs, "authorization_expires_at")))
         .createdBy(PrincipalId.of(rs.getObject("created_by_api_key_id", UUID.class)))
         .createdAt(instant(rs, "created_at"))
         .updatedAt(instant(rs, "updated_at"))

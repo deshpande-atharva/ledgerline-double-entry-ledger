@@ -25,6 +25,9 @@ import org.postgresql.util.PSQLException;
  */
 class PaymentDatabaseIT extends PostgresTestSupport {
 
+  private static final String EXPIRES_IN_A_WEEK =
+      "authorization_expires_at = now() + interval '7 days'";
+
   private Connection connection;
   private RawLedgerSql sql;
   private UUID ledger;
@@ -32,6 +35,7 @@ class PaymentDatabaseIT extends PostgresTestSupport {
   private UUID receivableA;
   private UUID feeRevenue;
   private UUID cash;
+  private UUID wallet;
   private UUID merchant;
   private UUID processorA;
   private UUID processorB;
@@ -46,6 +50,7 @@ class PaymentDatabaseIT extends PostgresTestSupport {
       receivableA = raw.account(ledger, "RECEIVABLE_A", "USD", "DEBIT", true);
       UUID receivableB = raw.account(ledger, "RECEIVABLE_B", "USD", "DEBIT", true);
       cash = raw.account(ledger, "CASH", "USD", "DEBIT", true);
+      wallet = raw.account(ledger, "WALLET", "USD", "CREDIT", true);
       feeRevenue = feeRevenueAccount(raw);
       merchant = merchant(raw, payable);
       processorA = processor(raw, "SIM-A", receivableA);
@@ -66,7 +71,7 @@ class PaymentDatabaseIT extends PostgresTestSupport {
   void legalCardLifecycleCommits() throws SQLException {
     UUID payment = cardPayment(1_000);
     move(payment, "AUTHORIZING", "processor_id = '" + processorA + "'");
-    move(payment, "AUTHORIZED", "processor_reference = 'auth-1'");
+    move(payment, "AUTHORIZED", "processor_reference = 'auth-1', " + EXPIRES_IN_A_WEEK);
 
     assertThatCode(connection::commit).doesNotThrowAnyException();
   }
@@ -659,6 +664,201 @@ class PaymentDatabaseIT extends PostgresTestSupport {
     assertThatCode(connection::commit).doesNotThrowAnyException();
   }
 
+  @Test
+  void anAuthorizedPaymentCarriesItsAuthorizationExpiry() throws SQLException {
+    UUID payment = cardPayment(1_000);
+    move(payment, "AUTHORIZING", "processor_id = '" + processorA + "'");
+
+    assertSqlState(
+        () -> move(payment, "AUTHORIZED", "processor_reference = 'auth-1'"),
+        "23514",
+        "payment_intents_authorization_expiry");
+  }
+
+  @Test
+  void aPaymentIsCreatedWithoutAnAuthorizationExpiry() {
+    assertSqlState(
+        () ->
+            sql.update(
+                "INSERT INTO ledger.payment_intents (id, ledger_id, merchant_id, method,"
+                    + " amount_minor, currency, capture_mode, card_token, status, fee_bps,"
+                    + " fee_fixed_minor, created_by_api_key_id, authorization_expires_at)"
+                    + " VALUES (?, ?, ?, 'CARD', 1000, 'USD', 'MANUAL', 'tok_visa', 'CREATED',"
+                    + " 0, 0, ?, now())",
+                UUID.randomUUID(),
+                ledger,
+                merchant,
+                SYSTEM_PRINCIPAL),
+        "LL101",
+        "created in status CREATED");
+  }
+
+  @Test
+  void theAuthorizationExpiryIsWrittenOnce() throws SQLException {
+    UUID payment = authorizedCardPayment(1_000);
+
+    assertSqlState(
+        () ->
+            sql.update(
+                "UPDATE ledger.payment_intents SET authorization_expires_at ="
+                    + " authorization_expires_at + interval '1 day', version = version + 1"
+                    + " WHERE id = ?",
+                payment),
+        "LL101",
+        "written once");
+  }
+
+  @Test
+  void anAuthorizedCardPaymentExpiresAndThenNeverMoves() throws SQLException {
+    UUID payment = authorizedCardPayment(1_000);
+    move(payment, "EXPIRED", null);
+
+    assertSqlState(() -> move(payment, "CAPTURING", null), "LL101", "may not move from");
+  }
+
+  @Test
+  void anExpiredCardPaymentCommitsWithoutLedgerEffect() throws SQLException {
+    UUID payment = authorizedCardPayment(1_000);
+    move(payment, "EXPIRED", null);
+
+    assertThatCode(connection::commit).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aWalletPaymentAndItsHoldExpireTogether() throws SQLException {
+    UUID payment = authorizedWalletPayment(400, "'PAYMENTS'");
+    closeHold(holdOf(payment), "EXPIRED");
+    move(payment, "EXPIRED", null);
+
+    assertThatCode(connection::commit).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aWalletPaymentsHoldCannotExpireWithoutThePayment() throws SQLException {
+    UUID payment = authorizedWalletPayment(400, "'PAYMENTS'");
+    closeHold(holdOf(payment), "EXPIRED");
+
+    assertCommitFails("LL100", "does not match hold");
+  }
+
+  @Test
+  void aWalletPaymentCannotExpireWithoutItsHold() throws SQLException {
+    UUID payment = authorizedWalletPayment(400, "'PAYMENTS'");
+    move(payment, "EXPIRED", null);
+
+    assertCommitFails("LL100", "does not match hold");
+  }
+
+  @Test
+  void aCanceledWalletPaymentNeedsAReleasedHold() throws SQLException {
+    UUID payment = authorizedWalletPayment(400, "'PAYMENTS'");
+    closeHold(holdOf(payment), "EXPIRED");
+    move(payment, "CANCELED", null);
+
+    assertCommitFails("LL100", "does not match hold");
+  }
+
+  @Test
+  void aWalletPaymentsHoldMustBeManagedByPayments() throws SQLException {
+    authorizedWalletPayment(400, "NULL");
+
+    assertCommitFails("LL100", "does not match hold");
+  }
+
+  @Test
+  void aManagedHoldNeedsAPaymentThatOwnsIt() throws SQLException {
+    UUID hold = walletHold(400, "'PAYMENTS'");
+    closeHold(hold, "RELEASED");
+
+    assertCommitFails("LL100", "no payment owns it");
+  }
+
+  @Test
+  void theOwnerOfAHoldIsImmutableAndRestricted() throws SQLException {
+    UUID hold = walletHold(400, "NULL");
+
+    assertSqlState(
+        () -> sql.update("UPDATE ledger.holds SET managed_by = 'PAYMENTS' WHERE id = ?", hold),
+        "LL060",
+        "may only move from AUTHORIZED");
+  }
+
+  @Test
+  void aHoldOwnerIsOnlyPayments() {
+    assertSqlState(() -> walletHold(400, "'OTHER'"), "23514", "holds_managed_by_valid");
+  }
+
+  private UUID authorizedWalletPayment(long amount, String managedBy) throws SQLException {
+    UUID hold = walletHold(amount, managedBy);
+    UUID id = UUID.randomUUID();
+    sql.update(
+        "INSERT INTO ledger.payment_intents (id, ledger_id, merchant_id, method, amount_minor,"
+            + " currency, capture_mode, wallet_account_id, status, fee_bps, fee_fixed_minor,"
+            + " created_by_api_key_id)"
+            + " VALUES (?, ?, ?, 'WALLET', ?, 'USD', 'MANUAL', ?, 'CREATED', 300, 0, ?)",
+        id,
+        ledger,
+        merchant,
+        amount,
+        wallet,
+        SYSTEM_PRINCIPAL);
+    sql.update(
+        "UPDATE ledger.payment_intents SET status = 'AUTHORIZED', hold_id = ?,"
+            + " authorization_expires_at = (SELECT expires_at FROM ledger.holds WHERE id = ?),"
+            + " version = version + 1 WHERE id = ?",
+        hold,
+        hold,
+        id);
+    return id;
+  }
+
+  private UUID walletHold(long amount, String managedBy) throws SQLException {
+    UUID authorization = sql.transaction(ledger, "PENDING", "HOLD_AUTHORIZATION", null, EFFECTIVE);
+    sql.entry(authorization, ledger, wallet, "USD", "DEBIT", amount, "PENDING", ++version);
+    sql.entry(authorization, ledger, payable, "USD", "CREDIT", amount, "PENDING", ++version);
+    UUID id = UUID.randomUUID();
+    sql.update(
+        "INSERT INTO ledger.holds (id, ledger_id, authorization_transaction_id, source_account_id,"
+            + " destination_account_id, currency, authorized_amount_minor, state, expires_at,"
+            + " created_by_api_key_id, managed_by)"
+            + " VALUES (?, ?, ?, ?, ?, 'USD', ?, 'AUTHORIZED', ?, ?, "
+            + managedBy
+            + ")",
+        id,
+        ledger,
+        authorization,
+        wallet,
+        payable,
+        amount,
+        RawLedgerSql.OPEN_UNTIL,
+        SYSTEM_PRINCIPAL);
+    return id;
+  }
+
+  private UUID holdOf(UUID payment) throws SQLException {
+    try (java.sql.PreparedStatement statement =
+        connection.prepareStatement("SELECT hold_id FROM ledger.payment_intents WHERE id = ?")) {
+      statement.setObject(1, payment);
+      try (java.sql.ResultSet rs = statement.executeQuery()) {
+        rs.next();
+        return rs.getObject(1, UUID.class);
+      }
+    }
+  }
+
+  private void closeHold(UUID hold, String state) throws SQLException {
+    sql.execute(
+        "SELECT count(*) FROM ledger.archive_hold_authorization("
+            + "(SELECT authorization_transaction_id FROM ledger.holds WHERE id = ?))",
+        hold);
+    sql.update(
+        "UPDATE ledger.holds SET state = ?, closed_at = now(), closed_by_api_key_id = ?"
+            + " WHERE id = ?",
+        state,
+        SYSTEM_PRINCIPAL,
+        hold);
+  }
+
   private UUID capturedCardPayment(long amount) throws SQLException {
     UUID payment = authorizedCardPayment(amount);
     move(payment, "CAPTURING", null);
@@ -739,7 +939,7 @@ class PaymentDatabaseIT extends PostgresTestSupport {
   private UUID authorizedCardPayment(long amount) throws SQLException {
     UUID payment = cardPayment(amount);
     move(payment, "AUTHORIZING", "processor_id = '" + processorA + "'");
-    move(payment, "AUTHORIZED", "processor_reference = 'auth-1'");
+    move(payment, "AUTHORIZED", "processor_reference = 'auth-1', " + EXPIRES_IN_A_WEEK);
     return payment;
   }
 

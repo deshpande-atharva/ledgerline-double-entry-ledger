@@ -7,6 +7,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Authorization expiry (migration V20): `authorization_expires_at` on payments, set once when the
+  payment is authorized (card: first request plus `ledgerline.payments.card-authorization-validity`;
+  wallet: the hold's expiry); payment status `EXPIRED`; a payments expiry job that expires card
+  payments without a ledger effect and wallet payments together with their hold; captures at or
+  after the expiry refused with 409 `PAYMENT_AUTHORIZATION_EXPIRED`; holds owned by a payment
+  (`managed_by`) are skipped by the generic hold-expiry job and refused by the generic hold API
+  (409 `HOLD_MANAGED_BY_PAYMENT`); the database and the verifier require payment and hold states
+  to match exactly. The simulator refuses captures after its authorization validity window.
 - Processor callbacks (migration V19): `POST /v1/processor-callbacks/{processorCode}`, signed with
   HMAC-SHA256 over timestamp and body under a per-processor secret from configuration, with a
   5-minute replay window; verified deliveries are stored in a durable inbox before they are

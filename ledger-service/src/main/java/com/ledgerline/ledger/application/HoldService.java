@@ -36,6 +36,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -92,6 +93,16 @@ public class HoldService {
    */
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Hold authorize(PrincipalId principal, AuthorizeHoldCommand command) {
+    return authorize(principal, command, false);
+  }
+
+  /** Authorizes the hold of a wallet payment, which only the payment may close. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Hold authorizeManaged(PrincipalId principal, AuthorizeHoldCommand command) {
+    return authorize(principal, command, true);
+  }
+
+  private Hold authorize(PrincipalId principal, AuthorizeHoldCommand command, boolean managed) {
     Instant now = clock.instant();
     Instant expiresAt = command.expiresAt().truncatedTo(ChronoUnit.MICROS);
     HoldRules.validateAuthorization(
@@ -126,7 +137,8 @@ public class HoldService {
         command.destinationAccountId(),
         command.amount(),
         expiresAt,
-        principal);
+        principal,
+        managed);
     transactions.checkLinkConstraints();
     return holds.find(id).orElseThrow();
   }
@@ -138,11 +150,22 @@ public class HoldService {
    */
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Hold capture(PrincipalId principal, HoldId holdId, Money amount) {
+    return capture(principal, holdId, amount, false);
+  }
+
+  /** Captures the hold of a wallet payment, in the payment's transaction. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Hold captureManaged(PrincipalId principal, HoldId holdId, Money amount) {
+    return capture(principal, holdId, amount, true);
+  }
+
+  private Hold capture(PrincipalId principal, HoldId holdId, Money amount, boolean managed) {
     Hold unlocked = find(holdId);
     Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     try {
       posting.lockOpenPeriod(unlocked.ledgerId(), now);
       Hold hold = lock(holdId);
+      requireOwner(hold, managed);
       HoldRules.requireCapturable(hold, amount, now);
       discard(hold);
       PostingResult capture =
@@ -172,11 +195,31 @@ public class HoldService {
   /** Releases an authorized hold: archives the authorization without posting anything. */
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Hold release(PrincipalId principal, HoldId holdId) {
+    return close(principal, holdId, HoldState.RELEASED, false);
+  }
+
+  /** Releases the hold of a canceled wallet payment, in the payment's transaction. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Hold releaseManaged(PrincipalId principal, HoldId holdId) {
+    return close(principal, holdId, HoldState.RELEASED, true);
+  }
+
+  /**
+   * Expires the hold of a wallet payment whose authorization expired, in the payment's transaction,
+   * attributed to the system principal.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Hold expireManaged(HoldId holdId) {
+    return close(SYSTEM_PRINCIPAL, holdId, HoldState.EXPIRED, true);
+  }
+
+  private Hold close(PrincipalId principal, HoldId holdId, HoldState state, boolean managed) {
     try {
       Hold hold = lock(holdId);
+      requireOwner(hold, managed);
       HoldRules.requireAuthorized(hold);
       discard(hold);
-      holds.close(holdId, HoldState.RELEASED, null, null, principal);
+      holds.close(holdId, state, null, null, principal);
       transactions.checkLinkConstraints();
     } catch (DataAccessException e) {
       throw rejections.translate(e);
@@ -223,6 +266,17 @@ public class HoldService {
     List<DiscardedEntry> discarded = holds.archiveAuthorization(hold.authorizationTransactionId());
     Map<AccountId, AccountBalance> updated = PostingRules.planDiscard(discarded, found, locked);
     balances.updateAll(updated.values(), locked);
+  }
+
+  private static void requireOwner(Hold hold, boolean managed) {
+    if (hold.managedByPayments() && !managed) {
+      throw new LedgerException(
+          LedgerErrorCode.HOLD_MANAGED_BY_PAYMENT,
+          "hold " + hold.id() + " belongs to a payment; capture or cancel the payment instead");
+    }
+    if (managed && !hold.managedByPayments()) {
+      throw new IllegalStateException("hold " + hold.id() + " is not managed by payments");
+    }
   }
 
   private Hold find(HoldId holdId) {

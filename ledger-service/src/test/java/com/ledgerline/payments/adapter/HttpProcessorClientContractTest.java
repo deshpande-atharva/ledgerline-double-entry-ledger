@@ -318,6 +318,7 @@ class HttpProcessorClientContractTest {
             Duration.ofSeconds(1),
             Duration.ofSeconds(5),
             Duration.ofSeconds(5),
+            Duration.ofDays(7),
             Duration.ofDays(7));
     return new HttpProcessorClient(
         settings,

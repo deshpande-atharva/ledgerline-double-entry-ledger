@@ -653,8 +653,10 @@ are never deleted or truncated (`LL112`).
 ### Payment state machine
 
 Card payments go through in-flight and unknown states; wallet payments use the subset
-`CREATED -> AUTHORIZED | DECLINED`, `AUTHORIZED -> CAPTURED | CANCELED` and the refund statuses,
-each step inside one database transaction. After capture the status follows the total refunded:
+`CREATED -> AUTHORIZED | DECLINED`, `AUTHORIZED -> CAPTURED | CANCELED | EXPIRED` and the refund
+statuses, each step inside one database transaction. An authorization neither captured nor
+canceled before `authorization_expires_at` moves to `EXPIRED` (see [Authorization
+expiry](#authorization-expiry)). After capture the status follows the total refunded:
 `PARTIALLY_REFUNDED` while part of the captured amount is, `REFUNDED` once all of it is; refunds
 in progress or of unknown outcome do not change it. The Java table (`PaymentStatus`) and the database function
 `payment_transition_allowed` are compared by a unit test.
@@ -673,6 +675,7 @@ stateDiagram-v2
     AUTH_UNKNOWN --> FAILED: rejected, or no record after the settle window
     AUTHORIZED --> CAPTURING
     AUTHORIZED --> CANCELING
+    AUTHORIZED --> EXPIRED: expiry job at or after authorization_expires_at
     CAPTURING --> CAPTURED
     CAPTURING --> CAPTURE_UNKNOWN
     CAPTURING --> AUTHORIZED: not applied
@@ -690,6 +693,7 @@ stateDiagram-v2
     FAILED --> [*]
     CANCELED --> [*]
     REFUNDED --> [*]
+    EXPIRED --> [*]
 ```
 
 An AUTOMATIC payment starts its capture, as a separate attempt, right after a successful
@@ -741,6 +745,35 @@ circuit is open. Routing picks the highest-priority enabled processor of the led
 whose operation circuit is not open; with none, the payment is recorded `FAILED` (`NO_PROCESSOR_AVAILABLE`) and the request
 answered 503. Fees are `round_half_even(amount x fee_bps / 10000) + fee_fixed`, capped at the
 captured amount, computed in the domain (`Fees`) and stored on the payment.
+
+### Authorization expiry
+
+A card authorization stays capturable at the processor for a limited time; a wallet payment is
+authorized by a hold that the payment owns. `authorization_expires_at` is set once, when the
+payment becomes `AUTHORIZED`: for a card payment, the first authorization request's `sent_at` plus
+`ledgerline.payments.card-authorization-validity` (7 days by default), which is no later than the
+processor's own window; for a wallet payment, the hold's `expires_at`
+(`ledgerline.payments.wallet-hold-expiry`).
+
+- A capture at or after the expiry is refused under the payment row lock with 409
+  `PAYMENT_AUTHORIZATION_EXPIRED`, before any processor call. A processor that refuses a late
+  capture (the simulator answers 409 `authorization_expired`) is a definite rejection: the payment
+  returns to `AUTHORIZED` with no ledger effect and expires later. A cancel is still accepted until
+  the job has run.
+- `PaymentJobs.expireAuthorizations` takes one payment at a time with `FOR UPDATE SKIP LOCKED`,
+  each in its own transaction, up to the batch size. A card payment moves to `EXPIRED` with no
+  ledger effect. A wallet payment's hold is expired in the same transaction through
+  `PaymentLedger.expireWalletHold` (hold row, then balance rows ascending): its pending entries are
+  discarded, which needs no open period. Both are attributed to the system principal, with event
+  cause `AUTHORIZATION_EXPIRED`.
+- A wallet payment's hold carries `managed_by = 'PAYMENTS'`. The generic hold-expiry job selects
+  only holds with `managed_by IS NULL`, and the generic hold API refuses a managed hold with 409
+  `HOLD_MANAGED_BY_PAYMENT`.
+- The database requires payment and hold to agree at commit: `AUTHORIZED` with `AUTHORIZED`,
+  `EXPIRED` with `EXPIRED`, captured with `CAPTURED` for the captured amount, `CANCELED` with
+  `RELEASED`. `check_payment` runs for every change of a payment, and the deferred trigger
+  `holds_managed_consistent_with_payment` runs it for every change of a managed hold, so neither
+  can change without the other.
 
 ### Processor callbacks
 
@@ -972,8 +1005,6 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Payments** (P4B): authorization expiry. The payment orchestration core, refunds and
-  processor callbacks are built (see [Payments](#payments)).
 - **Event backbone** (P5): events written to an outbox in the same transaction as the state change,
   published to a broker with Avro schemas in a schema registry, consumed through an inbox;
   merchant webhooks, dead-letter handling, replay and projection rebuild.

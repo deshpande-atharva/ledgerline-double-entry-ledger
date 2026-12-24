@@ -8,7 +8,8 @@ import java.util.Optional;
 /**
  * Reserved funds moving from a source to a destination account. The authorization is a PENDING
  * transaction; capture posts a separate transaction for the captured amount and archives the
- * authorization; release and expiry archive it without posting anything.
+ * authorization; release and expiry archive it without posting anything. A hold managed by payments
+ * belongs to a wallet payment and changes state only together with it.
  */
 public record Hold(
     HoldId id,
@@ -24,7 +25,8 @@ public record Hold(
     PrincipalId createdBy,
     Optional<PrincipalId> closedBy,
     Instant createdAt,
-    Optional<Instant> closedAt) {
+    Optional<Instant> closedAt,
+    boolean managedByPayments) {
 
   public Hold {
     Objects.requireNonNull(id, "id");

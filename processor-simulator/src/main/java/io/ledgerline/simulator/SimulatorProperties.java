@@ -14,6 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param timeoutAfterDelay how long a {@link FaultMode#TIMEOUT_AFTER} answer is held back
  * @param lateArrivalDelay how long a {@link FaultMode#LATE_ARRIVAL} request is held before
  *     processing
+ * @param authorizationValidity how long an authorization stays capturable after it is created
  */
 @ConfigurationProperties("simulator")
 public record SimulatorProperties(
@@ -22,7 +23,8 @@ public record SimulatorProperties(
     long seed,
     boolean scenarioSelection,
     Duration timeoutAfterDelay,
-    Duration lateArrivalDelay) {
+    Duration lateArrivalDelay,
+    Duration authorizationValidity) {
 
   public SimulatorProperties {
     if (timeoutAfterDelay == null) {
@@ -30,6 +32,12 @@ public record SimulatorProperties(
     }
     if (lateArrivalDelay == null) {
       lateArrivalDelay = Duration.ofSeconds(60);
+    }
+    if (authorizationValidity == null) {
+      authorizationValidity = Duration.ofDays(7);
+    }
+    if (authorizationValidity.isNegative() || authorizationValidity.isZero()) {
+      throw new IllegalArgumentException("authorization validity must be positive");
     }
   }
 }

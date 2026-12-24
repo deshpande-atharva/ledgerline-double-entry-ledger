@@ -413,6 +413,23 @@ The callback is authenticated by an HMAC over its timestamp and body under a sec
 the processor, with a short acceptance window around the timestamp so that a recorded delivery
 cannot be replayed later.
 
+### Authorization expiry
+
+An authorization is a promise by the issuer, through the processor, to honour a capture for a
+limited time; afterwards the reserved funds are freed and a capture is refused. Card schemes and
+processors set this window; Ledgerline uses one configurable window. An expired authorization has moved no money in the
+ledger, so expiring a card payment is only a status change.
+
+A wallet payment's authorization is a ledger hold, so its expiry does move pending amounts: the
+hold's pending entries are discarded and the wallet's available balance is restored. The hold
+belongs to the payment, and the two expire together in one transaction; the generic hold-expiry
+job leaves such holds alone, so a payment can never be `AUTHORIZED` over an expired hold.
+
+The local expiry is computed from the first authorization request, which is sent before the
+processor can have started its own window, so Ledgerline stops accepting captures no later than
+the processor would. A processor that refuses a late capture anyway gives a definite rejection
+with no effect.
+
 ## Value date and booking order
 
 - **Booking (posting) time** is when the ledger records the transaction. It defines the order of

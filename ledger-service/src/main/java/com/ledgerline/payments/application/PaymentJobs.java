@@ -14,9 +14,9 @@ import org.springframework.stereotype.Component;
 /**
  * Background work on payments, run by {@link PaymentScheduling} when enabled and called directly by
  * tests: crash recovery of interrupted attempts, resolution of unknown outcomes, retries of stored
- * processor callbacks and automatic captures left unstarted. Each step is safe to run concurrently
- * with itself, on several instances, and with client requests: payments are taken under row locks
- * with SKIP LOCKED or a lease.
+ * processor callbacks, automatic captures left unstarted and expiry of authorizations. Each step is
+ * safe to run concurrently with itself, on several instances, and with client requests: payments
+ * are taken under row locks with SKIP LOCKED or a lease.
  */
 @Component
 public class PaymentJobs {
@@ -96,6 +96,18 @@ public class PaymentJobs {
    */
   public int retryCallbacks() {
     return callbacks.retryDue(batchSize);
+  }
+
+  /**
+   * Expires up to a batch of authorized payments past their authorization expiry, each in its own
+   * transaction, so a wallet payment's hold and balance rows are locked in the global order.
+   */
+  public int expireAuthorizations() {
+    int expired = 0;
+    while (expired < batchSize && steps.expireNext().isPresent()) {
+      expired++;
+    }
+    return expired;
   }
 
   /** Starts the captures of AUTOMATIC payments left authorized by an interrupted request. */

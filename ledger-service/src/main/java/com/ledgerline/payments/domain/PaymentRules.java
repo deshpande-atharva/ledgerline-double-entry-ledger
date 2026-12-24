@@ -263,6 +263,21 @@ public final class PaymentRules {
     }
   }
 
+  /**
+   * Requires an authorization still capturable at {@code now}: a capture at or after the expiry
+   * time is refused, as the processor would refuse it.
+   */
+  public static void requireNotExpired(Payment payment, Instant now) {
+    if (payment.authorizationExpired(now)) {
+      throw new PaymentException(
+          PaymentErrorCode.PAYMENT_AUTHORIZATION_EXPIRED,
+          "the authorization of payment "
+              + payment.id()
+              + " expired at "
+              + payment.authorizationExpiresAt().orElseThrow());
+    }
+  }
+
   public static void requireCapturable(Payment payment, long amountMinor) {
     requireAuthorized(payment);
     if (amountMinor <= 0) {

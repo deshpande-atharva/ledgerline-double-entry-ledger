@@ -27,10 +27,11 @@ public class HoldRepository {
       "id, ledger_id, authorization_transaction_id, source_account_id, destination_account_id,"
           + " currency, authorized_amount_minor, state, captured_amount_minor,"
           + " capture_transaction_id, expires_at, created_by_api_key_id, closed_by_api_key_id,"
-          + " created_at, closed_at";
+          + " created_at, closed_at, managed_by";
 
   /**
-   * Authorized holds past their expiry time, oldest first, locked for update. Holds locked by a
+   * Authorized holds past their expiry time that no payment manages, oldest first, locked for
+   * update. A payment's hold expires with its payment, never on its own. Holds locked by a
    * concurrent capture, release or expiry are skipped rather than waited for; once that transaction
    * commits they are no longer authorized, and if it rolls back the next run picks them up.
    */
@@ -38,7 +39,7 @@ public class HoldRepository {
       "SELECT "
           + COLUMNS
           + " FROM ledger.holds"
-          + " WHERE state = 'AUTHORIZED' AND expires_at <= :asOf"
+          + " WHERE state = 'AUTHORIZED' AND expires_at <= :asOf AND managed_by IS NULL"
           + " ORDER BY expires_at, id"
           + " LIMIT :limit"
           + " FOR UPDATE SKIP LOCKED";
@@ -57,13 +58,14 @@ public class HoldRepository {
       AccountId destination,
       Money amount,
       Instant expiresAt,
-      PrincipalId createdBy) {
+      PrincipalId createdBy,
+      boolean managedByPayments) {
     jdbc.sql(
             "INSERT INTO ledger.holds (id, ledger_id, authorization_transaction_id,"
                 + " source_account_id, destination_account_id, currency, authorized_amount_minor,"
-                + " state, expires_at, created_by_api_key_id)"
+                + " state, expires_at, created_by_api_key_id, managed_by)"
                 + " VALUES (:id, :ledgerId, :authorization, :source, :destination, :currency,"
-                + " :amount, 'AUTHORIZED', :expiresAt, :createdBy)")
+                + " :amount, 'AUTHORIZED', :expiresAt, :createdBy, :managedBy)")
         .param("id", id.value())
         .param("ledgerId", ledgerId.value())
         .param("authorization", authorizationTransactionId.value())
@@ -73,6 +75,7 @@ public class HoldRepository {
         .param("amount", amount.amountMinor())
         .param("expiresAt", SqlTime.toSql(expiresAt))
         .param("createdBy", createdBy.value())
+        .param("managedBy", managedByPayments ? "PAYMENTS" : null)
         .update();
   }
 
@@ -159,6 +162,7 @@ public class HoldRepository {
         PrincipalId.of(rs.getObject("created_by_api_key_id", UUID.class)),
         Optional.ofNullable(closedBy).map(PrincipalId::of),
         SqlTime.instant(rs, "created_at"),
-        SqlTime.optionalInstant(rs, "closed_at"));
+        SqlTime.optionalInstant(rs, "closed_at"),
+        "PAYMENTS".equals(rs.getString("managed_by")));
   }
 }

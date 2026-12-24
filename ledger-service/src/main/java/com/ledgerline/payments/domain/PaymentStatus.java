@@ -9,7 +9,8 @@ import java.util.Set;
  * processor request is outstanding; unknown states record that the processor may have acted and the
  * outcome must be resolved with that same processor. WALLET payments move between CREATED,
  * AUTHORIZED, DECLINED, CAPTURED and CANCELED, then on to PARTIALLY_REFUNDED and REFUNDED as
- * refunds succeed. The database enforces the same table.
+ * refunds succeed. An authorization that is neither captured nor canceled before its expiry time
+ * moves to EXPIRED. The database enforces the same table.
  */
 public enum PaymentStatus {
   CREATED,
@@ -25,14 +26,15 @@ public enum PaymentStatus {
   CANCELED,
   CANCEL_UNKNOWN,
   PARTIALLY_REFUNDED,
-  REFUNDED;
+  REFUNDED,
+  EXPIRED;
 
   private static final Map<PaymentStatus, Set<PaymentStatus>> CARD =
       Map.ofEntries(
           Map.entry(CREATED, EnumSet.of(AUTHORIZING, FAILED)),
           Map.entry(AUTHORIZING, EnumSet.of(AUTHORIZED, DECLINED, FAILED, AUTH_UNKNOWN)),
           Map.entry(AUTH_UNKNOWN, EnumSet.of(AUTHORIZED, DECLINED, FAILED)),
-          Map.entry(AUTHORIZED, EnumSet.of(CAPTURING, CANCELING)),
+          Map.entry(AUTHORIZED, EnumSet.of(CAPTURING, CANCELING, EXPIRED)),
           Map.entry(CAPTURING, EnumSet.of(CAPTURED, CAPTURE_UNKNOWN, AUTHORIZED)),
           Map.entry(CAPTURE_UNKNOWN, EnumSet.of(CAPTURED, AUTHORIZED)),
           Map.entry(CANCELING, EnumSet.of(CANCELED, CANCEL_UNKNOWN, AUTHORIZED)),
@@ -43,7 +45,7 @@ public enum PaymentStatus {
   private static final Map<PaymentStatus, Set<PaymentStatus>> WALLET =
       Map.of(
           CREATED, EnumSet.of(AUTHORIZED, DECLINED),
-          AUTHORIZED, EnumSet.of(CAPTURED, CANCELED),
+          AUTHORIZED, EnumSet.of(CAPTURED, CANCELED, EXPIRED),
           CAPTURED, EnumSet.of(PARTIALLY_REFUNDED, REFUNDED),
           PARTIALLY_REFUNDED, EnumSet.of(REFUNDED));
 
@@ -53,7 +55,11 @@ public enum PaymentStatus {
   }
 
   public boolean terminal() {
-    return this == DECLINED || this == FAILED || this == CANCELED || this == REFUNDED;
+    return this == DECLINED
+        || this == FAILED
+        || this == CANCELED
+        || this == REFUNDED
+        || this == EXPIRED;
   }
 
   /** Whether the payment was captured: CAPTURED, or captured and since partly or fully refunded. */

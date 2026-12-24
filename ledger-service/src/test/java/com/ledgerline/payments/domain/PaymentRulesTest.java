@@ -149,6 +149,45 @@ class PaymentRulesTest {
   }
 
   @Test
+  void anAuthorizationIsCapturableUntilJustBeforeItsExpiry() {
+    Instant expiresAt = Instant.parse("2026-12-08T10:00:00Z");
+    Payment payment =
+        Payments.card(PaymentStatus.AUTHORIZED, 1_000).toBuilder()
+            .authorizationExpiresAt(Optional.of(expiresAt))
+            .build();
+
+    PaymentRules.requireNotExpired(payment, expiresAt.minusNanos(1_000));
+    assertThat(payment.authorizationExpired(expiresAt.minusNanos(1_000))).isFalse();
+    assertThat(payment.authorizationExpired(expiresAt)).isTrue();
+    for (Instant late : List.of(expiresAt, expiresAt.plusSeconds(1))) {
+      assertThatThrownBy(() -> PaymentRules.requireNotExpired(payment, late))
+          .isInstanceOfSatisfying(
+              PaymentException.class,
+              e -> assertThat(e.code()).isEqualTo(PaymentErrorCode.PAYMENT_AUTHORIZATION_EXPIRED));
+    }
+  }
+
+  @Test
+  void aPaymentNotYetAuthorizedHasNoExpiry() {
+    Payment payment = Payments.card(PaymentStatus.CREATED, 1_000);
+
+    assertThat(payment.authorizationExpired(Instant.MAX)).isFalse();
+    PaymentRules.requireNotExpired(payment, Instant.MAX);
+  }
+
+  @Test
+  void expiredIsTerminalAndReachedOnlyFromAuthorized() {
+    assertThat(PaymentStatus.EXPIRED.terminal()).isTrue();
+    for (PaymentMethod method : PaymentMethod.values()) {
+      for (PaymentStatus from : PaymentStatus.values()) {
+        assertThat(from.canMoveTo(method, PaymentStatus.EXPIRED))
+            .as(method + " " + from)
+            .isEqualTo(from == PaymentStatus.AUTHORIZED);
+      }
+    }
+  }
+
+  @Test
   void captureAmountMustBePositiveAndWithinTheAuthorization() {
     Payment payment = Payments.card(PaymentStatus.AUTHORIZED, 1_000);
     PaymentRules.requireCapturable(payment, 1_000);

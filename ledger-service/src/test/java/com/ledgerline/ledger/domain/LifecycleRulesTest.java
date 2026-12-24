@@ -66,7 +66,8 @@ class LifecycleRulesTest {
         PRINCIPAL,
         state.terminal() ? Optional.of(PRINCIPAL) : Optional.empty(),
         NOW.minusSeconds(60),
-        state.terminal() ? Optional.of(NOW) : Optional.empty());
+        state.terminal() ? Optional.of(NOW) : Optional.empty(),
+        false);
   }
 
   private static void assertRejected(ThrowingCallable call, LedgerErrorCode code) {

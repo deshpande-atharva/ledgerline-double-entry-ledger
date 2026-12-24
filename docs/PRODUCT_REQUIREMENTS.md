@@ -62,7 +62,7 @@ Each becomes implemented in its phase; none is built yet unless its status says 
 | FR-25 | Rebuild of materialized balances from the journal: verify by default, repair only on explicit request, audited. | P4 | Implemented |
 | FR-26 | Refunds of captured payments, full or partial. | P4B | Implemented |
 | FR-27 | Processor callbacks (asynchronous outcome notifications), authenticated and idempotent. | P4B | Implemented |
-| FR-28 | Expiry of uncaptured authorizations. | P4B | Planned |
+| FR-28 | Expiry of uncaptured authorizations: card authorizations after a configurable processor validity window, with no ledger effect; wallet authorizations with the hold the payment owns; captures at or after the expiry refused. | P4B | Implemented |
 | FR-29 | Event backbone: transactional outbox and inbox, Avro schemas in a schema registry, a real broker, dead-letter handling, replay and projection rebuild. Refines FR-09 and FR-10. | P5 | Planned |
 | FR-30 | Signed merchant webhooks as the first event consumer, with retries and replay. | P5 | Planned |
 | FR-31 | Settlement, fees and payouts as batch jobs with a settlement calendar. Refines FR-11. | P6 | Planned |

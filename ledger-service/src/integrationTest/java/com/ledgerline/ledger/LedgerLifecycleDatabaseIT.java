@@ -225,7 +225,7 @@ class LedgerLifecycleDatabaseIT extends PostgresTestSupport {
                   auth,
                   wallet,
                   cash,
-                  EFFECTIVE.plusDays(1),
+                  RawLedgerSql.OPEN_UNTIL,
                   SYSTEM_PRINCIPAL,
                   auth),
           "LL060",
@@ -590,7 +590,7 @@ class LedgerLifecycleDatabaseIT extends PostgresTestSupport {
         wallet,
         cash,
         amount,
-        EFFECTIVE.plusDays(1),
+        RawLedgerSql.OPEN_UNTIL,
         SYSTEM_PRINCIPAL);
     return id;
   }

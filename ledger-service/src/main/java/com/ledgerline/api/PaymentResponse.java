@@ -21,7 +21,9 @@ record PaymentResponse(
             description =
                 "Current status. In-flight statuses (AUTHORIZING, CAPTURING, CANCELING) mean a"
                     + " processor request is outstanding; *_UNKNOWN statuses mean the processor may"
-                    + " have acted and the outcome is being resolved with that same processor")
+                    + " have acted and the outcome is being resolved with that same processor;"
+                    + " EXPIRED means the authorization was neither captured nor canceled before"
+                    + " authorizationExpiresAt")
         PaymentStatus status,
     @Schema(nullable = true, description = "Why a DECLINED or FAILED payment ended")
         String failureCode,
@@ -38,6 +40,12 @@ record PaymentResponse(
     @Schema(nullable = true, description = "CARD: the processor, fixed once assigned")
         UUID processorId,
     @Schema(nullable = true) String processorReference,
+    @Schema(
+            nullable = true,
+            description =
+                "When the authorization stops being capturable: the processor validity window"
+                    + " (CARD) or the hold expiry (WALLET). Set once the payment is authorized")
+        Instant authorizationExpiresAt,
     @Schema(nullable = true) MoneyJson capturedAmount,
     @Schema(nullable = true) MoneyJson fee,
     @Schema(nullable = true, description = "CARD: the PAYMENT_CAPTURE transaction")

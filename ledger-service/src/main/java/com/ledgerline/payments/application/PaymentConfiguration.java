@@ -22,7 +22,9 @@ class PaymentConfiguration {
       @Value("${ledgerline.payments.resolver.max-delay:5m}") Duration resolutionMaxDelay,
       @Value("${ledgerline.payments.resolver.lease:30s}") Duration resolutionLease,
       @Value("${ledgerline.payments.idempotency-lock-timeout:5s}") Duration lockTimeout,
-      @Value("${ledgerline.payments.wallet-hold-expiry:7d}") Duration walletHoldExpiry) {
+      @Value("${ledgerline.payments.wallet-hold-expiry:7d}") Duration walletHoldExpiry,
+      @Value("${ledgerline.payments.card-authorization-validity:7d}")
+          Duration cardAuthorizationValidity) {
     return new PaymentSettings(
         connectTimeout,
         readTimeout,
@@ -32,7 +34,8 @@ class PaymentConfiguration {
         resolutionMaxDelay,
         resolutionLease,
         lockTimeout,
-        walletHoldExpiry);
+        walletHoldExpiry,
+        cardAuthorizationValidity);
   }
 
   @Bean

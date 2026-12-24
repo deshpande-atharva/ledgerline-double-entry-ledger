@@ -36,6 +36,7 @@ public record Payment(
     Optional<String> externalReference,
     Optional<Instant> nextResolutionAt,
     Optional<FenceState> fenceState,
+    Optional<Instant> authorizationExpiresAt,
     PrincipalId createdBy,
     Instant createdAt,
     Instant updatedAt,
@@ -82,6 +83,16 @@ public record Payment(
     return toBuilder().nextResolutionAt(Optional.ofNullable(next)).build();
   }
 
+  /** Records when the authorization stops being capturable; it is set once. */
+  public Payment withAuthorizationExpiresAt(Instant expiresAt) {
+    return toBuilder().authorizationExpiresAt(Optional.of(expiresAt)).build();
+  }
+
+  /** Whether the authorization can no longer be captured at {@code now}. */
+  public boolean authorizationExpired(Instant now) {
+    return authorizationExpiresAt.map(at -> !now.isBefore(at)).orElse(false);
+  }
+
   public Payment withFenceState(FenceState state) {
     return toBuilder().fenceState(Optional.ofNullable(state)).build();
   }
@@ -113,6 +124,7 @@ public record Payment(
     b.externalReference = externalReference;
     b.nextResolutionAt = nextResolutionAt;
     b.fenceState = fenceState;
+    b.authorizationExpiresAt = authorizationExpiresAt;
     b.createdBy = createdBy;
     b.createdAt = createdAt;
     b.updatedAt = updatedAt;
@@ -151,6 +163,7 @@ public record Payment(
     private Optional<String> externalReference = Optional.empty();
     private Optional<Instant> nextResolutionAt = Optional.empty();
     private Optional<FenceState> fenceState = Optional.empty();
+    private Optional<Instant> authorizationExpiresAt = Optional.empty();
     private PrincipalId createdBy;
     private Instant createdAt;
     private Instant updatedAt;
@@ -283,6 +296,11 @@ public record Payment(
       return this;
     }
 
+    public Builder authorizationExpiresAt(Optional<Instant> value) {
+      this.authorizationExpiresAt = value;
+      return this;
+    }
+
     public Builder createdBy(PrincipalId value) {
       this.createdBy = value;
       return this;
@@ -330,6 +348,7 @@ public record Payment(
           externalReference,
           nextResolutionAt,
           fenceState,
+          authorizationExpiresAt,
           createdBy,
           createdAt,
           updatedAt,

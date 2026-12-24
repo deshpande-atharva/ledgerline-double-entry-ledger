@@ -67,8 +67,8 @@ public class PaymentConsistencyQueries {
   /**
    * Ledger effects without a confirmed outcome: a payment never captured that records capture or
    * fee transactions, a payment transaction no captured payment records, a hold on a wallet payment
-   * that was never authorized, or a captured or authorized card payment with no successful
-   * processor answer for that operation.
+   * that was never authorized, a hold managed by payments that no payment owns, or a captured or
+   * authorized card payment with no successful processor answer for that operation.
    */
   public List<ConsistencyIssue> unconfirmedEffectIssues(LedgerId ledgerId, int limit) {
     return jdbc.sql(
@@ -92,13 +92,19 @@ public class PaymentConsistencyQueries {
                 + " FROM ledger.payment_intents p"
                 + " WHERE p.ledger_id = :ledgerId AND p.method = 'WALLET' AND p.hold_id IS NOT NULL"
                 + "   AND p.status NOT IN ('AUTHORIZED', 'CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED',"
-                + "     'CANCELED')"
+                + "     'CANCELED', 'EXPIRED')"
+                + " UNION ALL"
+                + " SELECT 'holdId', h.id, 'MANAGED_HOLD_WITHOUT_PAYMENT'"
+                + " FROM ledger.holds h"
+                + " WHERE h.ledger_id = :ledgerId AND h.managed_by IS NOT NULL"
+                + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_intents p WHERE p.hold_id = h.id)"
                 + " UNION ALL"
                 + " SELECT 'paymentId', p.id, 'AUTHORIZATION_NOT_CONFIRMED'"
                 + " FROM ledger.payment_intents p"
                 + " WHERE p.ledger_id = :ledgerId AND p.method = 'CARD'"
                 + "   AND p.status IN ('AUTHORIZED', 'CAPTURING', 'CAPTURE_UNKNOWN', 'CAPTURED',"
-                + "     'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELING', 'CANCEL_UNKNOWN', 'CANCELED')"
+                + "     'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELING', 'CANCEL_UNKNOWN', 'CANCELED',"
+                + "     'EXPIRED')"
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_attempts a"
                 + "     WHERE a.payment_id = p.id AND a.operation = 'AUTHORIZE'"
                 + "       AND a.outcome = 'SUCCEEDED')"
@@ -121,9 +127,10 @@ public class PaymentConsistencyQueries {
   }
 
   /**
-   * Wallet payments whose hold does not match them (accounts, amount, or a state that does not
-   * correspond to the payment's), or whose fee transaction does not move exactly the fee from the
-   * merchant payable to fee revenue.
+   * Wallet payments whose hold does not match them (accounts, amount, an owner other than payments,
+   * or a state other than the payment's: AUTHORIZED with AUTHORIZED, EXPIRED with EXPIRED, captured
+   * with CAPTURED for the captured amount, CANCELED with RELEASED), or whose fee transaction does
+   * not move exactly the fee from the merchant payable to fee revenue.
    */
   public List<ConsistencyIssue> walletIssues(LedgerId ledgerId, int limit) {
     return issues(
@@ -132,7 +139,9 @@ public class PaymentConsistencyQueries {
             + "   WHEN p.hold_id IS NOT NULL AND (h.source_account_id <> p.wallet_account_id"
             + "     OR h.destination_account_id <> m.payable_account_id"
             + "     OR h.authorized_amount_minor <> p.amount_minor OR h.currency <> p.currency"
-            + "     OR NOT ((p.status = 'AUTHORIZED' AND h.state IN ('AUTHORIZED', 'EXPIRED'))"
+            + "     OR h.managed_by IS DISTINCT FROM 'PAYMENTS'"
+            + "     OR NOT ((p.status = 'AUTHORIZED' AND h.state = 'AUTHORIZED')"
+            + "       OR (p.status = 'EXPIRED' AND h.state = 'EXPIRED')"
             + "       OR (p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED') AND h.state = 'CAPTURED'"
             + "         AND h.captured_amount_minor = p.captured_amount_minor)"
             + "       OR (p.status = 'CANCELED' AND h.state = 'RELEASED')))"

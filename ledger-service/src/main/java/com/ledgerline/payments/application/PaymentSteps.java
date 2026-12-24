@@ -201,6 +201,7 @@ public class PaymentSteps {
     }
     Payment payment = lock(id);
     PaymentRules.requireCapturable(payment, amountMinor);
+    PaymentRules.requireNotExpired(payment, now());
     if (payment.method() == PaymentMethod.WALLET) {
       return new Done(captureWallet(payment, amountMinor, principal));
     }
@@ -567,7 +568,11 @@ public class PaymentSteps {
       return new Done(declined);
     }
     Payment authorized =
-        payments.update(payment.withHold(hold.id()).withStatus(PaymentStatus.AUTHORIZED));
+        payments.update(
+            payment
+                .withHold(hold.id())
+                .withAuthorizationExpiresAt(hold.expiresAt())
+                .withStatus(PaymentStatus.AUTHORIZED));
     record(payment, authorized, "WALLET_HOLD_AUTHORIZED", null, principal);
     payments.checkConstraints();
     return new Done(authorized);
@@ -649,6 +654,7 @@ public class PaymentSteps {
                               .orElseThrow(() ->
                                   new IllegalStateException(
                                       "an authorization result carries its reference")))
+                      .withAuthorizationExpiresAt(cardAuthorizationExpiry(payment))
                       .withStatus(next)
                   : payment.withStatus(next);
           case DECLINED, FAILED -> payment.withStatus(next, PaymentRules.failureCode(result));
@@ -667,6 +673,44 @@ public class PaymentSteps {
       payments.checkConstraints();
     }
     return saved;
+  }
+
+  /**
+   * The card authorization's expiry: the processor's validity window counted from the first
+   * authorization request, which is no later than the processor's own start of the window, so the
+   * payment expires no later than the processor's authorization does.
+   */
+  private Instant cardAuthorizationExpiry(Payment payment) {
+    Instant firstRequest =
+        payments.attempts(payment.id()).stream()
+            .filter(a -> a.operation() == PaymentOperation.AUTHORIZE)
+            .map(Attempt::sentAt)
+            .min(Instant::compareTo)
+            .orElseThrow(
+                () -> new IllegalStateException("payment " + payment.id() + " was never sent"));
+    return firstRequest.plus(settings.cardAuthorizationValidity());
+  }
+
+  /**
+   * Expires the authorized payment whose authorization expired longest ago, if any, attributed to
+   * the system principal. A card payment has no ledger effect to undo; a wallet payment's hold
+   * expires in the same transaction, discarding its pending entries.
+   */
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public Optional<Payment> expireNext() {
+    Optional<Payment> due = payments.lockNextExpired(now());
+    if (due.isEmpty()) {
+      return Optional.empty();
+    }
+    Payment payment = due.get();
+    if (payment.method() == PaymentMethod.WALLET) {
+      ledger.expireWalletHold(payment.holdId().orElseThrow());
+    }
+    Payment expired =
+        payments.update(payment.withStatus(PaymentStatus.EXPIRED).withNextResolutionAt(null));
+    record(payment, expired, "AUTHORIZATION_EXPIRED", null, HoldService.SYSTEM_PRINCIPAL);
+    payments.checkConstraints();
+    return Optional.of(expired);
   }
 
   private Payment captureCard(Payment payment, long amountMinor, PrincipalId principal) {

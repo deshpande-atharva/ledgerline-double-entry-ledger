@@ -150,8 +150,9 @@ class PaymentController {
               + " amount, once; the remainder is released. The merchant's fee is computed at"
               + " capture. A payment with an operation in flight is rejected with 409"
               + " PAYMENT_OPERATION_IN_PROGRESS, one with an unknown outcome with 409"
-              + " PAYMENT_OUTCOME_UNKNOWN. 201 when the capture reached a definite outcome (the"
-              + " body's status says which), 202 when it is unknown.")
+              + " PAYMENT_OUTCOME_UNKNOWN, one at or after authorizationExpiresAt with 409"
+              + " PAYMENT_AUTHORIZATION_EXPIRED. 201 when the capture reached a definite outcome"
+              + " (the body's status says which), 202 when it is unknown.")
   @Parameter(
       name = IdempotentEndpoint.IDEMPOTENCY_KEY,
       in = ParameterIn.HEADER,

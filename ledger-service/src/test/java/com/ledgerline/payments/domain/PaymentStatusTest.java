@@ -41,7 +41,7 @@ class PaymentStatusTest {
       }
     }
 
-    assertThat(database).hasSize(31);
+    assertThat(database).hasSize(33);
     assertThat(java).isEqualTo(database);
   }
 

@@ -17,6 +17,8 @@ import java.time.Duration;
  * @param resolutionLease how long a resolver owns a payment it is resolving
  * @param idempotencyLockTimeout bound on waiting for a concurrent request holding the same key
  * @param walletHoldExpiry lifetime of the hold that authorizes a wallet payment
+ * @param cardAuthorizationValidity how long a processor keeps a card authorization capturable,
+ *     counted from the first request of the authorization
  */
 public record PaymentSettings(
     Duration connectTimeout,
@@ -27,7 +29,8 @@ public record PaymentSettings(
     Duration resolutionMaxDelay,
     Duration resolutionLease,
     Duration idempotencyLockTimeout,
-    Duration walletHoldExpiry) {
+    Duration walletHoldExpiry,
+    Duration cardAuthorizationValidity) {
 
   public PaymentSettings {
     for (Duration d :
@@ -40,7 +43,8 @@ public record PaymentSettings(
           resolutionMaxDelay,
           resolutionLease,
           idempotencyLockTimeout,
-          walletHoldExpiry
+          walletHoldExpiry,
+          cardAuthorizationValidity
         }) {
       if (d == null || d.isNegative() || d.isZero()) {
         throw new IllegalArgumentException("payment timings must be positive");

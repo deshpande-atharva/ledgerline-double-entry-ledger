@@ -8,6 +8,7 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,7 +31,8 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>Admin API: {@code GET|PUT /admin/settings}, {@code POST /admin/faults}, {@code POST
  * /admin/refuse}, {@code POST /admin/reset}, {@code GET /admin/stats}, {@code GET
  * /admin/keys/{idempotencyKey}}, {@code GET|PUT /admin/callbacks}, {@code POST
- * /admin/callbacks/script} and {@code POST /admin/callbacks/release}.
+ * /admin/callbacks/script}, {@code POST /admin/callbacks/release} and {@code GET|PUT
+ * /admin/authorization-validity} (body {@code {"millis": n}}).
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
@@ -168,6 +170,14 @@ public class SimulatorHttpServer implements SmartLifecycle {
       case "PUT /admin/settings" -> {
         engine.configure(json.readValue(body, SimulatorSettings.class));
         return json.writeValueAsString(engine.settings());
+      }
+      case "GET /admin/authorization-validity" -> {
+        return "{\"millis\":" + engine.authorizationValidity().toMillis() + "}";
+      }
+      case "PUT /admin/authorization-validity" -> {
+        engine.authorizationValidity(
+            Duration.ofMillis(json.readTree(body).path("millis").asLong(0)));
+        return "{\"millis\":" + engine.authorizationValidity().toMillis() + "}";
       }
       case "POST /admin/faults" -> {
         JsonNode fault = json.readTree(body);

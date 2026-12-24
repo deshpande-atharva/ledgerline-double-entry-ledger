@@ -204,7 +204,10 @@ class PaymentVerificationIT extends PaymentsApiTest {
     assertThat(payment(payment).path("status").asString()).isEqualTo("AUTHORIZED");
 
     tamper(
-        List.of("holds holds_lifecycle", "holds holds_consistent_with_transactions"),
+        List.of(
+            "holds holds_lifecycle",
+            "holds holds_consistent_with_transactions",
+            "holds holds_managed_consistent_with_payment"),
         "UPDATE ledger.holds SET authorized_amount_minor = authorized_amount_minor + 1"
             + " WHERE id = (SELECT hold_id FROM ledger.payment_intents WHERE id = ?)",
         payment);

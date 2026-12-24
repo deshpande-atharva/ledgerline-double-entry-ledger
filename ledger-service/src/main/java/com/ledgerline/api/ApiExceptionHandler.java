@@ -53,6 +53,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           LedgerErrorCode.PERIOD_NOT_ENDED,
           LedgerErrorCode.HOLD_NOT_AUTHORIZED,
           LedgerErrorCode.HOLD_EXPIRED,
+          LedgerErrorCode.HOLD_MANAGED_BY_PAYMENT,
           LedgerErrorCode.TRANSACTION_ALREADY_REVERSED,
           LedgerErrorCode.NO_BALANCE_DRIFT);
 
@@ -74,6 +75,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           PaymentErrorCode.PAYMENT_OPERATION_IN_PROGRESS,
           PaymentErrorCode.PAYMENT_OUTCOME_UNKNOWN,
           PaymentErrorCode.PAYMENT_NOT_AUTHORIZED,
+          PaymentErrorCode.PAYMENT_AUTHORIZATION_EXPIRED,
           PaymentErrorCode.PAYMENT_NOT_REFUNDABLE);
 
   @ExceptionHandler(PaymentException.class)

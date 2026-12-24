@@ -167,7 +167,7 @@ public class PaymentLedger {
   /** Authorizes the hold of a wallet payment: wallet to merchant payable, pending. */
   @Transactional(propagation = Propagation.MANDATORY)
   public Hold authorizeWalletHold(PrincipalId principal, AuthorizeHoldCommand command) {
-    return holdService.authorize(principal, command);
+    return holdService.authorizeManaged(principal, command);
   }
 
   /**
@@ -201,7 +201,7 @@ public class PaymentLedger {
     Set<AccountId> ids =
         new TreeSet<>(List.of(locked.sourceAccountId(), locked.destinationAccountId(), feeRevenue));
     balances.lockForUpdate(ids);
-    Hold captured = holdService.capture(principal, holdId, amount);
+    Hold captured = holdService.captureManaged(principal, holdId, amount);
     if (fee.amountMinor() == 0) {
       return new WalletCapture(captured, Optional.empty());
     }
@@ -227,7 +227,16 @@ public class PaymentLedger {
   /** Releases the hold of a canceled wallet payment. */
   @Transactional(propagation = Propagation.MANDATORY)
   public Hold releaseWalletHold(PrincipalId principal, HoldId holdId) {
-    return holdService.release(principal, holdId);
+    return holdService.releaseManaged(principal, holdId);
+  }
+
+  /**
+   * Expires the hold of a wallet payment whose authorization expired: its pending entries are
+   * discarded, which needs no open period.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Hold expireWalletHold(HoldId holdId) {
+    return holdService.expireManaged(holdId);
   }
 
   private Instant now() {
