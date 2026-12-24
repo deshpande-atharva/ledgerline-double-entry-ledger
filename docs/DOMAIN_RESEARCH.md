@@ -388,6 +388,31 @@ Both payments were run against the local environment with the processor simulato
 payable ended at 154.76 (96.80 from the card payment plus 57.96) and the verifier and a balance
 rebuild found nothing.
 
+### Processor callbacks
+
+Processors notify outcomes asynchronously as well as answering requests: a webhook-style
+callback that names the operation, the idempotency key the request carried and how it ended.
+Callbacks are a convenience for the processor's client, not an authority over it. They can arrive
+before the synchronous answer, after a timeout, twice, or out of order (the callback of an
+authorization after that of its capture), and in rare cases they disagree with an answer already
+received.
+
+Ledgerline treats a callback as one more piece of evidence about an operation, of the same kind
+as an inquiry's answer, and applies it with the same rules:
+
+- it settles an operation only while that operation is still awaiting its outcome (in flight or
+  unknown) under the callback's key;
+- otherwise it is checked against the recorded outcome: agreement changes nothing; disagreement
+  about whether the operation took effect is set aside for an operator, because either side could
+  be wrong and acting on it could move money twice or move a payment backwards;
+- repeated deliveries of one event are recognized by the processor's event id and have no effect;
+- a callback is stored durably before it is acknowledged, because a processor that receives a 2xx
+  stops retrying.
+
+The callback is authenticated by an HMAC over its timestamp and body under a secret shared with
+the processor, with a short acceptance window around the timestamp so that a recorded delivery
+cannot be replayed later.
+
 ## Value date and booking order
 
 - **Booking (posting) time** is when the ledger records the transaction. It defines the order of

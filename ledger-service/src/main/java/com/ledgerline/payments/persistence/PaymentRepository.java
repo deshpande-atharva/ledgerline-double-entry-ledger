@@ -190,6 +190,27 @@ public class PaymentRepository {
         .optional();
   }
 
+  /**
+   * The first request of {@code operation} sent under {@code key} to a processor with code {@code
+   * processorCode}; keys embed the payment id, so at most one payment matches.
+   */
+  public Optional<Attempt> findSent(String processorCode, String key, PaymentOperation operation) {
+    return jdbc.sql(
+            "SELECT "
+                + ATTEMPT_COLUMNS
+                + " FROM ledger.payment_attempts WHERE id = (SELECT a.id"
+                + "   FROM ledger.payment_attempts a"
+                + "   JOIN ledger.processors p ON p.id = a.processor_id"
+                + "   WHERE a.processor_idempotency_key = :key AND a.operation = :operation"
+                + "   AND a.request_kind = 'SEND' AND p.code = :code"
+                + "   ORDER BY a.attempt_no LIMIT 1)")
+        .param("key", key)
+        .param("operation", operation.name())
+        .param("code", processorCode)
+        .query(PaymentRepository::mapAttempt)
+        .optional();
+  }
+
   public List<Attempt> attempts(PaymentId paymentId) {
     return jdbc.sql(
             "SELECT "

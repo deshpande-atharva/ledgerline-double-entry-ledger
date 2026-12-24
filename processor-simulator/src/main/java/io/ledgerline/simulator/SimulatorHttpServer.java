@@ -28,13 +28,15 @@ import tools.jackson.databind.node.ObjectNode;
  * /operations/{idempotencyKey}}.
  *
  * <p>Admin API: {@code GET|PUT /admin/settings}, {@code POST /admin/faults}, {@code POST
- * /admin/refuse}, {@code POST /admin/reset}, {@code GET /admin/stats} and {@code GET
- * /admin/keys/{idempotencyKey}}.
+ * /admin/refuse}, {@code POST /admin/reset}, {@code GET /admin/stats}, {@code GET
+ * /admin/keys/{idempotencyKey}}, {@code GET|PUT /admin/callbacks}, {@code POST
+ * /admin/callbacks/script} and {@code POST /admin/callbacks/release}.
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
 
   private final ProcessorEngine engine;
+  private final CallbackSender callbacks;
   private final JsonMapper json;
   private final SimulatorProperties properties;
   private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -43,8 +45,13 @@ public class SimulatorHttpServer implements SmartLifecycle {
   private int apiPort;
   private volatile boolean running;
 
-  SimulatorHttpServer(ProcessorEngine engine, JsonMapper json, SimulatorProperties properties) {
+  SimulatorHttpServer(
+      ProcessorEngine engine,
+      CallbackSender callbacks,
+      JsonMapper json,
+      SimulatorProperties properties) {
     this.engine = engine;
+    this.callbacks = callbacks;
     this.json = json;
     this.properties = properties;
   }
@@ -170,6 +177,23 @@ public class SimulatorHttpServer implements SmartLifecycle {
             fault.path("count").asInt(1));
         return "{}";
       }
+      case "GET /admin/callbacks" -> {
+        return json.writeValueAsString(callbacks.settings());
+      }
+      case "PUT /admin/callbacks" -> {
+        callbacks.configure(json.readValue(body, CallbackSender.Settings.class));
+        return json.writeValueAsString(callbacks.settings());
+      }
+      case "POST /admin/callbacks/script" -> {
+        JsonNode script = json.readTree(body);
+        callbacks.script(
+            CallbackMode.valueOf(script.path("mode").asString("")), script.path("count").asInt(1));
+        return "{}";
+      }
+      case "POST /admin/callbacks/release" -> {
+        callbacks.releaseHeld();
+        return "{}";
+      }
       case "POST /admin/refuse" -> {
         refuseConnections(json.readTree(body).path("refusing").asBoolean(false));
         return "{\"refusing\":" + refusingConnections() + "}";
@@ -193,6 +217,11 @@ public class SimulatorHttpServer implements SmartLifecycle {
         stats.put("fences", engine.fences());
         stats.put("voidedByFence", engine.voidedByFence());
         stats.put("rejectedAsFenced", engine.rejectedAsFenced());
+        ObjectNode sentCallbacks = stats.putObject("callbacks");
+        sentCallbacks.put("sent", callbacks.sent());
+        sentCallbacks.put("delivered", callbacks.delivered());
+        sentCallbacks.put("held", callbacks.heldCount());
+        sentCallbacks.put("inFlight", callbacks.inFlight());
         return json.writeValueAsString(stats);
       }
       default -> {

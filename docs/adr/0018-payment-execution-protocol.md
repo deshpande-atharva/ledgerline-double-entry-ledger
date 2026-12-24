@@ -141,8 +141,9 @@ a failed authorization is fenced ([ADR-0021](0021-authorization-fencing.md)).
 
 ## Revisit triggers
 
-- Processors that push outcomes asynchronously (callbacks, planned next) add a second source of
-  Transaction B; the same attempt-completion rule applies.
+- Processors push outcomes asynchronously by signed callback
+  ([ADR-0022](0022-processor-callback-inbox.md)); a callback is applied through the same
+  transition logic as an inquiry and never overrides a definite outcome.
 - If real processors rate-limit inquiries per account rather than per request, the per-payment
   backoff needs a per-processor budget on top.
 - Multiple captures per authorization would need per-capture keys and attempts.

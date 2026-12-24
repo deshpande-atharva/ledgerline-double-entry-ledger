@@ -89,6 +89,10 @@ ledgerline:
       retry-delay: 10s
       max-delay: 5m
       lease: 30s
+    callbacks:
+      allowed-skew: 5m
+      retry-delay: 30s
+      unmatched-window: 1h
     jobs:
       enabled: true
       initial-delay: PT20S

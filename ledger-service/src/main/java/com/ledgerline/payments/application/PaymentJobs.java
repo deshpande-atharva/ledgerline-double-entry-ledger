@@ -13,9 +13,10 @@ import org.springframework.stereotype.Component;
 
 /**
  * Background work on payments, run by {@link PaymentScheduling} when enabled and called directly by
- * tests: crash recovery of interrupted attempts, resolution of unknown outcomes and automatic
- * captures left unstarted. Each step is safe to run concurrently with itself, on several instances,
- * and with client requests: payments are taken under row locks with SKIP LOCKED or a lease.
+ * tests: crash recovery of interrupted attempts, resolution of unknown outcomes, retries of stored
+ * processor callbacks and automatic captures left unstarted. Each step is safe to run concurrently
+ * with itself, on several instances, and with client requests: payments are taken under row locks
+ * with SKIP LOCKED or a lease.
  */
 @Component
 public class PaymentJobs {
@@ -25,6 +26,7 @@ public class PaymentJobs {
   private final PaymentSteps steps;
   private final RefundSteps refundSteps;
   private final PaymentService service;
+  private final CallbackService callbacks;
   private final PaymentRepository payments;
   private final PaymentSettings settings;
   private final Clock clock;
@@ -34,6 +36,7 @@ public class PaymentJobs {
       PaymentSteps steps,
       RefundSteps refundSteps,
       PaymentService service,
+      CallbackService callbacks,
       PaymentRepository payments,
       PaymentSettings settings,
       Clock clock,
@@ -44,6 +47,7 @@ public class PaymentJobs {
     this.steps = steps;
     this.refundSteps = refundSteps;
     this.service = service;
+    this.callbacks = callbacks;
     this.payments = payments;
     this.settings = settings;
     this.clock = clock;
@@ -84,6 +88,14 @@ public class PaymentJobs {
       }
     }
     return resolved;
+  }
+
+  /**
+   * Processes again stored processor callbacks whose processing failed, and unmatched ones still
+   * within their retry window.
+   */
+  public int retryCallbacks() {
+    return callbacks.retryDue(batchSize);
   }
 
   /** Starts the captures of AUTOMATIC payments left authorized by an interrupted request. */

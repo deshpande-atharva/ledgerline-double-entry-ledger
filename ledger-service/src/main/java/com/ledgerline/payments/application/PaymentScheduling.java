@@ -28,6 +28,7 @@ class PaymentScheduling {
     try {
       jobs.recoverInterrupted();
       jobs.resolveDue();
+      jobs.retryCallbacks();
       jobs.captureLeftAuthorized();
     } catch (RuntimeException e) {
       log.error("Payment jobs did not complete; the next run retries", e);

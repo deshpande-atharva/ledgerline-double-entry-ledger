@@ -567,7 +567,9 @@ all due holds of a batch first, then all their balance rows in one ascending loc
 An FX conversion takes the idempotency key, the period, then its four balance rows (both
 accounts and both FX position accounts) in one ascending lock, like any posting. A payment step
 takes its key, then the payment row, and only then the ledger locks of the posting or hold
-operation it performs; no payment lock is held during a processor call. A balance rebuild repair
+operation it performs; no payment lock is held during a processor call. A processor callback
+inserts its inbox row first, then locks the payment row, then takes the ledger locks of what it
+applies. A balance rebuild repair
 locks only balance rows, in ascending order.
 
 ## FX conversion
@@ -620,6 +622,8 @@ flowchart LR
 | `payment_attempts` | One row per processor request: operation, `SEND` or `INQUIRY`, processor idempotency key, attempt number, outcome, HTTP status, error class, latency. Append-only except completing a pending attempt once. |
 | `payment_events` | Append-only timeline (sequence per payment, from and to status, cause, attempt, principal). Designed to be published through the outbox later. |
 | `payment_idempotency_keys` | Client idempotency keys bound to a payment operation ([ADR-0019](adr/0019-payment-idempotency.md)). |
+| `payment_refunds` | Refunds of a payment: amount, reason, status, refund transaction once succeeded. |
+| `processor_callbacks` | Durable inbox of signed processor callbacks: raw body, event id, processing status, the request, payment and processor it matched, retry time ([ADR-0022](adr/0022-processor-callback-inbox.md)). |
 | `balance_rebuilds` | Append-only audit of balance rebuild runs. |
 
 Database enforcement: check constraints tie each method and status to the columns it requires
@@ -640,7 +644,11 @@ every `PAYMENT_CAPTURE`, `PAYMENT_FEE` and `REFUND` transaction is recorded by a
 locks the payment row first so that concurrent refunds are checked one after the other, requires
 the refunds that have not failed to stay within the captured amount (`LL111`), the payment status
 to match the refunded total, and every `SUCCEEDED` refund to have its posted `REFUND` transaction
-moving exactly its amount (`LL110`).
+moving exactly its amount (`LL110`). Processor callbacks have one effective row per processor
+code and event id (a partial unique index; repeated deliveries are kept as `DUPLICATE`), are
+received `PENDING` or `DUPLICATE`, keep their delivery immutable and their match write-once,
+settle once (an `UNMATCHED` callback may still be matched later), stay frozen once settled, and
+are never deleted or truncated (`LL112`).
 
 ### Payment state machine
 
@@ -733,6 +741,46 @@ circuit is open. Routing picks the highest-priority enabled processor of the led
 whose operation circuit is not open; with none, the payment is recorded `FAILED` (`NO_PROCESSOR_AVAILABLE`) and the request
 answered 503. Fees are `round_half_even(amount x fee_bps / 10000) + fee_fixed`, capped at the
 captured amount, computed in the domain (`Fees`) and stored on the payment.
+
+### Processor callbacks
+
+Processors also report outcomes by signed callback
+([ADR-0022](adr/0022-processor-callback-inbox.md)). A verified delivery is stored in
+`processor_callbacks` and applied in the same transaction, which commits before the processor is
+answered:
+
+```mermaid
+sequenceDiagram
+    participant P as Processor
+    participant A as Callback endpoint
+    participant DB as PostgreSQL
+    P->>A: POST /v1/processor-callbacks/{code} (Processor-Timestamp, Processor-Signature)
+    A->>A: secret for code, HMAC check (constant time), timestamp within 5 minutes, strict JSON
+    alt refused
+        A-->>P: 401 or 400, nothing stored
+    else verified
+        A->>DB: insert inbox row PENDING (ON CONFLICT on processor and event id)
+        alt event already received
+            A->>DB: insert row DUPLICATE
+        else first delivery
+            A->>DB: savepoint: find request by key and operation, lock payment row
+            alt operation awaited under this key
+                A->>DB: complete pending attempts, same transition as an inquiry (posting if confirmed), APPLIED
+            else outcome already recorded
+                A->>DB: NO_OP if it agrees, CONFLICT if not (no change)
+            else no such request yet
+                A->>DB: UNMATCHED, retried within the window
+            end
+            Note over A,DB: on failure: roll back to savepoint, row stays PENDING with a retry time
+        end
+        DB-->>A: commit
+        A-->>P: 200 {callbackId, status}
+    end
+```
+
+`PaymentJobs.retryCallbacks` processes again rows still `PENDING` after a failure and `UNMATCHED`
+rows within their window (`FOR UPDATE SKIP LOCKED`). A callback that confirms an authorization of
+an AUTOMATIC payment starts its capture after commit.
 
 ### Balance rebuild
 
@@ -905,8 +953,12 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_payments_processor_calls_seconds` | timer | `processor` (processor code), `operation`, `kind` (send or inquiry), `outcome` |
 | `ledger_payments_unknown` | gauge | none (payments in an unknown state) |
 | `ledger_payments_unknown_oldest_age_seconds` | gauge | none |
-| `ledger_payments_resolutions_total` | counter | `result` (`RESOLVED`, `WAITING`, `RESENT`, `FAILED_NO_RECORD`, `INCONCLUSIVE`, `DEFERRED`, `FENCED`, `FENCE_RETRY`, `FENCE_REJECTED`) |
+| `ledger_payments_resolutions_total` | counter | `result` (`RESOLVED`, `WAITING`, `RESENT`, `FAILED_NO_RECORD`, `INCONCLUSIVE`, `DEFERRED`, `FENCED`, `FENCE_RETRY`, `FENCE_REJECTED`, `CALLBACK`) |
 | `ledger_payments_recovered_total` | counter | none (interrupted requests moved to unknown) |
+| `ledger_payments_refunds_total` | counter | `method`, `status` (refund status reached) |
+| `ledger_payments_refunds_unknown` | gauge | none (refunds of unknown outcome) |
+| `ledger_payments_callbacks_total` | counter | `processor` (codes with a configured secret), `status` (`APPLIED`, `NO_OP`, `CONFLICT`, `UNMATCHED`, `DUPLICATE`, `PENDING`) |
+| `ledger_payments_callbacks_rejected_total` | counter | `reason` (`BAD_SIGNATURE`, `STALE_TIMESTAMP`, `MALFORMED`, `TOO_LARGE`) |
 | `resilience4j_circuitbreaker_*` | gauges and counters | `name` (processor id for operations, `<processor id>:inquiry` for status inquiries), `state` or `kind` |
 | `ledger_balance_repairs_total` | counter | none |
 | `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE), `mapped` (`true` if translated to a ledger error, `false` if returned unchanged) |
@@ -920,8 +972,8 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Payments** (P4B): refunds, processor callbacks and authorization expiry. The payment
-  orchestration core is built (see [Payments](#payments)).
+- **Payments** (P4B): authorization expiry. The payment orchestration core, refunds and
+  processor callbacks are built (see [Payments](#payments)).
 - **Event backbone** (P5): events written to an outbox in the same transaction as the state change,
   published to a broker with Avro schemas in a schema registry, consumed through an inbox;
   merchant webhooks, dead-letter handling, replay and projection rebuild.

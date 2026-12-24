@@ -1,9 +1,13 @@
 package com.ledgerline.payments.application;
 
 import java.time.Duration;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 @Configuration(proxyBeanMethods = false)
 class PaymentConfiguration {
@@ -29,5 +33,19 @@ class PaymentConfiguration {
         resolutionLease,
         lockTimeout,
         walletHoldExpiry);
+  }
+
+  @Bean
+  CallbackSettings callbackSettings(
+      Environment environment,
+      @Value("${ledgerline.payments.callbacks.allowed-skew:5m}") Duration allowedSkew,
+      @Value("${ledgerline.payments.callbacks.retry-delay:30s}") Duration retryDelay,
+      @Value("${ledgerline.payments.callbacks.unmatched-window:1h}") Duration unmatchedWindow) {
+    Map<String, String> secrets =
+        Binder.get(environment)
+            .bind(
+                "ledgerline.payments.callbacks.secrets", Bindable.mapOf(String.class, String.class))
+            .orElse(Map.of());
+    return new CallbackSettings(secrets, allowedSkew, retryDelay, unmatchedWindow);
   }
 }

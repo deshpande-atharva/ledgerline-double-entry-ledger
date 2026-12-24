@@ -2234,6 +2234,95 @@ paths:
       summary: Close an accounting period
       tags:
       - Accounting periods
+  /v1/processor-callbacks/{processorCode}:
+    post:
+      description: "Called by a processor, not by API clients: no API key. The body\
+        \ must be signed: Processor-Signature is the hex HMAC-SHA256 of Processor-Timestamp\
+        \ + \".\" + body under the processor's shared secret, and the timestamp (epoch\
+        \ seconds) must be within 5 minutes of the server's time. A verified callback\
+        \ is stored before it is answered; a repeated delivery of an event is answered\
+        \ 200 and stored as DUPLICATE without effect. The answer's status says how\
+        \ it was processed: APPLIED, NO_OP, CONFLICT (kept for review, no effect),\
+        \ UNMATCHED (retried for a while) or PENDING (processing failed and is retried)."
+      operationId: receive
+      parameters:
+      - in: path
+        name: processorCode
+        required: true
+        schema:
+          type: string
+      - description: Epoch seconds at signing
+        in: header
+        name: Processor-Timestamp
+        required: true
+        schema:
+          type: string
+      - description: Hex HMAC-SHA256 of timestamp + "." + body
+        in: header
+        name: Processor-Signature
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallbackReceiptResponse"
+          description: Stored; the status says how it was processed
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing or invalid signature, timestamp outside 5 minutes,\
+            \ or unknown processor"
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Body larger than 16 KiB
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      security: []
+      summary: Receive a processor callback
+      tags:
+      - Processor callbacks
   /v1/processors/{processorId}:
     get:
       description: Requires scope ledger:read.
@@ -2798,6 +2887,14 @@ components:
           - "null"
           format: int64
           description: Balance version; present for current balances
+    CallbackReceiptResponse:
+      type: object
+      properties:
+        callbackId:
+          type: string
+          format: uuid
+        status:
+          type: string
     CaptureHoldRequest:
       type: object
       properties:

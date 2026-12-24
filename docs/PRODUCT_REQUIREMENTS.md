@@ -60,8 +60,8 @@ Each becomes implemented in its phase; none is built yet unless its status says 
 | FR-23 | Processor routing by priority with a circuit breaker per processor; a payment whose processor is set never changes processor. | P4 | Implemented |
 | FR-24 | Fees computed at capture from the merchant's schedule and posted with the capture. | P4 | Implemented |
 | FR-25 | Rebuild of materialized balances from the journal: verify by default, repair only on explicit request, audited. | P4 | Implemented |
-| FR-26 | Refunds of captured payments, full or partial. | P4B | Planned |
-| FR-27 | Processor callbacks (asynchronous outcome notifications), authenticated and idempotent. | P4B | Planned |
+| FR-26 | Refunds of captured payments, full or partial. | P4B | Implemented |
+| FR-27 | Processor callbacks (asynchronous outcome notifications), authenticated and idempotent. | P4B | Implemented |
 | FR-28 | Expiry of uncaptured authorizations. | P4B | Planned |
 | FR-29 | Event backbone: transactional outbox and inbox, Avro schemas in a schema registry, a real broker, dead-letter handling, replay and projection rebuild. Refines FR-09 and FR-10. | P5 | Planned |
 | FR-30 | Signed merchant webhooks as the first event consumer, with retries and replay. | P5 | Planned |

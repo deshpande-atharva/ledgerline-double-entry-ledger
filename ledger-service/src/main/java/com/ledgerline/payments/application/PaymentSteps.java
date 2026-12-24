@@ -14,6 +14,7 @@ import com.ledgerline.payments.domain.Attempt;
 import com.ledgerline.payments.domain.AttemptId;
 import com.ledgerline.payments.domain.AttemptKind;
 import com.ledgerline.payments.domain.AttemptOutcome;
+import com.ledgerline.payments.domain.CallbackRules;
 import com.ledgerline.payments.domain.Fees;
 import com.ledgerline.payments.domain.FenceState;
 import com.ledgerline.payments.domain.Merchant;
@@ -26,6 +27,7 @@ import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentRules;
 import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.Processor;
+import com.ledgerline.payments.domain.ProcessorCallback;
 import com.ledgerline.payments.domain.ProcessorResult;
 import com.ledgerline.payments.domain.Refund;
 import com.ledgerline.payments.domain.RefundStatus;
@@ -43,6 +45,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -51,6 +54,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -81,6 +85,9 @@ public class PaymentSteps {
 
   /** The operation finished inside the transaction (wallet payments, no processor available). */
   public record Done(Payment payment) implements Start {}
+
+  /** What a callback did to its payment, and the payment afterwards. */
+  public record Evidence(CallbackRules.Verdict verdict, Payment payment) {}
 
   static final String NO_PROCESSOR_AVAILABLE = "NO_PROCESSOR_AVAILABLE";
   static final String PROCESSOR_NO_RECORD = "PROCESSOR_NO_RECORD";
@@ -272,6 +279,51 @@ public class PaymentSteps {
     }
     metrics.resolution(state == FenceState.DONE ? "FENCED" : "FENCE_REJECTED");
     return saved;
+  }
+
+  /**
+   * Applies a processor callback about the request {@code sent}, inside the caller's transaction,
+   * which has already stored the callback; the payment row is locked here, after the inbox row, per
+   * the lock order. The callback resolves the operation only while that operation is in flight or
+   * unknown under the callback's key, through the same transition logic as a processor answer or
+   * inquiry; pending requests about it are completed with the callback's outcome, so their late
+   * answers are ignored. Otherwise the callback is compared with the definite outcome on record and
+   * changes nothing, so a payment never moves backwards on a late or contradicting callback.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Evidence applyEvidence(Attempt sent, ProcessorCallback callback, PrincipalId principal) {
+    Payment payment = lock(sent.paymentId());
+    List<Attempt> attempts = payments.attempts(payment.id());
+    PaymentOperation operation = sent.operation();
+    boolean awaiting =
+        (payment.status().inFlight() || payment.status().unknown())
+            && PaymentOperation.pendingIn(payment.status()).filter(operation::equals).isPresent()
+            && lastSent(attempts, operation).processorKey().equals(sent.processorKey());
+    Optional<AttemptOutcome> recorded =
+        attempts.stream()
+            .filter(a -> a.operation() == operation && a.processorKey().equals(sent.processorKey()))
+            .filter(a -> a.outcome().recordedByProcessor())
+            .reduce((first, second) -> second)
+            .map(Attempt::outcome);
+    CallbackRules.Verdict verdict =
+        CallbackRules.verdict(
+            awaiting,
+            recorded,
+            callback,
+            sent.amountMinor().map(OptionalLong::of).orElse(OptionalLong.empty()));
+    if (verdict != CallbackRules.Verdict.APPLY) {
+      return new Evidence(verdict, payment);
+    }
+    Instant now = now();
+    for (Attempt pending : attempts) {
+      if (pending.outcome() == AttemptOutcome.PENDING && pending.refundId().isEmpty()) {
+        payments.completeAttempt(pending.id(), callback.asResult(), now);
+      }
+    }
+    Payment saved =
+        apply(payment, sent, callback.asResult(), principal, "CALLBACK_" + callback.outcome());
+    metrics.resolution("CALLBACK");
+    return new Evidence(verdict, saved);
   }
 
   /**

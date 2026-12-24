@@ -3,17 +3,24 @@ package io.ledgerline.simulator;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -48,10 +55,59 @@ class ProcessorSimulatorTest {
         ProcessorSimulatorApplication.startEmbedded(args.toArray(String[]::new));
     started.add(context);
     return new Simulator(
-        context.getBean(ProcessorEngine.class), context.getBean(SimulatorHttpServer.class));
+        context.getBean(ProcessorEngine.class),
+        context.getBean(SimulatorHttpServer.class),
+        context.getBean(CallbackSender.class));
   }
 
-  private record Simulator(ProcessorEngine engine, SimulatorHttpServer server) {}
+  private record Simulator(
+      ProcessorEngine engine, SimulatorHttpServer server, CallbackSender callbacks) {}
+
+  private record Delivery(String timestamp, String signature, JsonNode body, String raw) {}
+
+  /** A local receiver of callbacks that answers each delivery with {@code status}. */
+  private static final class Receiver implements AutoCloseable {
+    final BlockingQueue<Delivery> deliveries = new LinkedBlockingQueue<>();
+    final HttpServer server;
+    volatile int status = 200;
+
+    Receiver() throws IOException {
+      server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16);
+      server.createContext(
+          "/callbacks",
+          exchange -> {
+            try (exchange) {
+              String raw =
+                  new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+              deliveries.add(
+                  new Delivery(
+                      exchange.getRequestHeaders().getFirst("Processor-Timestamp"),
+                      exchange.getRequestHeaders().getFirst("Processor-Signature"),
+                      JSON.readTree(raw),
+                      raw));
+              exchange.sendResponseHeaders(status, -1);
+            }
+          });
+      server.start();
+    }
+
+    String url() {
+      return "http://127.0.0.1:" + server.getAddress().getPort() + "/callbacks";
+    }
+
+    Delivery next() throws InterruptedException {
+      Delivery d = deliveries.poll(5, TimeUnit.SECONDS);
+      assertThat(d).as("a callback delivery").isNotNull();
+      return d;
+    }
+
+    @Override
+    public void close() {
+      server.stop(0);
+    }
+  }
+
+  private static final String SECRET = "callback-secret-for-tests";
 
   private record Answer(int status, JsonNode body) {}
 
@@ -471,5 +527,107 @@ class ProcessorSimulatorTest {
         .isGreaterThanOrEqualTo(Duration.ofMillis(300));
     assertThat(answer.body().path("status").asString()).isEqualTo("AUTHORIZED");
     assertThat(sim.engine().applied(Operation.AUTHORIZE)).isEqualTo(1);
+  }
+
+  @Test
+  void processedOperationsAreReportedBySignedCallbacks() throws Exception {
+    Simulator sim = start();
+    try (Receiver receiver = new Receiver()) {
+      sim.callbacks().configure(new CallbackSender.Settings(true, receiver.url(), SECRET, 0));
+      String key = key();
+      String reference =
+          post(sim, "/authorizations", key, authorization(700, "tok"))
+              .body()
+              .path("reference")
+              .asString();
+      post(sim, "/captures", key(), capture(reference, 9_999));
+
+      Delivery one = receiver.next();
+      Delivery two = receiver.next();
+      boolean authorizeFirst = one.body().path("operation").asString().equals("AUTHORIZE");
+      Delivery authorized = authorizeFirst ? one : two;
+      Delivery rejected = authorizeFirst ? two : one;
+      assertThat(authorized.signature())
+          .isEqualTo(CallbackSender.sign(SECRET, authorized.timestamp(), authorized.raw()));
+      assertThat(Long.parseLong(authorized.timestamp()))
+          .isCloseTo(
+              java.time.Instant.now().getEpochSecond(), org.assertj.core.data.Offset.offset(5L));
+      assertThat(authorized.body().path("operation").asString()).isEqualTo("AUTHORIZE");
+      assertThat(authorized.body().path("idempotencyKey").asString()).isEqualTo(key);
+      assertThat(authorized.body().path("outcome").asString()).isEqualTo("SUCCEEDED");
+      assertThat(authorized.body().path("reference").asString()).isEqualTo(reference);
+      assertThat(authorized.body().path("amountMinor").asLong()).isEqualTo(700);
+      assertThat(authorized.body().path("eventId").asString()).startsWith("evt_");
+      assertThat(rejected.body().path("operation").asString()).isEqualTo("CAPTURE");
+      assertThat(rejected.body().path("outcome").asString()).isEqualTo("FAILED");
+    }
+  }
+
+  @Test
+  void callbacksAreSentEvenWhenTheAnswerIsLost() throws Exception {
+    Simulator sim = start();
+    try (Receiver receiver = new Receiver()) {
+      sim.callbacks().configure(new CallbackSender.Settings(true, receiver.url(), SECRET, 0));
+      sim.engine().script(Operation.AUTHORIZE, FaultMode.ERROR_AFTER, 1);
+
+      assertThat(post(sim, "/authorizations", key(), authorization(100, "tok")).status())
+          .isEqualTo(500);
+
+      assertThat(receiver.next().body().path("outcome").asString()).isEqualTo("SUCCEEDED");
+    }
+  }
+
+  @Test
+  void scriptedCallbackModesDuplicateHoldConflictAndSuppress() throws Exception {
+    Simulator sim = start();
+    try (Receiver receiver = new Receiver()) {
+      sim.callbacks().configure(new CallbackSender.Settings(true, receiver.url(), SECRET, 0));
+      admin(sim, "POST", "/admin/callbacks/script", "{\"mode\":\"HELD\",\"count\":1}");
+      sim.callbacks().script(CallbackMode.DUPLICATE, 1);
+      sim.callbacks().script(CallbackMode.CONFLICTING, 1);
+      sim.callbacks().script(CallbackMode.SUPPRESSED, 1);
+
+      String held = key();
+      post(sim, "/authorizations", held, authorization(100, "tok"));
+      String duplicated = key();
+      post(sim, "/authorizations", duplicated, authorization(100, "tok"));
+      Delivery first = receiver.next();
+      Delivery second = receiver.next();
+      assertThat(first.body().path("idempotencyKey").asString()).isEqualTo(duplicated);
+      assertThat(second.body().path("eventId").asString())
+          .isEqualTo(first.body().path("eventId").asString());
+
+      post(sim, "/authorizations", key(), authorization(100, "tok"));
+      assertThat(receiver.next().body().path("outcome").asString()).isEqualTo("FAILED");
+      post(sim, "/authorizations", key(), authorization(100, "tok"));
+
+      assertThat(sim.callbacks().heldCount()).isEqualTo(1);
+      admin(sim, "POST", "/admin/callbacks/release", "{}");
+      assertThat(receiver.next().body().path("idempotencyKey").asString()).isEqualTo(held);
+      assertThat(receiver.deliveries.poll(300, TimeUnit.MILLISECONDS)).isNull();
+      assertThat(
+              admin(sim, "GET", "/admin/stats", null)
+                  .body()
+                  .path("callbacks")
+                  .path("delivered")
+                  .asLong())
+          .isEqualTo(4);
+    }
+  }
+
+  @Test
+  void aFailedDeliveryIsRetried() throws Exception {
+    Simulator sim = start();
+    try (Receiver receiver = new Receiver()) {
+      receiver.status = 503;
+      sim.callbacks().configure(new CallbackSender.Settings(true, receiver.url(), SECRET, 0));
+      post(sim, "/authorizations", key(), authorization(100, "tok"));
+
+      String eventId = receiver.next().body().path("eventId").asString();
+      receiver.status = 200;
+
+      assertThat(receiver.next().body().path("eventId").asString()).isEqualTo(eventId);
+      assertThat(sim.callbacks().sent()).isEqualTo(2);
+    }
   }
 }

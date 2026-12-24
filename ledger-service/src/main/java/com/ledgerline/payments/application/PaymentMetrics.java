@@ -1,5 +1,6 @@
 package com.ledgerline.payments.application;
 
+import com.ledgerline.payments.domain.CallbackStatus;
 import com.ledgerline.payments.domain.PaymentMethod;
 import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentStatus;
@@ -81,6 +82,25 @@ public class PaymentMetrics {
     Counter.builder("ledger.payments.resolutions")
         .description("Attempts to resolve unknown payment outcomes, by result")
         .tag("result", result)
+        .register(registry)
+        .increment();
+  }
+
+  /** A received callback's processing result; processor codes are those with a secret. */
+  void callback(String processorCode, CallbackStatus status) {
+    Counter.builder("ledger.payments.callbacks")
+        .description("Signed processor callbacks received, by processor and processing result")
+        .tag("processor", processorCode)
+        .tag("status", status.name())
+        .register(registry)
+        .increment();
+  }
+
+  /** A callback refused before it was stored, by reason. */
+  public void callbackRejected(String reason) {
+    Counter.builder("ledger.payments.callbacks.rejected")
+        .description("Processor callbacks refused before storage, by reason")
+        .tag("reason", reason)
         .register(registry)
         .increment();
   }

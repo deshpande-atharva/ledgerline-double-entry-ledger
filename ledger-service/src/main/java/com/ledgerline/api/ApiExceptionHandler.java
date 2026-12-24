@@ -83,6 +83,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           case MERCHANT_NOT_FOUND, PROCESSOR_NOT_FOUND, PAYMENT_NOT_FOUND, REFUND_NOT_FOUND ->
               HttpStatus.NOT_FOUND;
           case NO_PROCESSOR_AVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+          case CALLBACK_MALFORMED -> HttpStatus.BAD_REQUEST;
           default ->
               PAYMENT_CONFLICTS.contains(e.code())
                   ? HttpStatus.CONFLICT

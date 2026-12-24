@@ -7,6 +7,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Processor callbacks (migration V19): `POST /v1/processor-callbacks/{processorCode}`, signed with
+  HMAC-SHA256 over timestamp and body under a per-processor secret from configuration, with a
+  5-minute replay window; verified deliveries are stored in a durable inbox before they are
+  acknowledged, deduplicated by event id, applied through the same outcome logic as an inquiry,
+  never overriding a definite outcome (contradictions are kept as `CONFLICT`), and retried when
+  processing fails or the named request is not found yet (ADR-0022). The simulator sends signed
+  callbacks with scriptable duplicate, held (out-of-order), delayed, conflicting and suppressed
+  delivery.
 - Refunds (migration V18): several partial refunds per captured payment, card refunds through the
   payment's processor under the two-transaction protocol and wallet refunds credited at once;
   refunds in progress or of unknown outcome reserve their amount, a database check keeps the

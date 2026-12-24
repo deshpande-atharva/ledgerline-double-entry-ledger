@@ -32,6 +32,9 @@ import tools.jackson.databind.node.ObjectNode;
  * then (when scenario selection is enabled) a fault named by the card token, then the configured
  * failure rates. A repeated key is answered from the recorded result without processing again,
  * unless duplicate protection is off; scripted faults still apply to repeats.
+ *
+ * <p>Every processed request, whatever the fault mode does to its answer, is reported through a
+ * signed callback when callbacks are configured.
  */
 @Component
 public class ProcessorEngine {
@@ -57,6 +60,7 @@ public class ProcessorEngine {
 
   private final JsonMapper json;
   private final SimulatorProperties properties;
+  private final CallbackSender callbacks;
   private final Map<String, Object> keyLocks = new ConcurrentHashMap<>();
   private final Map<String, Recorded> recorded = new ConcurrentHashMap<>();
   private final Map<String, Authorization> authorizations = new ConcurrentHashMap<>();
@@ -76,9 +80,10 @@ public class ProcessorEngine {
   private Random random;
   private long generation;
 
-  ProcessorEngine(JsonMapper json, SimulatorProperties properties) {
+  ProcessorEngine(JsonMapper json, SimulatorProperties properties, CallbackSender callbacks) {
     this.json = json;
     this.properties = properties;
+    this.callbacks = callbacks;
     reset();
   }
 
@@ -103,6 +108,7 @@ public class ProcessorEngine {
     settings = SimulatorSettings.DEFAULT;
     random = new Random(properties.seed());
     generation++;
+    callbacks.reset();
   }
 
   public SimulatorSettings settings() {
@@ -247,6 +253,7 @@ public class ProcessorEngine {
       recorded.put(
           idempotencyKey, new Recorded(operation, signature, result.status(), result.body()));
       processed.get(operation).incrementAndGet();
+      callbacks.processed(operation, idempotencyKey, result);
       return deliver(result, mode);
     }
   }

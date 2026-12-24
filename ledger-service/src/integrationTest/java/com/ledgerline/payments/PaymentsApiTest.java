@@ -28,6 +28,8 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
 
   protected static final Simulator SIM_A = Simulator.start(11);
   protected static final Simulator SIM_B = Simulator.start(22);
+  protected static final String SIM_A_CALLBACK_SECRET = "sim-a-callback-secret-for-tests";
+  protected static final String SIM_B_CALLBACK_SECRET = "sim-b-callback-secret-for-tests";
 
   @DynamicPropertySource
   static void paymentProperties(DynamicPropertyRegistry registry) {
@@ -45,6 +47,10 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
     registry.add("ledgerline.payments.inquiry-circuit-breaker.sliding-window-size", () -> "4");
     registry.add("ledgerline.payments.inquiry-circuit-breaker.wait-in-open", () -> "2s");
     registry.add("ledgerline.payments.inquiry-circuit-breaker.half-open-calls", () -> "1");
+    registry.add("ledgerline.payments.callbacks.secrets[SIM-A]", () -> SIM_A_CALLBACK_SECRET);
+    registry.add("ledgerline.payments.callbacks.secrets[SIM-B]", () -> SIM_B_CALLBACK_SECRET);
+    registry.add("ledgerline.payments.callbacks.retry-delay", () -> "200ms");
+    registry.add("ledgerline.payments.callbacks.unmatched-window", () -> "1s");
   }
 
   @Autowired protected PaymentJobs jobs;

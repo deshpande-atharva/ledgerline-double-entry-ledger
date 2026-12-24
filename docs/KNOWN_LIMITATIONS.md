@@ -5,7 +5,11 @@
 - Processors are simulated; there is no integration with a real processor or card network. Card
   tokens are simulated strings (`tok_...`); a check constraint rejects anything that looks like a
   card number.
-- Processor callbacks and expiry of uncaptured card authorizations are not built yet.
+- Expiry of uncaptured card authorizations is not built yet.
+- Processor callback secrets are read from configuration or the environment; one active secret per
+  processor (no rotation overlap), and no secret store yet. The callback inbox keeps every
+  delivery without a retention policy. Conflicting callbacks and callbacks still unmatched after
+  their retry window are kept for review; there is no review workflow yet.
   A wallet payment's hold expires after the configured lifetime (default 7 days); the payment then
   stays `AUTHORIZED` and a later capture is rejected because the hold expired.
 - One capture per payment; the uncaptured remainder of a card authorization is recorded but has

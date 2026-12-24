@@ -55,6 +55,8 @@ class SecurityConfiguration {
                 .permitAll()
                 .requestMatchers(HttpMethod.GET, "/actuator/health")
                 .permitAll()
+                .requestMatchers(HttpMethod.POST, "/v1/processor-callbacks/*")
+                .permitAll()
                 .requestMatchers("/actuator/prometheus")
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.POST, "/v1/ledgers")

@@ -77,12 +77,27 @@ class OpenApiConfiguration {
                               "409", "Conflicts with the current state of the resource",
                               "422", "A ledger rule rejected the request",
                               "503", "Transient lock failures persisted after retries");
+                      boolean unauthenticated =
+                          operation.getSecurity() != null && operation.getSecurity().isEmpty();
                       errors.entrySet().stream()
                           .sorted(Map.Entry.comparingByKey())
-                          .forEach(e ->
-                              operation
-                                  .getResponses()
-                                  .addApiResponse(e.getKey(), problemResponse(e.getValue())));
+                          .filter(e -> !(unauthenticated && e.getKey().equals("403")))
+                          .forEach(e -> {
+                            ApiResponse declared = operation.getResponses().get(e.getKey());
+                            String description =
+                                declared != null && declared.getDescription() != null
+                                    ? declared.getDescription()
+                                    : e.getValue();
+                            operation
+                                .getResponses()
+                                .addApiResponse(e.getKey(), problemResponse(description));
+                          });
+                      ApiResponse tooLarge = operation.getResponses().get("413");
+                      if (tooLarge != null) {
+                        operation
+                            .getResponses()
+                            .addApiResponse("413", problemResponse(tooLarge.getDescription()));
+                      }
                     }));
   }
 

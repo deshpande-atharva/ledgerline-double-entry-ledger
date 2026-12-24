@@ -10,6 +10,7 @@ import com.ledgerline.payments.domain.Attempt;
 import com.ledgerline.payments.domain.AttemptId;
 import com.ledgerline.payments.domain.AttemptKind;
 import com.ledgerline.payments.domain.AttemptOutcome;
+import com.ledgerline.payments.domain.CallbackRules;
 import com.ledgerline.payments.domain.Merchant;
 import com.ledgerline.payments.domain.Payment;
 import com.ledgerline.payments.domain.PaymentErrorCode;
@@ -20,6 +21,7 @@ import com.ledgerline.payments.domain.PaymentOperation;
 import com.ledgerline.payments.domain.PaymentRules;
 import com.ledgerline.payments.domain.PaymentStatus;
 import com.ledgerline.payments.domain.Processor;
+import com.ledgerline.payments.domain.ProcessorCallback;
 import com.ledgerline.payments.domain.ProcessorResult;
 import com.ledgerline.payments.domain.Refund;
 import com.ledgerline.payments.domain.RefundId;
@@ -38,9 +40,11 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -205,6 +209,44 @@ public class RefundSteps {
     }
     payments.completeAttempt(attemptId, result, now());
     return apply(payment, refund, attempt, result, principal, "REFUND_" + result.outcome());
+  }
+
+  /**
+   * Applies a processor callback about the refund request {@code sent}, inside the caller's
+   * transaction (after the inbox row, then the payment row, per the lock order). A refund still
+   * processing or unknown is resolved through the same logic as a processor answer, its pending
+   * requests completed with the callback's outcome; a refund already settled is only compared with
+   * the callback, never changed.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public CallbackRules.Verdict applyEvidence(
+      Attempt sent, ProcessorCallback callback, PrincipalId principal) {
+    Payment payment = lock(sent.paymentId());
+    Refund refund = refundOf(sent);
+    CallbackRules.Verdict verdict =
+        CallbackRules.verdict(
+            !refund.status().terminal(),
+            CallbackRules.recorded(refund.status()),
+            callback,
+            OptionalLong.of(refund.amountMinor()));
+    if (verdict != CallbackRules.Verdict.APPLY) {
+      return verdict;
+    }
+    Instant now = now();
+    for (Attempt pending : ownAttempts(payments.attempts(payment.id()), refund.id())) {
+      if (pending.outcome() == AttemptOutcome.PENDING) {
+        payments.completeAttempt(pending.id(), callback.asResult(), now);
+      }
+    }
+    apply(
+        payment,
+        refund,
+        sent,
+        callback.asResult(),
+        principal,
+        "CALLBACK_REFUND_" + callback.outcome());
+    metrics.resolution("CALLBACK");
+    return verdict;
   }
 
   /**

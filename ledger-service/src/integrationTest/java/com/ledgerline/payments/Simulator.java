@@ -1,5 +1,6 @@
 package com.ledgerline.payments;
 
+import io.ledgerline.simulator.CallbackSender;
 import io.ledgerline.simulator.ProcessorEngine;
 import io.ledgerline.simulator.ProcessorSimulatorApplication;
 import io.ledgerline.simulator.SimulatorHttpServer;
@@ -39,6 +40,10 @@ final class Simulator {
 
   ProcessorEngine engine() {
     return engine;
+  }
+
+  CallbackSender callbacks() {
+    return context.getBean(CallbackSender.class);
   }
 
   void refuseConnections(boolean refuse) {
