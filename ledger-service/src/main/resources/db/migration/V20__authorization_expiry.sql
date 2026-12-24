@@ -16,11 +16,6 @@ COMMENT ON COLUMN ledger.holds.managed_by IS
     'PAYMENTS for the hold of a wallet payment: it is captured, released and expired only with its'
     ' payment. Immutable.';
 
-ALTER TABLE ledger.holds DISABLE TRIGGER holds_lifecycle;
-UPDATE ledger.holds h SET managed_by = 'PAYMENTS'
-WHERE EXISTS (SELECT 1 FROM ledger.payment_intents p WHERE p.hold_id = h.id);
-ALTER TABLE ledger.holds ENABLE TRIGGER holds_lifecycle;
-
 ALTER TABLE ledger.payment_intents ADD COLUMN authorization_expires_at timestamptz;
 
 COMMENT ON COLUMN ledger.payment_intents.authorization_expires_at IS
@@ -93,7 +88,6 @@ BEGIN
 END;
 $$;
 
-
 CREATE OR REPLACE FUNCTION ledger.payment_transition_allowed(p_method text, p_from text, p_to text)
     RETURNS boolean
     LANGUAGE sql IMMUTABLE AS
@@ -137,33 +131,6 @@ $$
         WHERE t.method = p_method AND t.from_status = p_from AND t.to_status = p_to);
 $$;
 
-
--- Payments authorized before this migration: a wallet payment takes its hold's expiry, a card
--- authorization the default validity of 7 days from its last change.
-UPDATE ledger.payment_intents p
-SET authorization_expires_at = h.expires_at, version = p.version + 1, updated_at = now()
-FROM ledger.holds h
-WHERE p.method = 'WALLET' AND p.hold_id = h.id;
-UPDATE ledger.payment_intents
-SET authorization_expires_at = updated_at + interval '7 days', version = version + 1,
-    updated_at = now()
-WHERE method = 'CARD' AND status NOT IN ('CREATED', 'AUTHORIZING', 'AUTH_UNKNOWN', 'DECLINED', 'FAILED');
-
--- Wallet payments whose hold already expired (allowed until now) expire with it.
-WITH expired AS (
-    UPDATE ledger.payment_intents p
-    SET status = 'EXPIRED', version = p.version + 1, updated_at = now()
-    FROM ledger.holds h
-    WHERE p.method = 'WALLET' AND p.status = 'AUTHORIZED' AND p.hold_id = h.id
-      AND h.state = 'EXPIRED'
-    RETURNING p.id, p.ledger_id)
-INSERT INTO ledger.payment_events (id, payment_id, ledger_id, seq, from_status, to_status, cause,
-                                   principal_api_key_id)
-SELECT gen_random_uuid(), e.id, e.ledger_id,
-       (SELECT coalesce(max(seq), 0) + 1 FROM ledger.payment_events WHERE payment_id = e.id),
-       'AUTHORIZED', 'EXPIRED', 'HOLD_EXPIRED', '00000000-0000-0000-0000-000000000000'
-FROM expired e;
-
 ALTER TABLE ledger.payment_intents
     DROP CONSTRAINT payment_intents_status_valid,
     ADD CONSTRAINT payment_intents_status_valid CHECK (status IN (
@@ -173,14 +140,7 @@ ALTER TABLE ledger.payment_intents
     DROP CONSTRAINT payment_intents_wallet_hold,
     ADD CONSTRAINT payment_intents_wallet_hold CHECK (
         method <> 'WALLET' OR (hold_id IS NOT NULL) = (status IN (
-            'AUTHORIZED', 'CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELED', 'EXPIRED'))),
-    ADD CONSTRAINT payment_intents_authorization_expiry CHECK (
-        (authorization_expires_at IS NOT NULL) = (status NOT IN (
-            'CREATED', 'AUTHORIZING', 'AUTH_UNKNOWN', 'DECLINED', 'FAILED')));
-
--- The expiry job scans authorized payments by expiry time.
-CREATE INDEX payment_intents_authorization_expiry_idx
-    ON ledger.payment_intents (authorization_expires_at) WHERE status = 'AUTHORIZED';
+            'AUTHORIZED', 'CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELED', 'EXPIRED')));
 
 CREATE OR REPLACE FUNCTION ledger.check_payment(p_payment_id uuid) RETURNS void
     LANGUAGE plpgsql AS
@@ -338,7 +298,6 @@ BEGIN
 END;
 $$;
 
-
 -- A change to a payment's hold is checked against the payment at commit, so a managed hold can
 -- only be captured, released or expired together with its payment.
 CREATE FUNCTION ledger.check_managed_hold_row() RETURNS trigger
@@ -356,6 +315,53 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+
+-- Backfills run after every function and check they depend on is in place. Each backfill that
+-- precedes further DDL on its table ends with SET CONSTRAINTS ALL IMMEDIATE: the deferred checks
+-- queued by its updates run there, against the strict rules of this migration, and leave no pending
+-- trigger events, which ALTER TABLE refuses.
+
+ALTER TABLE ledger.holds DISABLE TRIGGER holds_lifecycle;
+UPDATE ledger.holds h SET managed_by = 'PAYMENTS'
+WHERE EXISTS (SELECT 1 FROM ledger.payment_intents p WHERE p.hold_id = h.id);
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE ledger.holds ENABLE TRIGGER holds_lifecycle;
+
+-- Payments authorized before this migration: a wallet payment takes its hold's expiry, a card
+-- authorization the default validity of 7 days from its last change.
+-- Wallet payments whose hold already expired (allowed until now) expire with it.
+WITH expired AS (
+    UPDATE ledger.payment_intents p
+    SET status = 'EXPIRED', authorization_expires_at = h.expires_at, version = p.version + 1,
+        updated_at = now()
+    FROM ledger.holds h
+    WHERE p.method = 'WALLET' AND p.status = 'AUTHORIZED' AND p.hold_id = h.id
+      AND h.state = 'EXPIRED'
+    RETURNING p.id, p.ledger_id)
+INSERT INTO ledger.payment_events (id, payment_id, ledger_id, seq, from_status, to_status, cause,
+                                   principal_api_key_id)
+SELECT gen_random_uuid(), e.id, e.ledger_id,
+       (SELECT coalesce(max(seq), 0) + 1 FROM ledger.payment_events WHERE payment_id = e.id),
+       'AUTHORIZED', 'EXPIRED', 'HOLD_EXPIRED', '00000000-0000-0000-0000-000000000000'
+FROM expired e;
+UPDATE ledger.payment_intents p
+SET authorization_expires_at = h.expires_at, version = p.version + 1, updated_at = now()
+FROM ledger.holds h
+WHERE p.method = 'WALLET' AND p.hold_id = h.id AND p.authorization_expires_at IS NULL;
+UPDATE ledger.payment_intents
+SET authorization_expires_at = updated_at + interval '7 days', version = version + 1,
+    updated_at = now()
+WHERE method = 'CARD' AND status NOT IN ('CREATED', 'AUTHORIZING', 'AUTH_UNKNOWN', 'DECLINED', 'FAILED');
+SET CONSTRAINTS ALL IMMEDIATE;
+
+ALTER TABLE ledger.payment_intents
+    ADD CONSTRAINT payment_intents_authorization_expiry CHECK (
+        (authorization_expires_at IS NOT NULL) = (status NOT IN (
+            'CREATED', 'AUTHORIZING', 'AUTH_UNKNOWN', 'DECLINED', 'FAILED')));
+
+-- The expiry job scans authorized payments by expiry time.
+CREATE INDEX payment_intents_authorization_expiry_idx
+    ON ledger.payment_intents (authorization_expires_at) WHERE status = 'AUTHORIZED';
 
 CREATE CONSTRAINT TRIGGER holds_managed_consistent_with_payment
     AFTER UPDATE ON ledger.holds

@@ -73,6 +73,12 @@ transaction kinds, reversals, holds and accounting periods, and `FxDatabaseIT` f
 records, legs, arithmetic, rounding and account system roles. `DatabaseBackstopIT` raises real
 violations as the runtime role and checks their translation, counter and log line.
 
+Test containers start empty, so a migration's backfill of existing rows is not exercised by the
+suites above. `AuthorizationExpiryUpgradeIT` creates a separate database in the container,
+migrates it to the version before authorization expiry, records holds and card and wallet
+payments under that schema with raw SQL, then migrates to the latest version and checks the
+backfilled values. A migration that rewrites existing rows gets a test of this kind.
+
 ## Property tests
 
 - `BalanceModelProperties` (unit, 300 tries): random accounts on both normal sides and in

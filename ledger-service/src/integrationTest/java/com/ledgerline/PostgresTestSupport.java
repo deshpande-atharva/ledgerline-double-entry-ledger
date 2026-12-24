@@ -74,6 +74,27 @@ public abstract class PostgresTestSupport {
     return DriverManager.getConnection(ledgerlineJdbcUrl(), OWNER_USER, OWNER_PASSWORD);
   }
 
+  /** A JDBC URL for another database in the test container, verified like the main one. */
+  protected static String containerJdbcUrl(String database) {
+    String url =
+        "jdbc:postgresql://%s:%d/%s"
+            .formatted(
+                POSTGRES.getHost(),
+                POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT),
+                database);
+    ContainerGuard.requireContainerUrl(url);
+    return url;
+  }
+
+  protected static Connection connectAsOwner(String database) throws SQLException {
+    return DriverManager.getConnection(containerJdbcUrl(database), OWNER_USER, OWNER_PASSWORD);
+  }
+
+  protected static Connection connectAsSuperuser(String database) throws SQLException {
+    return DriverManager.getConnection(
+        containerJdbcUrl(database), POSTGRES.getUsername(), POSTGRES.getPassword());
+  }
+
   /**
    * Starts the application outside the Spring test framework, for engines such as jqwik that do not
    * run Spring's test extension. The datasource target is verified before it is returned.
