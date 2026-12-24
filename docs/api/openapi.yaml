@@ -233,6 +233,392 @@ paths:
       summary: List an account's entries in account-version order
       tags:
       - Accounts
+  /v1/admin/dead-letter-replays:
+    post:
+      description: "Republishes the records of one dead-letter partition in an inclusive\
+        \ offset range, with their original key, value and headers, once the cause\
+        \ of the failure is fixed. Records already replayed are skipped, so a request\
+        \ can be repeated safely; consumers also deduplicate by event id. Requires\
+        \ scope ledger:admin and a key not restricted to a ledger."
+      operationId: replay
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeadLetterReplayRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeadLetterReplayResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Replay dead-lettered records to their original topic
+      tags:
+      - Event operations
+  /v1/admin/dead-letters:
+    get:
+      description: "Records that a consumer could not apply after its retries, or\
+        \ could not read at all, oldest first per partition, with the failure and\
+        \ whether they were replayed. Requires scope ledger:admin and a key not restricted\
+        \ to a ledger."
+      operationId: list_1
+      parameters:
+      - description: "The original topic, for example ledgerline.payments"
+        in: query
+        name: topic
+        required: true
+        schema:
+          type: string
+      - description: "Most records returned, 1 to 500"
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeadLetterListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List dead-lettered records of an event topic
+      tags:
+      - Event operations
+  /v1/admin/projections/merchant-activity:
+    get:
+      description: Requires scope ledger:admin and a key not restricted to a ledger.
+      operationId: projection
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectionStatusResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Show the merchant activity projection's versions and lag
+      tags:
+      - Merchant activity
+  /v1/admin/projections/merchant-activity/health:
+    get:
+      description: "Compares the latest projected event of each payment with the payment\
+        \ in PostgreSQL, from one snapshot. Payments with published events not yet\
+        \ applied are counted as lagging, not as mismatches. This is a read-model\
+        \ health report, separate from the ledger verifier. Requires scope ledger:admin\
+        \ and a key not restricted to a ledger."
+      operationId: health
+      parameters:
+      - description: Limit the comparison to one merchant
+        in: query
+        name: merchantId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectionHealthResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Compare the merchant activity projection with the recorded payments
+      tags:
+      - Merchant activity
+  /v1/admin/projections/merchant-activity/rebuilds:
+    post:
+      description: Builds a new projection version by consuming the payments topic
+        from its earliest offset under a new consumer group. Reads switch to the new
+        version in one transaction once it has reached the active version's position;
+        the previous version is deleted after the switch. One rebuild runs at a time.
+        Requires scope ledger:admin and a key not restricted to a ledger.
+      operationId: rebuild_1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectionRebuildResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Rebuild the merchant activity projection
+      tags:
+      - Merchant activity
+  /v1/admin/projections/merchant-activity/rebuilds/{rebuildId}:
+    get:
+      description: Requires scope ledger:admin and a key not restricted to a ledger.
+      operationId: rebuildStatus
+      parameters:
+      - in: path
+        name: rebuildId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectionRebuildResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Show a rebuild of the merchant activity projection
+      tags:
+      - Merchant activity
   /v1/balance-rebuilds/{rebuildId}:
     get:
       description: Requires scope ledger:admin.
@@ -1685,6 +2071,86 @@ paths:
       summary: Get a merchant
       tags:
       - Merchants and processors
+  /v1/merchants/{merchantId}/activity:
+    get:
+      description: "Read from the merchant activity projection, which is built from\
+        \ payment events and is eventually consistent: lagEvents counts payment events\
+        \ published but not yet applied. Items are ordered by occurrence time, then\
+        \ payment and payment version. Keyset pagination: pass nextCursor as cursor.\
+        \ Requires scope ledger:read."
+      operationId: merchantActivity
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Page size, 1 to 200"
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - description: Opaque cursor from a previous page
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MerchantActivityResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a merchant's payment activity
+      tags:
+      - Merchant activity
   /v1/payments:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. A CARD payment\
@@ -3265,6 +3731,62 @@ components:
           type: string
         postedDebitsMinusCredits:
           $ref: "#/components/schemas/MoneyJson"
+    DeadLetterListResponse:
+      type: object
+      properties:
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/Item"
+        topic:
+          type: string
+    DeadLetterReplayRequest:
+      type: object
+      description: "Dead-letter records to republish: one partition, an inclusive\
+        \ offset range."
+      properties:
+        fromOffset:
+          type: integer
+          format: int64
+          minimum: 0
+        partition:
+          type: integer
+          format: int32
+          minimum: 0
+        toOffset:
+          type: integer
+          format: int64
+          minimum: 0
+        topic:
+          type: string
+          description: "The original topic, for example ledgerline.payments"
+          minLength: 1
+      required:
+      - fromOffset
+      - partition
+      - toOffset
+      - topic
+    DeadLetterReplayResponse:
+      type: object
+      properties:
+        partition:
+          type: integer
+          format: int32
+        replayId:
+          type: string
+          format: uuid
+        replayed:
+          type: array
+          items:
+            type: integer
+            format: int64
+        skipped:
+          type: array
+          items:
+            type: integer
+            format: int64
+        topic:
+          type: string
     Difference:
       type: object
       properties:
@@ -3544,6 +4066,29 @@ components:
           format: uuid
         name:
           type: string
+    MerchantActivityResponse:
+      type: object
+      description: "A page of a merchant's payment activity, read from a projection\
+        \ built from events. It is eventually consistent with the payments themselves;\
+        \ lagEvents counts published payment events not yet applied."
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Item"
+        lagEvents:
+          type: integer
+          format: int64
+        merchantId:
+          type: string
+          format: uuid
+        nextCursor:
+          type:
+          - string
+          - "null"
+        projectionVersion:
+          type: integer
+          format: int32
     MerchantResponse:
       type: object
       properties:
@@ -3571,6 +4116,18 @@ components:
         name:
           type: string
         payableAccountId:
+          type: string
+          format: uuid
+    Mismatch:
+      type: object
+      properties:
+        actual:
+          type: string
+        expected:
+          type: string
+        field:
+          type: string
+        paymentId:
           type: string
           format: uuid
     MoneyJson:
@@ -3918,6 +4475,81 @@ components:
         receivableAccountId:
           type: string
           format: uuid
+    ProjectionHealthResponse:
+      type: object
+      properties:
+        checkedAt:
+          type: string
+          format: date-time
+        consistent:
+          type: integer
+          format: int32
+        healthy:
+          type: boolean
+        lagging:
+          type: integer
+          format: int32
+        mismatches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Mismatch"
+        payments:
+          type: integer
+          format: int32
+        projection:
+          type: string
+        projectionVersion:
+          type: integer
+          format: int32
+        unpublished:
+          type: integer
+          format: int32
+    ProjectionRebuildResponse:
+      type: object
+      properties:
+        finishedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        projection:
+          type: string
+        projectionVersion:
+          type: integer
+          format: int32
+        startedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - BUILDING
+          - SWITCHED
+          - ABANDONED
+    ProjectionStatusResponse:
+      type: object
+      properties:
+        activeVersion:
+          type: integer
+          format: int32
+        buildingVersion:
+          type:
+          - integer
+          - "null"
+          format: int32
+        consumersEnabled:
+          type: boolean
+        lagEvents:
+          type: integer
+          format: int64
+        parkedEvents:
+          type: integer
+          format: int64
+        projection:
+          type: string
     RefundResponse:
       type: object
       properties:

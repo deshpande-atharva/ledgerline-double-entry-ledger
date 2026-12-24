@@ -15,6 +15,10 @@ java {
 
 repositories {
     mavenCentral()
+    maven {
+        url = uri("https://packages.confluent.io/maven/")
+        content { includeGroup("io.confluent") }
+    }
 }
 
 val generateAvro =
@@ -27,6 +31,16 @@ val generateAvro =
 
 sourceSets.named("main") {
     java.srcDir(generateAvro)
+}
+
+tasks.register<JavaExec>("registerSchemas") {
+    group = "events"
+    description =
+        "Registers the event schemas with a Schema Registry (-PschemaRegistryUrl=...), failing on" +
+        " any schema that is not BACKWARD compatible."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.ledgerline.outbox.SchemaRegistrar"
+    args(providers.gradleProperty("schemaRegistryUrl").orElse("http://localhost:8081").get())
 }
 
 dependencies {
@@ -42,7 +56,11 @@ dependencies {
     implementation(libs.springdoc.openapi.webmvc.api)
     implementation(libs.resilience4j.circuitbreaker)
     implementation(libs.resilience4j.micrometer)
+    implementation(libs.spring.boot.starter.kafka)
     implementation(libs.avro)
+    implementation(libs.kafka.avro.serializer) {
+        exclude(group = "org.apache.kafka", module = "kafka-clients")
+    }
     runtimeOnly(libs.micrometer.registry.prometheus)
 }
 
@@ -52,6 +70,8 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 val postgresImage = "postgres:${libs.versions.postgres.get()}"
+val kafkaImage = "apache/kafka:${libs.versions.kafka.image.get()}"
+val schemaRegistryImage = "confluentinc/cp-schema-registry:${libs.versions.schema.registry.image.get()}"
 val postgresInitDir = rootProject.layout.projectDirectory.dir("docker/postgres/init").asFile.absolutePath
 val composeFile = rootProject.layout.projectDirectory.file("docker/compose.yaml").asFile.absolutePath
 
@@ -108,6 +128,7 @@ testing {
                 implementation(libs.spring.boot.starter.test)
                 implementation(libs.testcontainers.postgresql)
                 implementation(libs.testcontainers.junit.jupiter)
+                implementation(libs.testcontainers.kafka)
                 implementation(project(":processor-simulator"))
                 implementation(libs.jqwik)
                 implementation(libs.archunit)
@@ -148,6 +169,20 @@ tasks.register<Test>("concurrencyStudy") {
     systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
     systemProperty("ledgerline.openapi.update", "false")
     outputs.upToDateWhen { false }
+}
+
+tasks.register<Test>("kafkaTest") {
+    description = "Runs only the event tests against Kafka, the Schema Registry and PostgreSQL."
+    group = "verification"
+    testClassesDirs = integrationTestSources.get().output.classesDirs
+    classpath = integrationTestSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("kafka") }
+    timeout = testTaskTimeout
+    systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
+    systemProperty("ledgerline.postgres.image", postgresImage)
+    systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
+    systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
+    systemProperty("ledgerline.openapi.update", "false")
 }
 
 tasks.register<Test>("taskTimeoutProbe") {
@@ -193,6 +228,8 @@ tasks.named("check") {
 }
 
 tasks.withType<Test>().configureEach {
+    systemProperty("ledgerline.kafka.image", kafkaImage)
+    systemProperty("ledgerline.schema-registry.image", schemaRegistryImage)
     systemProperty("ledgerline.schema-history.dir", schemaHistoryDir.absolutePath)
     systemProperty("ledgerline.schema-history.update", updateSchemaHistory)
     inputs.dir(schemaHistoryDir).withPropertyName("schemaHistory").optional()

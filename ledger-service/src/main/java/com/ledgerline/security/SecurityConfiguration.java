@@ -98,6 +98,8 @@ class SecurityConfiguration {
                 .hasAuthority(POST)
                 .requestMatchers(HttpMethod.GET, "/v1/processor-integrations/**")
                 .hasAuthority(ADMIN)
+                .requestMatchers("/v1/admin/**")
+                .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.GET, "/v1/**")
                 .hasAuthority(READ)
                 .anyRequest()

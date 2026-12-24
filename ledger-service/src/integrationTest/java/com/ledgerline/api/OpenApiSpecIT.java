@@ -93,7 +93,9 @@ class OpenApiSpecIT extends ApiIntegrationTest {
             "/v1/periods/{periodId}/close",
             "/v1/ledgers/{ledgerId}/merchants",
             "/v1/ledgers/{ledgerId}/processors",
-            "/v1/ledgers/{ledgerId}/balance-rebuilds")) {
+            "/v1/ledgers/{ledgerId}/balance-rebuilds",
+            "/v1/admin/projections/merchant-activity/rebuilds",
+            "/v1/admin/dead-letter-replays")) {
       assertThat(paths.path(path).path("post").path("parameters").valueStream())
           .as(path)
           .noneSatisfy(p -> assertThat(p.path("name").asString()).isEqualTo("Idempotency-Key"));

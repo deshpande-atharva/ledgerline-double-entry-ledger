@@ -61,7 +61,7 @@ public abstract class PaymentsApiTest extends ApiIntegrationTest {
   protected String admin;
 
   @BeforeEach
-  void resetSimulators() {
+  protected void resetSimulators() {
     SIM_A.reset();
     SIM_B.reset();
     admin = allScopesKey();

@@ -45,7 +45,14 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("accounting_periods", List.of("INSERT", "SELECT")),
                 Map.entry("accounts", List.of("INSERT", "SELECT")),
                 Map.entry("balance_rebuilds", List.of("INSERT", "SELECT")),
+                Map.entry("consumed_events", List.of("INSERT", "SELECT")),
+                Map.entry("consumer_positions", List.of("INSERT", "SELECT")),
+                Map.entry("dead_letter_replays", List.of("INSERT", "SELECT")),
+                Map.entry("merchant_activity", List.of("DELETE", "INSERT", "SELECT")),
                 Map.entry("outbox_events", List.of("INSERT", "SELECT")),
+                Map.entry("parked_events", List.of("DELETE", "INSERT", "SELECT")),
+                Map.entry("projection_rebuilds", List.of("INSERT", "SELECT")),
+                Map.entry("projection_state", List.of("SELECT")),
                 Map.entry("api_keys", List.of("INSERT", "SELECT")),
                 Map.entry("currencies", List.of("SELECT")),
                 Map.entry("entries", List.of("INSERT", "SELECT")),
@@ -89,6 +96,11 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                     "accounting_periods", List.of("closed_at", "closed_by_api_key_id", "status")),
                 Map.entry(
                     "outbox_events", List.of("last_error", "publish_attempts", "published_at")),
+                Map.entry("consumer_positions", List.of("last_version", "updated_at")),
+                Map.entry(
+                    "projection_state",
+                    List.of("active_version", "building_version", "updated_at")),
+                Map.entry("projection_rebuilds", List.of("finished_at", "status")),
                 Map.entry(
                     "payment_attempts",
                     List.of("completed_at", "error_class", "http_status", "latency_ms", "outcome")),

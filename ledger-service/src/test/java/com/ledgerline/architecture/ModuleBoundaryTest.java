@@ -306,6 +306,60 @@ class ModuleBoundaryTest {
   }
 
   @Test
+  void consumerFrameworkDependsOnNoFeatureModule() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.consumer..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger..",
+            "com.ledgerline.payments..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.api..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void ledgerAndPaymentsDoNotDependOnEventConsumers() {
+    noClasses()
+        .that()
+        .resideInAnyPackage("com.ledgerline.ledger..", "com.ledgerline.payments..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage("com.ledgerline.consumer..", "com.ledgerline.activity..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void projectionReachesPaymentsOnlyThroughTheirApplicationLayer() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.activity..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.payments.persistence..",
+            "com.ledgerline.payments.adapter..",
+            "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.api..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyTheEventModulesUseKafka() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackages(
+            "com.ledgerline.outbox..", "com.ledgerline.consumer..", "com.ledgerline.activity..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage("org.apache.kafka..", "org.springframework.kafka..", "io.confluent..")
+        .check(CLASSES);
+  }
+
+  @Test
   void topLevelModulesAreFreeOfCycles() {
     slices().matching("com.ledgerline.(*)..").should().beFreeOfCycles().check(CLASSES);
   }
