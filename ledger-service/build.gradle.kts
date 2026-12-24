@@ -54,6 +54,8 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
 
 val testMethodTimeout = providers.gradleProperty("testMethodTimeout").getOrElse("5m")
 val studyMethodTimeout = providers.gradleProperty("studyMethodTimeout").getOrElse("30m")
+val testTaskTimeout =
+    Duration.ofMinutes(providers.gradleProperty("testTaskTimeoutMinutes").getOrElse("45").toLong())
 
 val openApiSpec = rootProject.layout.projectDirectory.file("docs/api/openapi.yaml").asFile
 val updateOpenApiSpec = providers.gradleProperty("updateOpenApiSpec").getOrElse("false")
@@ -72,7 +74,8 @@ testing {
             }
             targets.all {
                 testTask.configure {
-                    timeout = Duration.ofMinutes(15)
+                    useJUnitPlatform { excludeTags("timeout-probe") }
+                    timeout = testTaskTimeout
                     systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
                     systemProperty("ledgerline.compose.file", composeFile)
@@ -98,7 +101,7 @@ testing {
                 testTask.configure {
                     shouldRunAfter(tasks.named("test"))
                     useJUnitPlatform { excludeTags("study", "upgrade-fixture") }
-                    timeout = Duration.ofMinutes(45)
+                    timeout = testTaskTimeout
                     systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
                     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
@@ -121,7 +124,7 @@ tasks.register<Test>("concurrencyStudy") {
     testClassesDirs = integrationTestSources.get().output.classesDirs
     classpath = integrationTestSources.get().runtimeClasspath
     useJUnitPlatform { includeTags("study") }
-    timeout = Duration.ofMinutes(120)
+    timeout = testTaskTimeout
     systemProperty("junit.jupiter.execution.timeout.default", studyMethodTimeout)
     shouldRunAfter(tasks.named("integrationTest"))
     systemProperty("ledgerline.postgres.image", postgresImage)
@@ -131,13 +134,25 @@ tasks.register<Test>("concurrencyStudy") {
     outputs.upToDateWhen { false }
 }
 
+tasks.register<Test>("taskTimeoutProbe") {
+    description = "Runs a deliberately blocking test to show the task timeout ends it."
+    group = "verification"
+    val unitTests = sourceSets.named("test").get()
+    testClassesDirs = unitTests.output.classesDirs
+    classpath = unitTests.runtimeClasspath
+    useJUnitPlatform { includeTags("timeout-probe") }
+    timeout = testTaskTimeout
+    systemProperty("junit.jupiter.execution.timeout.default", "3h")
+    outputs.upToDateWhen { false }
+}
+
 tasks.register<Test>("generateUpgradeFixture") {
     description = "Records a populated database at the current schema version for upgrade-path tests."
     group = "verification"
     testClassesDirs = integrationTestSources.get().output.classesDirs
     classpath = integrationTestSources.get().runtimeClasspath
     useJUnitPlatform { includeTags("upgrade-fixture") }
-    timeout = Duration.ofMinutes(45)
+    timeout = testTaskTimeout
     systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
     systemProperty("ledgerline.postgres.image", postgresImage)
     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)

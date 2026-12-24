@@ -30,11 +30,17 @@ Kafka) can run independently of fast unit tests.
 
 No test can hang the build. Every JUnit Jupiter test and lifecycle method has a default timeout
 (`junit.jupiter.execution.timeout.default`, 5 minutes, or 30 minutes for the `study` tag;
-override with `-PtestMethodTimeout=...` or `-PstudyMethodTimeout=...`), and the Gradle tasks
-have their own timeouts (`test` 15 minutes, `integrationTest` 45 minutes, `concurrencyStudy`
-120 minutes) that also cover jqwik properties, which run on their own engine. Application
-connections carry a 5 s `lock_timeout` and a 30 s `statement_timeout`, and HTTP clients in tests
-have connect and read timeouts.
+override with `-PtestMethodTimeout=...` or `-PstudyMethodTimeout=...`), and the Gradle test
+tasks (`test`, `integrationTest`, `concurrencyStudy`) stop after 45 minutes (override with
+`-PtestTaskTimeoutMinutes=...`), which also covers jqwik properties, which run on their own
+engine. Application connections carry a 5 s `lock_timeout` and a 30 s `statement_timeout`;
+owner-role connections opened by tests carry a 10 s `lock_timeout` (system property
+`ledgerline.test.owner-lock-timeout`); and HTTP clients in tests have connect and read timeouts.
+Both limits are proven by tests that block on purpose: `TestConnectionTimeoutsIT` holds a row lock
+and shows a second owner connection fail with SQLSTATE 55P03 after the timeout, and
+`./gradlew :ledger-service:taskTimeoutProbe -PtestTaskTimeoutMinutes=1` runs a test that sleeps
+for two hours (`TaskTimeoutProbe`, tagged `timeout-probe` and excluded from `test`) and fails
+with "Timeout has been exceeded" after one minute.
 
 ## Layers
 

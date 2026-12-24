@@ -6,6 +6,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import java.sql.DriverManager;
+import java.util.Properties;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
@@ -48,6 +49,8 @@ class IntegrationTestConventionsTest {
         .doNotHaveFullyQualifiedName(PostgresTestSupport.class.getName())
         .should()
         .callMethod(DriverManager.class, "getConnection", String.class, String.class, String.class)
+        .orShould()
+        .callMethod(DriverManager.class, "getConnection", String.class, Properties.class)
         .check(INTEGRATION_TESTS);
   }
 }

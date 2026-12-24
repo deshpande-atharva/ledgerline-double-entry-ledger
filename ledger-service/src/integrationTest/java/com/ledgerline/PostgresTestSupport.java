@@ -6,6 +6,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import javax.sql.DataSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -29,6 +30,13 @@ public abstract class PostgresTestSupport {
   protected static final String OWNER_PASSWORD = "it-owner-password";
   protected static final String APP_USER = "ledgerline_app";
   protected static final String APP_PASSWORD = "it-app-password";
+
+  /**
+   * Lock wait limit of every owner-role connection a test opens, so a test blocked behind another
+   * transaction fails with SQLSTATE 55P03 instead of hanging the build.
+   */
+  protected static final String OWNER_LOCK_TIMEOUT =
+      System.getProperty("ledgerline.test.owner-lock-timeout", "10s");
 
   protected static final PostgreSQLContainer POSTGRES =
       new PostgreSQLContainer(DockerImageName.parse(IMAGE))
@@ -71,7 +79,7 @@ public abstract class PostgresTestSupport {
   }
 
   protected static Connection connectAsOwner() throws SQLException {
-    return DriverManager.getConnection(ledgerlineJdbcUrl(), OWNER_USER, OWNER_PASSWORD);
+    return ownerConnection(ledgerlineJdbcUrl());
   }
 
   /** A JDBC URL for another database in the test container, verified like the main one. */
@@ -87,7 +95,15 @@ public abstract class PostgresTestSupport {
   }
 
   protected static Connection connectAsOwner(String database) throws SQLException {
-    return DriverManager.getConnection(containerJdbcUrl(database), OWNER_USER, OWNER_PASSWORD);
+    return ownerConnection(containerJdbcUrl(database));
+  }
+
+  private static Connection ownerConnection(String url) throws SQLException {
+    Properties properties = new Properties();
+    properties.setProperty("user", OWNER_USER);
+    properties.setProperty("password", OWNER_PASSWORD);
+    properties.setProperty("options", "-c lock_timeout=" + OWNER_LOCK_TIMEOUT);
+    return DriverManager.getConnection(url, properties);
   }
 
   protected static Connection connectAsSuperuser(String database) throws SQLException {
