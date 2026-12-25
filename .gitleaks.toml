@@ -6,3 +6,9 @@ description = "Processor idempotency keys (pay_<payment id>_<operation>[_<refund
 regexes = [
   '''^pay_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[a-z]+(_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?_[0-9]+$''',
 ]
+
+[[allowlists]]
+description = "Test fixture signing secret in DocumentedVerifierTest; its base64 part decodes to 'secret-for-the-documented-verifier'"
+regexes = [
+  '''^whsec_c2VjcmV0LWZvci10aGUtZG9jdW1lbnRlZC12ZXJpZmllcg$''',
+]
