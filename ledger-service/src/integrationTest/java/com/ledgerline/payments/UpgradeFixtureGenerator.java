@@ -2,6 +2,10 @@ package com.ledgerline.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ledgerline.webhooks.WebhookApi;
+import com.ledgerline.webhooks.WebhookReceiver;
+import com.ledgerline.webhooks.WebhookReceiver.Reply;
+import com.ledgerline.webhooks.application.WebhookDispatcher;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +22,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.testcontainers.containers.Container.ExecResult;
 
 /**
@@ -28,6 +33,8 @@ import org.testcontainers.containers.Container.ExecResult;
  */
 @Tag("upgrade-fixture")
 class UpgradeFixtureGenerator extends CallbacksApiTest {
+
+  @Autowired WebhookDispatcher dispatcher;
 
   @Test
   void recordPopulatedDatabase() throws Exception {
@@ -44,6 +51,7 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     cardFlows(f);
     walletFlows(f, wallet);
     awaitCallbacksSettled();
+    webhookFlows(f);
 
     Response run = post("/v1/ledgers/" + ledgerId + "/verification-runs", admin, null);
     assertThat(run.status()).as(run.text()).isEqualTo(201);
@@ -197,6 +205,34 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
   private static UUID created(Response response) {
     assertThat(response.status()).as(response.text()).isEqualTo(201);
     return id(response);
+  }
+
+  private void webhookFlows(PaymentFixture f) {
+    WebhookApi webhooks = new WebhookApi(this::call);
+    try (WebhookReceiver receiver = WebhookReceiver.start()) {
+      receiver.script("/retry", Reply.status(500));
+      WebhookApi.Endpoint accepting =
+          webhooks.register(
+              admin, f.merchantId(), receiver.url("/ok"), "payment.captured", "refund.succeeded");
+      Response rotated = webhooks.rotate(admin, accepting.id(), key());
+      assertThat(rotated.status()).as(rotated.text()).isEqualTo(201);
+      WebhookApi.Endpoint retrying =
+          webhooks.register(admin, f.merchantId(), receiver.url("/retry"), "payment.refunded");
+      WebhookApi.Endpoint disabled =
+          webhooks.register(admin, f.merchantId(), receiver.url("/off"), "payment.canceled");
+      assertThat(webhooks.test(admin, accepting.id()).status()).isEqualTo(202);
+      assertThat(webhooks.test(admin, retrying.id()).status()).isEqualTo(202);
+      long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+      while (receiver.received("/ok").isEmpty() || receiver.received("/retry").isEmpty()) {
+        if (System.nanoTime() > deadline) {
+          throw new AssertionError("test webhooks were not dispatched");
+        }
+        dispatcher.dispatchBatch();
+        sleep(200);
+      }
+      Response off = webhooks.patch(admin, disabled.id(), "{\"status\":\"DISABLED\"}");
+      assertThat(off.status()).as(off.text()).isEqualTo(200);
+    }
   }
 
   private static String key() {
