@@ -24,6 +24,9 @@
     {"name": "processor_integration_code", "type": ["null", "string"], "default": null},
     {"name": "attempt_id", "type": ["null", "string"], "default": null},
     {"name": "principal", "type": "string"},
-    {"name": "refunds", "type": "RefundsSummary"}
+    {"name": "refunds", "type": "RefundsSummary"},
+    {"name": "payment_created_at", "type": ["null", {"type": "long", "logicalType": "timestamp-micros"}], "default": null, "doc": "When the payment was created. Null in events written before this field was added."},
+    {"name": "external_reference", "type": ["null", "string"], "default": null, "doc": "The reference the merchant gave when creating the payment."},
+    {"name": "refund_created_at", "type": ["null", {"type": "long", "logicalType": "timestamp-micros"}], "default": null, "doc": "When the refund was created. Null in events written before this field was added."}
   ]
 }

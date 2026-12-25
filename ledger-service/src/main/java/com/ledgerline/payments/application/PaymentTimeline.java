@@ -103,6 +103,9 @@ class PaymentTimeline {
                 .setAttemptId(attempt == null ? null : attempt.value().toString())
                 .setPrincipal(principal.value().toString())
                 .setRefunds(summary(payment))
+                .setPaymentCreatedAt(payment.createdAt())
+                .setExternalReference(payment.externalReference().orElse(null))
+                .setRefundCreatedAt(refund.createdAt())
                 .build());
   }
 
@@ -131,6 +134,8 @@ class PaymentTimeline {
         .setAttemptId(attempt == null ? null : attempt.value().toString())
         .setPrincipal(principal.value().toString())
         .setRefunds(summary(payment))
+        .setPaymentCreatedAt(payment.createdAt())
+        .setExternalReference(payment.externalReference().orElse(null))
         .build();
   }
 

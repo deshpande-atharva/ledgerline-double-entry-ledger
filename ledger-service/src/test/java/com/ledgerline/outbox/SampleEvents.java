@@ -74,6 +74,9 @@ final class SampleEvents {
                 .setSucceededMinor(1)
                 .setReservedMinor(0)
                 .build())
+        .setPaymentCreatedAt(Instant.parse("2026-12-01T09:59:58.123456Z"))
+        .setExternalReference("order-42")
+        .setRefundCreatedAt(Instant.parse("2026-12-01T10:00:00.654321Z"))
         .build();
   }
 
