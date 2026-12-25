@@ -8,8 +8,18 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.springframework.context.SmartLifecycle;
@@ -32,7 +42,8 @@ import tools.jackson.databind.node.ObjectNode;
  * /admin/refuse}, {@code POST /admin/reset}, {@code GET /admin/stats}, {@code GET
  * /admin/keys/{idempotencyKey}}, {@code GET|PUT /admin/callbacks}, {@code POST
  * /admin/callbacks/script}, {@code POST /admin/callbacks/release} and {@code GET|PUT
- * /admin/authorization-validity} (body {@code {"millis": n}}).
+ * /admin/authorization-validity} (body {@code {"millis": n}}), {@code PUT /admin/settlement-terms},
+ * {@code GET /admin/settled-operations} and {@code POST /admin/settlement-reports}.
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
@@ -156,7 +167,7 @@ public class SimulatorHttpServer implements SmartLifecycle {
       String path = exchange.getRequestURI().getPath();
       try {
         send(exchange, Reply.of(200, admin(method, path, body(exchange))));
-      } catch (IllegalArgumentException | JacksonException e) {
+      } catch (IllegalArgumentException | DateTimeException | JacksonException e) {
         send(exchange, Reply.of(400, "{\"error\":\"invalid_admin_request\"}"));
       }
     }
@@ -203,6 +214,28 @@ public class SimulatorHttpServer implements SmartLifecycle {
       case "POST /admin/callbacks/release" -> {
         callbacks.releaseHeld();
         return "{}";
+      }
+      case "PUT /admin/settlement-terms" -> {
+        JsonNode terms = json.readTree(body);
+        List<LocalDate> holidays = new ArrayList<>();
+        terms.path("holidays").forEach(h -> holidays.add(LocalDate.parse(h.asString())));
+        engine.configureSettlement(
+            new SettlementTermsConfig(
+                terms.path("currency").asString(""),
+                ZoneId.of(terms.path("timeZone").asString("")),
+                Set.copyOf(holidays),
+                LocalTime.parse(terms.path("cutoffLocalTime").asString("")),
+                terms.path("lagBusinessDays").asInt(-1),
+                terms.path("feeBps").asInt(-1),
+                terms.path("feeFixedMinor").asLong(-1),
+                terms.path("chargeRefunds").asBoolean(false)));
+        return "{}";
+      }
+      case "GET /admin/settled-operations" -> {
+        return json.writeValueAsString(engine.settledOperations());
+      }
+      case "POST /admin/settlement-reports" -> {
+        return settlementReport(json.readTree(body));
       }
       case "POST /admin/refuse" -> {
         refuseConnections(json.readTree(body).path("refusing").asBoolean(false));
@@ -251,6 +284,53 @@ public class SimulatorHttpServer implements SmartLifecycle {
         throw new IllegalArgumentException("unknown admin request");
       }
     }
+  }
+
+  private String settlementReport(JsonNode request) {
+    String currency = request.path("currency").asString("");
+    LocalDate date = LocalDate.parse(request.path("settlementDate").asString(""));
+    SettlementTermsConfig terms =
+        engine
+            .settlementTerms(currency)
+            .orElseThrow(() -> new IllegalArgumentException("no settlement terms for " + currency));
+    String batchReference =
+        request
+            .path("batchReference")
+            .asString("SIM-" + currency + "-" + date.toString().replace("-", ""));
+    Map<Discrepancy, Double> rates = new EnumMap<>(Discrepancy.class);
+    request
+        .path("rates")
+        .properties()
+        .forEach(e -> rates.put(Discrepancy.valueOf(e.getKey()), e.getValue().asDouble()));
+    SettlementReportGenerator.Report report =
+        new SettlementReportGenerator()
+            .generate(
+                engine.settledOperations(),
+                terms,
+                date,
+                batchReference,
+                request.path("seed").asLong(0),
+                rates);
+    String baseName = "settlement-" + batchReference;
+    ObjectNode answer = json.createObjectNode();
+    answer.put("batchReference", report.batchReference());
+    answer.put("rows", report.rows());
+    answer.put("reportFileName", baseName + ".csv");
+    answer.put("labelsFileName", baseName + ".labels.jsonl");
+    answer.put("report", report.csv());
+    answer.put("labels", report.labels());
+    Path directory = properties.settlementReportDirectory();
+    if (directory != null) {
+      try {
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve(baseName + ".csv"), report.csv());
+        Files.writeString(directory.resolve(baseName + ".labels.jsonl"), report.labels());
+      } catch (IOException e) {
+        throw new UncheckedIOException("cannot write the settlement report", e);
+      }
+      answer.put("writtenTo", directory.toAbsolutePath().toString());
+    }
+    return json.writeValueAsString(answer);
   }
 
   private static String body(HttpExchange exchange) throws IOException {

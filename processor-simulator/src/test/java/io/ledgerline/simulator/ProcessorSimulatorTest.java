@@ -655,4 +655,70 @@ class ProcessorSimulatorTest {
       assertThat(sim.callbacks().sent()).isEqualTo(2);
     }
   }
+
+  @Test
+  void appliedCapturesAndRefundsAreReportedForTheirSettlementDateAndWrittenToFiles(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+    Simulator sim = start("--simulator.settlement-report-directory=" + directory);
+    Answer terms =
+        admin(
+            sim,
+            "PUT",
+            "/admin/settlement-terms",
+            "{\"currency\":\"USD\",\"timeZone\":\"UTC\",\"holidays\":[],"
+                + "\"cutoffLocalTime\":\"23:59\",\"lagBusinessDays\":0,\"feeBps\":100,"
+                + "\"feeFixedMinor\":5,\"chargeRefunds\":false}");
+    assertThat(terms.status()).isEqualTo(200);
+    String reference =
+        post(sim, "/authorizations", key(), authorization(10_000, "tok_visa"))
+            .body()
+            .path("reference")
+            .asString();
+    assertThat(post(sim, "/captures", key(), capture(reference, 10_000)).status()).isEqualTo(200);
+    assertThat(post(sim, "/refunds", key(), capture(reference, 2_500)).status()).isEqualTo(200);
+    assertThat(post(sim, "/refunds", key(), capture(reference, 99_999)).status()).isEqualTo(422);
+
+    List<SettledOperation> settled = sim.engine().settledOperations();
+    assertThat(settled)
+        .extracting(SettledOperation::operation, SettledOperation::amountMinor)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(Operation.CAPTURE, 10_000L),
+            org.assertj.core.groups.Tuple.tuple(Operation.REFUND, 2_500L));
+    assertThat(admin(sim, "GET", "/admin/settled-operations", null).body().size()).isEqualTo(2);
+    java.time.LocalDate date =
+        sim.engine()
+            .settlementTerms("USD")
+            .orElseThrow()
+            .settlementDate(settled.get(0).appliedAt());
+
+    Answer report =
+        admin(
+            sim,
+            "POST",
+            "/admin/settlement-reports",
+            "{\"currency\":\"USD\",\"settlementDate\":\"" + date + "\",\"seed\":3}");
+
+    assertThat(report.status()).isEqualTo(200);
+    assertThat(report.body().path("rows").asInt()).isEqualTo(2);
+    String csv = report.body().path("report").asString();
+    assertThat(csv).contains(",CAPTURE,10000,105,9895,USD,").contains(",REFUND,-2500,0,-2500,USD,");
+    assertThat(csv.strip().lines().reduce((a, b) -> b).orElseThrow())
+        .isEqualTo("T,2,7500,105,7395");
+    assertThat(
+            java.nio.file.Files.readString(
+                directory.resolve(report.body().path("reportFileName").asString())))
+        .isEqualTo(csv);
+    assertThat(
+            java.nio.file.Files.readString(
+                directory.resolve(report.body().path("labelsFileName").asString())))
+        .isEmpty();
+    assertThat(
+            admin(
+                    sim,
+                    "POST",
+                    "/admin/settlement-reports",
+                    "{\"currency\":\"EUR\",\"settlementDate\":\"" + date + "\"}")
+                .status())
+        .isEqualTo(400);
+  }
 }

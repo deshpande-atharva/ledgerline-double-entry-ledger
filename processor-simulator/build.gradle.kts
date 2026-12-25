@@ -49,3 +49,29 @@ spotless {
         endWithNewline()
     }
 }
+
+tasks.register<JavaExec>("generateSettlementReport") {
+    group = "simulator"
+    description =
+        "Asks a running simulator for a settlement report, for example " +
+            "-Pcurrency=USD -Pdate=2027-01-04 -Pseed=7 -Prates=MISSING=0.05 -PoutputDir=build/reports-out"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "io.ledgerline.simulator.SettlementReportCli"
+    val options =
+        mapOf(
+            "admin-url" to "adminUrl",
+            "currency" to "currency",
+            "date" to "date",
+            "seed" to "seed",
+            "rates" to "rates",
+            "batch-reference" to "batchReference",
+            "output-dir" to "outputDir",
+        )
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            options.mapNotNull { (arg, property) ->
+                providers.gradleProperty(property).orNull?.let { "--$arg=$it" }
+            }
+        },
+    )
+}

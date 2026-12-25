@@ -2,10 +2,12 @@ package io.ledgerline.simulator;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -13,6 +15,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -73,6 +76,8 @@ public class ProcessorEngine {
   private final Map<String, AtomicLong> processedByKey = new ConcurrentHashMap<>();
   private final Map<Operation, AtomicLong> applied = new EnumMap<>(Operation.class);
   private final Set<String> fenced = ConcurrentHashMap.newKeySet();
+  private final List<SettledOperation> settled = new CopyOnWriteArrayList<>();
+  private final Map<String, SettlementTermsConfig> settlementTerms = new ConcurrentHashMap<>();
   private final AtomicLong fences = new AtomicLong();
   private final AtomicLong voidedByFence = new AtomicLong();
   private final AtomicLong rejectedAsFenced = new AtomicLong();
@@ -100,6 +105,8 @@ public class ProcessorEngine {
     submittedByKey.clear();
     processedByKey.clear();
     fenced.clear();
+    settled.clear();
+    settlementTerms.clear();
     fences.set(0);
     voidedByFence.set(0);
     rejectedAsFenced.set(0);
@@ -270,6 +277,7 @@ public class ProcessorEngine {
           mode == FaultMode.REJECT ? error(422, "rejected") : process(operation, request, mode);
       recorded.put(
           idempotencyKey, new Recorded(operation, signature, result.status(), result.body()));
+      recordSettled(operation, idempotencyKey, request, result);
       processed.get(operation).incrementAndGet();
       callbacks.processed(operation, idempotencyKey, result);
       return deliver(result, mode);
@@ -307,6 +315,38 @@ public class ProcessorEngine {
       body.put("voided", voided);
       return deliver(Reply.of(200, json.writeValueAsString(body)), mode);
     }
+  }
+
+  private void recordSettled(
+      Operation operation, String idempotencyKey, JsonNode request, Reply result) {
+    if ((operation != Operation.CAPTURE && operation != Operation.REFUND)
+        || result.status() != 200) {
+      return;
+    }
+    JsonNode body = json.readTree(result.body());
+    settled.add(
+        new SettledOperation(
+            operation,
+            idempotencyKey,
+            request.path("authorizationReference").asString(""),
+            body.path("reference").asString(""),
+            body.path("amountMinor").asLong(),
+            body.path("currency").asString(""),
+            Instant.now().truncatedTo(ChronoUnit.MICROS)));
+  }
+
+  /** Captures and refunds applied since the last reset, in the order they were applied. */
+  public List<SettledOperation> settledOperations() {
+    return List.copyOf(settled);
+  }
+
+  /** Sets the settlement terms and fee schedule of one currency, until the next reset. */
+  public void configureSettlement(SettlementTermsConfig terms) {
+    settlementTerms.put(terms.currency(), terms);
+  }
+
+  public Optional<SettlementTermsConfig> settlementTerms(String currency) {
+    return Optional.ofNullable(settlementTerms.get(currency));
   }
 
   /** Answers a status inquiry: the recorded result of the operation sent with this key. */

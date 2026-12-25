@@ -1,5 +1,6 @@
 package io.ledgerline.simulator;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -15,6 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param lateArrivalDelay how long a {@link FaultMode#LATE_ARRIVAL} request is held before
  *     processing
  * @param authorizationValidity how long an authorization stays capturable after it is created
+ * @param settlementReportDirectory where generated settlement reports and their label files are
+ *     also written; when absent they are only returned by the admin API
  */
 @ConfigurationProperties("simulator")
 public record SimulatorProperties(
@@ -24,7 +27,8 @@ public record SimulatorProperties(
     boolean scenarioSelection,
     Duration timeoutAfterDelay,
     Duration lateArrivalDelay,
-    Duration authorizationValidity) {
+    Duration authorizationValidity,
+    Path settlementReportDirectory) {
 
   public SimulatorProperties {
     if (timeoutAfterDelay == null) {
