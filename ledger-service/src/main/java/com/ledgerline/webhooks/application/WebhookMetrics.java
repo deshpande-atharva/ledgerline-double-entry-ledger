@@ -82,6 +82,14 @@ public class WebhookMetrics {
     registry.counter("ledger.webhooks.lease.lost").increment();
   }
 
+  /** A delivery failed at claim time because its last attempt went unrecorded. */
+  void exhaustedUnrecorded() {
+    Counter.builder("ledger.webhooks.attempts.exhausted.unrecorded")
+        .description("Deliveries failed without a request: last attempt sent but never recorded")
+        .register(registry)
+        .increment();
+  }
+
   /** A URL refused at registration or an address refused at send time. */
   public void ssrfRejected(String stage, String reason) {
     Counter.builder("ledger.webhooks.ssrf.rejections")

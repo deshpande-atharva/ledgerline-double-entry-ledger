@@ -203,7 +203,7 @@ public class WebhookAdminService {
               endpoints.share(found.endpointId()).orElseThrow(this::endpointNotFound);
           requireEnabled(endpoint);
           WebhookDelivery delivery = deliveries.lock(deliveryId).orElseThrow();
-          if (!deliveries.redeliver(delivery.id())) {
+          if (!deliveries.redeliver(delivery.id(), settings.retrySchedule().maxAttempts())) {
             throw new WebhookException(
                 WebhookErrorCode.WEBHOOK_DELIVERY_NOT_REDELIVERABLE,
                 "only a failed or canceled delivery can be redelivered; this one is "
@@ -224,7 +224,13 @@ public class WebhookAdminService {
           payloads.ping(
               eventId, endpoint.id(), endpoint.merchantId(), endpoint.ledgerId(), Instant.now());
       UUID deliveryId = UUID.randomUUID();
-      deliveries.insertIfAbsent(deliveryId, endpoint.id(), eventId, ping.type(), ping.body());
+      deliveries.insertIfAbsent(
+          deliveryId,
+          endpoint.id(),
+          eventId,
+          ping.type(),
+          ping.body(),
+          settings.retrySchedule().maxAttempts());
       metrics.created(ping.type());
       return deliveries.find(deliveryId).orElseThrow();
     });

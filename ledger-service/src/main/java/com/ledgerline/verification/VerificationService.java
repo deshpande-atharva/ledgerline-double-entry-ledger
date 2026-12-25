@@ -10,6 +10,7 @@ import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.application.PaymentConsistencyReader;
 import com.ledgerline.payments.domain.ReviewSeverity;
+import com.ledgerline.webhooks.application.WebhookReviewItems;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -53,6 +54,7 @@ public class VerificationService {
 
   private final LedgerConsistencyReader reader;
   private final PaymentConsistencyReader payments;
+  private final WebhookReviewItems webhooks;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -65,6 +67,7 @@ public class VerificationService {
   VerificationService(
       LedgerConsistencyReader reader,
       PaymentConsistencyReader payments,
+      WebhookReviewItems webhooks,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -73,6 +76,7 @@ public class VerificationService {
       @Value("${ledgerline.verification.statement-timeout:5m}") Duration statementTimeout) {
     this.reader = reader;
     this.payments = payments;
+    this.webhooks = webhooks;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -263,6 +267,17 @@ public class VerificationService {
         warnings(
             ReviewSeverity.FENCE_NOT_CONFIRMED,
             payments.incompleteFences(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    webhooks
+        .unrecordedDeliveries(ledgerId.value(), MAX_VIOLATIONS_PER_CHECK)
+        .forEach(u ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.WEBHOOK_DELIVERY_UNRECORDED,
+                    Map.of(
+                        "deliveryId", u.deliveryId().toString(),
+                        "endpointId", u.endpointId().toString(),
+                        "since", u.failedAt().toString(),
+                        "reason", "ATTEMPTS_EXHAUSTED_UNRECORDED"))));
     long entries = totals.stream().mapToLong(EntryTotals::entryCount).sum();
     return new Snapshot(isolation, transactions, entries, states.size(), violations, warnings);
   }

@@ -35,7 +35,7 @@ public record WebhookSettings(
     @DefaultValue Map<String, String> encryptionKeys,
     String activeKeyId,
     @DefaultValue List<String> httpAllowlist,
-    @DefaultValue({"1m", "5m", "30m", "2h", "6h", "12h", "24h"}) List<Duration> retryDelays,
+    @DefaultValue({"1m", "5m", "30m", "2h", "6h", "12h", "24h", "24h"}) List<Duration> retryDelays,
     @DefaultValue("0.2") double retryJitter,
     @DefaultValue("60s") Duration lease,
     @DefaultValue("10s") Duration connectTimeout,

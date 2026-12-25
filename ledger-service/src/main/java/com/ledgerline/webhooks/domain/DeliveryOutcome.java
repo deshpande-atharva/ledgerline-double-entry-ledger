@@ -12,9 +12,24 @@ import java.util.function.DoubleSupplier;
 public record DeliveryOutcome(
     DeliveryStatus status, Optional<Duration> retryAfter, boolean disableEndpoint) {
 
+  /** The outcome under the schedule's own attempt cap. */
   public static DeliveryOutcome decide(
       SendResult result,
       int cycleAttempts,
+      boolean endpointEnabled,
+      RetrySchedule schedule,
+      DoubleSupplier random) {
+    return decide(result, cycleAttempts, schedule.maxAttempts(), endpointEnabled, schedule, random);
+  }
+
+  /**
+   * The outcome when the delivery's cycle allows at most {@code maxAttempts} attempts: a failure
+   * with no attempt left under either the cap or the schedule is final.
+   */
+  public static DeliveryOutcome decide(
+      SendResult result,
+      int cycleAttempts,
+      int maxAttempts,
       boolean endpointEnabled,
       RetrySchedule schedule,
       DoubleSupplier random) {
@@ -27,7 +42,8 @@ public record DeliveryOutcome(
     if (!endpointEnabled) {
       return new DeliveryOutcome(DeliveryStatus.CANCELED, Optional.empty(), false);
     }
-    Optional<Duration> wait = schedule.next(cycleAttempts, random);
+    Optional<Duration> wait =
+        cycleAttempts >= maxAttempts ? Optional.empty() : schedule.next(cycleAttempts, random);
     return wait.map(d -> new DeliveryOutcome(DeliveryStatus.PENDING, Optional.of(d), false))
         .orElseGet(() -> new DeliveryOutcome(DeliveryStatus.FAILED, Optional.empty(), false));
   }

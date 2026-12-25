@@ -132,7 +132,7 @@ ledgerline:
     encryption-keys: {}
     active-key-id: ""
     http-allowlist: []
-    retry-delays: 1m,5m,30m,2h,6h,12h,24h
+    retry-delays: 1m,5m,30m,2h,6h,12h,24h,24h
     retry-jitter: 0.2
     lease: 60s
     connect-timeout: 10s

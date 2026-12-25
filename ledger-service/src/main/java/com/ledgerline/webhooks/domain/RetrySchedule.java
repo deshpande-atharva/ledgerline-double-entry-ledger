@@ -32,7 +32,7 @@ public record RetrySchedule(List<Duration> delays, double jitter) {
     }
   }
 
-  /** The default schedule: 1 m, 5 m, 30 m, 2 h, 6 h, 12 h, 24 h, with 20% jitter. */
+  /** The default schedule: 1 m, 5 m, 30 m, 2 h, 6 h, 12 h, 24 h, 24 h, with 20% jitter. */
   public static RetrySchedule standard() {
     return new RetrySchedule(
         List.of(
@@ -42,6 +42,7 @@ public record RetrySchedule(List<Duration> delays, double jitter) {
             Duration.ofHours(2),
             Duration.ofHours(6),
             Duration.ofHours(12),
+            Duration.ofHours(24),
             Duration.ofHours(24)),
         0.2);
   }

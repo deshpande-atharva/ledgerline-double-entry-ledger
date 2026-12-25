@@ -15,6 +15,7 @@ public record WebhookDelivery(
     int attemptCount,
     int cycleAttempts,
     int redeliveries,
+    int maxAttempts,
     Optional<Instant> nextAttemptAt,
     Optional<UUID> leaseId,
     Optional<Instant> leaseUntil,

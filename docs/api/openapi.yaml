@@ -5606,6 +5606,10 @@ components:
         leaseUntil:
           type: string
           format: date-time
+        maxAttempts:
+          type: integer
+          format: int32
+          description: Most attempts the current cycle may make
         nextAttemptAt:
           type: string
           format: date-time

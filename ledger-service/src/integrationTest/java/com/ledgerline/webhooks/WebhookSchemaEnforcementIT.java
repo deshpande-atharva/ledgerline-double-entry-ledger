@@ -147,12 +147,56 @@ class WebhookSchemaEnforcementIT extends PaymentsApiTest {
   }
 
   @Test
+  void aDeliveryNeverExceedsTheAttemptCapOfItsCycle() throws SQLException {
+    String row = " WHERE id = '" + deliveryId + "'";
+    rejected("LL132", "UPDATE ledger.webhook_deliveries SET max_attempts = 20" + row);
+    rejected(
+        CHECK_VIOLATION,
+        "INSERT INTO ledger.webhook_deliveries (id, endpoint_id, event_id, event_type, payload,"
+            + " status, next_attempt_at, max_attempts)"
+            + " SELECT gen_random_uuid(), endpoint_id, gen_random_uuid(), event_type, payload,"
+            + " 'PENDING', now(), 0 FROM ledger.webhook_deliveries"
+            + row);
+    execute(
+        "UPDATE ledger.webhook_deliveries SET status = 'DELIVERING', attempt_count = 1,"
+            + " cycle_attempts = 1, lease_id = gen_random_uuid(),"
+            + " lease_until = now() - interval '1 minute', next_attempt_at = NULL"
+            + row);
+    execute("ALTER TABLE ledger.webhook_deliveries DISABLE TRIGGER webhook_deliveries_guard");
+    try {
+      execute(
+          "UPDATE ledger.webhook_deliveries SET attempt_count = max_attempts,"
+              + " cycle_attempts = max_attempts"
+              + row);
+    } finally {
+      execute("ALTER TABLE ledger.webhook_deliveries ENABLE TRIGGER webhook_deliveries_guard");
+    }
+    rejected(
+        "LL132",
+        "UPDATE ledger.webhook_deliveries SET attempt_count = attempt_count + 1,"
+            + " cycle_attempts = cycle_attempts + 1, lease_id = gen_random_uuid(),"
+            + " lease_until = now() + interval '1 minute'"
+            + row);
+    execute(
+        "UPDATE ledger.webhook_deliveries SET status = 'FAILED', lease_id = NULL,"
+            + " lease_until = NULL, completed_at = now(),"
+            + " last_error_class = 'ATTEMPTS_EXHAUSTED_UNRECORDED'"
+            + row);
+    execute(
+        "UPDATE ledger.webhook_deliveries SET status = 'PENDING', cycle_attempts = 0,"
+            + " max_attempts = 3, redeliveries = redeliveries + 1, next_attempt_at = now(),"
+            + " completed_at = NULL"
+            + row);
+  }
+
+  @Test
   void aDeliveryExistsOncePerEndpointAndEvent() {
     rejected(
         UNIQUE_VIOLATION,
         "INSERT INTO ledger.webhook_deliveries (id, endpoint_id, event_id,"
-            + " event_type, payload, status, next_attempt_at)"
-            + " SELECT gen_random_uuid(), endpoint_id, event_id, event_type, payload, 'PENDING', now()"
+            + " event_type, payload, status, next_attempt_at, max_attempts)"
+            + " SELECT gen_random_uuid(), endpoint_id, event_id, event_type, payload, 'PENDING',"
+            + " now(), max_attempts"
             + " FROM ledger.webhook_deliveries WHERE id = '"
             + deliveryId
             + "'");

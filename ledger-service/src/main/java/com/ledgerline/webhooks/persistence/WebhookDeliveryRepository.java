@@ -4,6 +4,7 @@ import com.ledgerline.webhooks.domain.DeliveryAttempt;
 import com.ledgerline.webhooks.domain.DeliveryCursor;
 import com.ledgerline.webhooks.domain.DeliveryStatus;
 import com.ledgerline.webhooks.domain.SendResult;
+import com.ledgerline.webhooks.domain.UnrecordedDelivery;
 import com.ledgerline.webhooks.domain.WebhookDelivery;
 import com.ledgerline.webhooks.domain.WebhookEventType;
 import java.sql.ResultSet;
@@ -26,8 +27,11 @@ public class WebhookDeliveryRepository {
 
   private static final String COLUMNS =
       "d.id, d.endpoint_id, d.event_id, d.event_type, d.payload, d.status, d.attempt_count,"
-          + " d.cycle_attempts, d.redeliveries, d.next_attempt_at, d.lease_id, d.lease_until,"
+          + " d.cycle_attempts, d.redeliveries, d.max_attempts, d.next_attempt_at, d.lease_id, d.lease_until,"
           + " d.last_http_status, d.last_error_class, d.created_at, d.completed_at";
+
+  /** Error class of a delivery failed at claim time because its last attempt went unrecorded. */
+  public static final String ATTEMPTS_EXHAUSTED_UNRECORDED = "ATTEMPTS_EXHAUSTED_UNRECORDED";
 
   private static final String ATTEMPT_COLUMNS =
       "id, delivery_id, attempt_no, lease_id, signed_with, started_at, finished_at, http_status,"
@@ -45,14 +49,27 @@ public class WebhookDeliveryRepository {
     this.jdbc = jdbc;
   }
 
-  /** Creates a PENDING delivery due now, unless the endpoint already has one for the event. */
+  /** A delivery failed at claim time, without a request, because its cycle had no attempt left. */
+  public record Exhausted(UUID id, UUID endpointId, int attemptCount) {}
+
+  /**
+   * Creates a PENDING delivery due now with an attempt cycle of at most {@code maxAttempts}, unless
+   * the endpoint already has one for the event.
+   */
   public boolean insertIfAbsent(
-      UUID id, UUID endpointId, UUID eventId, WebhookEventType type, String payload) {
+      UUID id,
+      UUID endpointId,
+      UUID eventId,
+      WebhookEventType type,
+      String payload,
+      int maxAttempts) {
     return jdbc.sql(
                 "INSERT INTO ledger.webhook_deliveries (id, endpoint_id, event_id, event_type,"
-                    + " payload, status, next_attempt_at)"
-                    + " VALUES (:id, :endpointId, :eventId, :type, :payload, 'PENDING', now())"
+                    + " payload, status, next_attempt_at, max_attempts)"
+                    + " VALUES (:id, :endpointId, :eventId, :type, :payload, 'PENDING', now(),"
+                    + " :maxAttempts)"
                     + " ON CONFLICT (endpoint_id, event_id) DO NOTHING")
+            .param("maxAttempts", maxAttempts)
             .param("id", id)
             .param("endpointId", endpointId)
             .param("eventId", eventId)
@@ -65,14 +82,15 @@ public class WebhookDeliveryRepository {
   /**
    * Claims up to {@code limit} deliveries of enabled endpoints for an attempt: PENDING ones that
    * are due, and DELIVERING ones whose lease has expired. Rows locked by another worker are
-   * skipped. Each claimed delivery gets a new lease and its attempt counters advance.
+   * skipped, and so are deliveries whose cycle has no attempt left. Each claimed delivery gets a
+   * new lease and its attempt counters advance.
    */
   public List<Claimed> claim(int limit, Duration lease) {
     return jdbc.sql(
             "WITH due AS ("
                 + " SELECT d.id, d.status AS previous FROM ledger.webhook_deliveries d"
                 + " JOIN ledger.webhook_endpoints e ON e.id = d.endpoint_id"
-                + " WHERE e.status = 'ENABLED'"
+                + " WHERE e.status = 'ENABLED' AND d.cycle_attempts < d.max_attempts"
                 + "   AND ((d.status = 'PENDING' AND d.next_attempt_at <= now())"
                 + "     OR (d.status = 'DELIVERING' AND d.lease_until < now()))"
                 + " ORDER BY coalesce(d.next_attempt_at, d.lease_until), d.id"
@@ -89,6 +107,62 @@ public class WebhookDeliveryRepository {
         .query((rs, n) ->
             new Claimed(
                 delivery(rs, n), DeliveryStatus.DELIVERING.name().equals(rs.getString("previous"))))
+        .list();
+  }
+
+  /**
+   * Fails up to {@code limit} DELIVERING deliveries whose lease expired after the last attempt of
+   * their cycle: that attempt was sent but its outcome was never recorded, and no attempt is left.
+   * No request is made for them. Rows locked by another worker are skipped.
+   */
+  public List<Exhausted> failExhausted(int limit) {
+    return jdbc.sql(
+            "WITH exhausted AS ("
+                + " SELECT d.id FROM ledger.webhook_deliveries d"
+                + " WHERE d.status = 'DELIVERING' AND d.lease_until < now()"
+                + "   AND d.cycle_attempts >= d.max_attempts"
+                + " ORDER BY d.lease_until, d.id LIMIT :limit FOR UPDATE OF d SKIP LOCKED)"
+                + " UPDATE ledger.webhook_deliveries d SET status = 'FAILED', lease_id = NULL,"
+                + " lease_until = NULL, completed_at = now(), last_http_status = NULL,"
+                + " last_error_class = :errorClass"
+                + " FROM exhausted WHERE d.id = exhausted.id"
+                + " RETURNING d.id, d.endpoint_id, d.attempt_count")
+        .param("limit", limit)
+        .param("errorClass", ATTEMPTS_EXHAUSTED_UNRECORDED)
+        .query((rs, n) ->
+            new Exhausted(
+                rs.getObject("id", UUID.class),
+                rs.getObject("endpoint_id", UUID.class),
+                rs.getInt("attempt_count")))
+        .list();
+  }
+
+  /** The number of deliveries failed with an unrecorded last attempt and not redelivered. */
+  public long countUnrecorded() {
+    return jdbc.sql(
+            "SELECT count(*) FROM ledger.webhook_deliveries"
+                + " WHERE status = 'FAILED' AND last_error_class = :errorClass")
+        .param("errorClass", ATTEMPTS_EXHAUSTED_UNRECORDED)
+        .query(Long.class)
+        .single();
+  }
+
+  /** The ledger's deliveries failed with an unrecorded last attempt and not redelivered. */
+  public List<UnrecordedDelivery> unrecorded(UUID ledgerId, int limit) {
+    return jdbc.sql(
+            "SELECT d.id, d.endpoint_id, d.completed_at FROM ledger.webhook_deliveries d"
+                + " JOIN ledger.webhook_endpoints e ON e.id = d.endpoint_id"
+                + " WHERE e.ledger_id = :ledgerId AND d.status = 'FAILED'"
+                + "   AND d.last_error_class = :errorClass"
+                + " ORDER BY d.completed_at, d.id LIMIT :limit")
+        .param("ledgerId", ledgerId)
+        .param("errorClass", ATTEMPTS_EXHAUSTED_UNRECORDED)
+        .param("limit", limit)
+        .query((rs, n) ->
+            new UnrecordedDelivery(
+                rs.getObject("id", UUID.class),
+                rs.getObject("endpoint_id", UUID.class),
+                rs.getObject("completed_at", OffsetDateTime.class).toInstant()))
         .list();
   }
 
@@ -183,13 +257,18 @@ public class WebhookDeliveryRepository {
         .update();
   }
 
-  /** Restarts a FAILED or CANCELED delivery with a new attempt cycle; false if it was neither. */
-  public boolean redeliver(UUID id) {
+  /**
+   * Restarts a FAILED or CANCELED delivery with a new attempt cycle of at most {@code maxAttempts};
+   * false if it was neither.
+   */
+  public boolean redeliver(UUID id, int maxAttempts) {
     return jdbc.sql(
                 "UPDATE ledger.webhook_deliveries SET status = 'PENDING', cycle_attempts = 0,"
-                    + " redeliveries = redeliveries + 1, next_attempt_at = now(),"
-                    + " completed_at = NULL WHERE id = :id AND status IN ('FAILED', 'CANCELED')")
+                    + " max_attempts = :maxAttempts, redeliveries = redeliveries + 1,"
+                    + " next_attempt_at = now(), completed_at = NULL"
+                    + " WHERE id = :id AND status IN ('FAILED', 'CANCELED')")
             .param("id", id)
+            .param("maxAttempts", maxAttempts)
             .update()
         == 1;
   }
@@ -289,6 +368,7 @@ public class WebhookDeliveryRepository {
         rs.getInt("attempt_count"),
         rs.getInt("cycle_attempts"),
         rs.getInt("redeliveries"),
+        rs.getInt("max_attempts"),
         instant(rs, "next_attempt_at"),
         Optional.ofNullable(rs.getObject("lease_id", UUID.class)),
         instant(rs, "lease_until"),

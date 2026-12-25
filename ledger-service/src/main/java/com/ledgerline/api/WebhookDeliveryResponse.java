@@ -15,6 +15,7 @@ record WebhookDeliveryResponse(
     @Schema(description = "Attempts made in total") int attemptCount,
     @Schema(description = "Attempts since creation or the last manual redelivery")
         int cycleAttempts,
+    @Schema(description = "Most attempts the current cycle may make") int maxAttempts,
     int redeliveries,
     Instant nextAttemptAt,
     Instant leaseUntil,

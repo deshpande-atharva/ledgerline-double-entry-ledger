@@ -132,8 +132,10 @@
   deduplicate by event id. Ordering is not guaranteed.
 - Webhook endpoints are managed with `ledger:admin` keys. Merchants do not have their own API keys
   yet, so they cannot manage their endpoints themselves.
-- The retry schedule spans 44.6 hours nominally and at most 53.5 hours with jitter, a little under
-  two days plus attempt time.
+- The retry schedule spans 68.6 hours nominally and at most 82.3 hours with jitter, plus attempt
+  time.
+- A delivery failed with `ATTEMPTS_EXHAUSTED_UNRECORDED` stays a CRITICAL review item until it is
+  redelivered; there is no workflow to acknowledge it otherwise.
 - Encryption keys for signing secrets come from configuration. There is no managed key store and
   no job that re-encrypts existing secrets under a new key; rotating each endpoint's signing secret
   is the way to move secrets to a new key.

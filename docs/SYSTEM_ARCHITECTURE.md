@@ -970,9 +970,10 @@ payments, outbox and consumer modules do not depend on webhooks. ArchUnit enforc
 | `webhook_delivery_attempts` | One row per attempt: lease id, the secrets it was signed with, HTTP status or error class, latency and up to 256 bytes of the response; finished once, otherwise append-only. |
 | `webhook_idempotency_keys` | Idempotency records of endpoint creation, secret rotation and redelivery; the stored response never contains a secret. |
 
-Row triggers (`LL127` to `LL131`) allow only the transitions below, keep identities and bodies
+Row triggers (`LL127` to `LL132`) allow only the transitions below, keep identities and bodies
 immutable, require a claim to start a new attempt under a new lease and a redelivery to start a new
-attempt cycle, and make completed deliveries final. No webhook row can be deleted or truncated. The
+attempt cycle, refuse an attempt beyond the cycle's stored cap (`max_attempts`), and make completed
+deliveries final. No webhook row can be deleted or truncated. The
 runtime role may update only the mutable columns.
 
 ### Fan-out and dispatch
@@ -989,7 +990,8 @@ sequenceDiagram
     F->>DB: INSERT delivery per endpoint ON CONFLICT (endpoint_id, event_id) DO NOTHING
     F->>DB: COMMIT
     F->>K: commit offset
-    D->>DB: Txn A: claim due rows FOR UPDATE SKIP LOCKED, set DELIVERING with new lease, insert attempt
+    D->>DB: Txn A: fail lease-expired rows at their attempt cap (no request)
+    D->>DB: claim due rows with an attempt left FOR UPDATE SKIP LOCKED, set DELIVERING, insert attempt
     D->>DB: COMMIT
     D->>D: resolve host, check every address, sign with ACTIVE and RETIRING secrets
     D->>R: POST stored body to the checked address (no transaction open)
@@ -1009,7 +1011,8 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> PENDING: fan-out or test ping
     PENDING --> DELIVERING: claimed (attempt n, new lease)
-    DELIVERING --> DELIVERING: lease expired, claimed again (attempt n+1)
+    DELIVERING --> DELIVERING: lease expired, attempt left, claimed again (attempt n+1)
+    DELIVERING --> FAILED: lease expired at the attempt cap (ATTEMPTS_EXHAUSTED_UNRECORDED)
     DELIVERING --> SUCCEEDED: 2xx
     DELIVERING --> PENDING: failure, retries left
     DELIVERING --> FAILED: 410, or retries used up

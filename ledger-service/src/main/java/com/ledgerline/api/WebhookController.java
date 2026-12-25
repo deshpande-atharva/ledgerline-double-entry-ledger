@@ -402,6 +402,7 @@ class WebhookController {
         d.status().name(),
         d.attemptCount(),
         d.cycleAttempts(),
+        d.maxAttempts(),
         d.redeliveries(),
         d.nextAttemptAt().orElse(null),
         d.leaseUntil().orElse(null),

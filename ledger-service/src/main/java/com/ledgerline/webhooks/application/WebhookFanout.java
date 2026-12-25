@@ -27,16 +27,19 @@ public class WebhookFanout implements EventHandler {
   private final WebhookEndpointRepository endpoints;
   private final WebhookDeliveryRepository deliveries;
   private final WebhookMetrics metrics;
+  private final int maxAttempts;
 
   WebhookFanout(
       WebhookPayloads payloads,
       WebhookEndpointRepository endpoints,
       WebhookDeliveryRepository deliveries,
-      WebhookMetrics metrics) {
+      WebhookMetrics metrics,
+      WebhookSettings settings) {
     this.payloads = payloads;
     this.endpoints = endpoints;
     this.deliveries = deliveries;
     this.metrics = metrics;
+    this.maxAttempts = settings.retrySchedule().maxAttempts();
   }
 
   @Override
@@ -55,7 +58,12 @@ public class WebhookFanout implements EventHandler {
     for (PublicEvent event : events) {
       for (WebhookEndpoint endpoint : endpoints.subscribed(event.merchantId(), event.type())) {
         if (deliveries.insertIfAbsent(
-            UUID.randomUUID(), endpoint.id(), event.id(), event.type(), event.body())) {
+            UUID.randomUUID(),
+            endpoint.id(),
+            event.id(),
+            event.type(),
+            event.body(),
+            maxAttempts)) {
           metrics.created(event.type());
         }
       }

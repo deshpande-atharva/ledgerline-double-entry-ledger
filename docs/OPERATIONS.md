@@ -23,13 +23,14 @@ Ledgerline separates two kinds of findings:
 | Alert | Condition | Severity | First response |
 |---|---|---|---|
 | Invariant violation | `max(ledger_invariant_violations) > 0` | Page | Open the ledger's latest verification run (`GET /v1/verification-runs/{id}`), stop manual changes to that ledger, and investigate the listed subjects. A balance drift can be checked with a `VERIFY` balance rebuild; `REPAIR` only after the cause is understood. |
-| Contradicting callback | `delta(ledger_review_items{severity="CRITICAL"}[15m]) > 0`, or `ledger_review_items{severity="CRITICAL"} > 0` while the backlog is being worked | Page | A processor reports an outcome that contradicts a recorded definite one. Compare the callback (`processor_callbacks.raw_body`) with the payment's attempts and the processor's own records; the ledger was not changed by the callback. Correct a confirmed discrepancy with a reversal or adjustment. |
+| Contradicting callback or unrecorded webhook | `delta(ledger_review_items{severity="CRITICAL"}[15m]) > 0`, or `ledger_review_items{severity="CRITICAL"} > 0` while the backlog is being worked | Page | A processor reports an outcome that contradicts a recorded definite one. Compare the callback (`processor_callbacks.raw_body`) with the payment's attempts and the processor's own records; the ledger was not changed by the callback. Correct a confirmed discrepancy with a reversal or adjustment. For `webhook_delivery_unrecorded`: see "Unrecorded webhook attempts". |
 | Unconfirmed fence, unmatched callback or long-stuck payment | `ledger_review_items{severity="HIGH"} > 0` for 30 minutes | Ticket, same day | For a fence: the processor may still hold an authorization for a failed payment; ask the processor to void the authorization key. For an unmatched callback: find whether the processor key belongs to a payment of another integration or to a request Ledgerline never sent. For a payment in flight past the escalation threshold (`payment_in_flight_overdue`, `ESCALATED`): recovery has not run for hours; check the payment jobs as for late automatic handling, then the payment's attempts, and ask the processor for the operation's outcome by its key. |
 | Late automatic handling | `ledger_review_items{severity="MEDIUM"} > 0` for 30 minutes | Ticket | Callbacks stay `PENDING` or payments stay in flight when the payment jobs are not running or keep failing: check `ledgerline.payments.jobs.enabled`, the application log for job errors, and processor reachability (`ledger_payments_processor_calls_seconds` by outcome). |
 | Verifier not running | `sum(increase(ledger_verification_duration_seconds_count[30m])) == 0` | Ticket | The scheduled verification (`ledgerline.verification.schedule.*`) has stopped; check the scheduler log. |
 
-CRITICAL items do not clear by themselves: a `CONFLICT` callback stays recorded, and there is no
-review workflow yet, so alert on new ones (`delta`) once existing ones are known.
+CRITICAL items do not clear by themselves: a `CONFLICT` callback stays recorded, an unrecorded
+webhook delivery stays `FAILED` until it is redelivered, and there is no review workflow yet, so
+alert on new ones (`delta`) once existing ones are known.
 
 ## Event backbone
 
@@ -156,6 +157,7 @@ every attempt are visible through `GET /v1/merchants/{id}/webhook-deliveries` an
 | `ledger_webhooks_lease_expirations_total` | Deliveries claimed again after a lease expired; each is a possible duplicate send |
 | `ledger_webhooks_ssrf_rejections_total{stage,reason}` | URLs or addresses refused at registration or at send time |
 | `ledger_webhooks_redirects_refused_total` | Receivers that answered with a redirect |
+| `ledger_webhooks_attempts_exhausted_unrecorded_total` | Deliveries failed at claim without a request: their last attempt was sent but never recorded |
 
 ### Webhook alerts
 
@@ -166,13 +168,30 @@ every attempt are visible through `GET /v1/merchants/{id}/webhook-deliveries` an
 | Duplicate sends | `increase(ledger_webhooks_lease_expirations_total[15m]) > 0` | Ticket | Workers stopped mid-attempt or attempts outlasted the lease; check for restarts and for `lease` being shorter than connect plus request time. |
 | Send-time SSRF rejections | `increase(ledger_webhooks_ssrf_rejections_total{stage="send"}[1h]) > 0` | Ticket, same day | A registered host now resolves to an internal address. Find the endpoint from delivery attempts with error class `BLOCKED_ADDRESS`, disable it and contact the merchant. |
 
+### Unrecorded webhook attempts
+
+A delivery whose outcome cannot be recorded (transaction B fails, for example because the database
+rejects the update) is claimed again after each lease expiry until its attempt cycle is used up.
+It is then `FAILED` with error class `ATTEMPTS_EXHAUSTED_UNRECORDED`, counted by
+`ledger_webhooks_attempts_exhausted_unrecorded_total`, and reported as a CRITICAL verifier warning
+`webhook_delivery_unrecorded`.
+
+1. Find the cause in the application log: "Webhook delivery ... attempt was not recorded" lines
+   name the delivery and the exception class. Fix it before redelivering, or the next cycle fails
+   the same way.
+2. Ask the merchant whether they received the event (`Ledgerline-Event-Id`); the attempt rows show
+   when each request was sent.
+3. Redeliver with `POST /v1/webhook-deliveries/{id}/redeliveries`. The receiver deduplicates by
+   event id, so a redelivery is safe even if an earlier request arrived.
+
 ### Receiver outage
 
 1. Confirm from the delivery list (filter `status=PENDING`, or an endpoint's recent deliveries)
    that failures are one endpoint's, with error classes such as `CONNECTION_REFUSED`, `TIMEOUT` or
    5xx statuses.
 2. Nothing needs to be done while the outage lasts: deliveries retry on the schedule (1 m, 5 m,
-   30 m, 2 h, 6 h, 12 h, 24 h, each spread by up to 20%) and succeed once the receiver is back.
+   30 m, 2 h, 6 h, 12 h, 24 h, 24 h, each spread by up to 20%) and succeed once the receiver is
+   back.
 3. If the outage lasts long enough for the endpoint to be disabled (`FAILING`), follow
    "Auto-disabled endpoint" once the receiver is back.
 

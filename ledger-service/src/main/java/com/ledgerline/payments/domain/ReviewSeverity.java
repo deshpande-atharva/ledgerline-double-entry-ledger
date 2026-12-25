@@ -6,8 +6,10 @@ package com.ledgerline.payments.domain;
  * guarantees.
  *
  * <ul>
- *   <li>{@code CRITICAL}: a processor contradicts a recorded definite outcome; money may have moved
- *       differently from what the ledger says.
+ *   <li>{@code CRITICAL}: a processor contradicts a recorded definite outcome, so money may have
+ *       moved differently from what the ledger says; or a webhook delivery used up its attempts
+ *       with its last attempt sent but never recorded, so whether the merchant received it is
+ *       unknown.
  *   <li>{@code HIGH}: a failed authorization's fence is unconfirmed past its threshold, a callback
  *       stayed unmatched past its retry window, or a payment is still in flight past the escalation
  *       threshold; a processor may hold funds or know of an operation the ledger does not, or
@@ -25,6 +27,7 @@ public enum ReviewSeverity {
   public static final String CALLBACK_NEEDS_REVIEW = "callback_needs_review";
   public static final String FENCE_NOT_CONFIRMED = "fence_not_confirmed";
   public static final String PAYMENT_IN_FLIGHT_OVERDUE = "payment_in_flight_overdue";
+  public static final String WEBHOOK_DELIVERY_UNRECORDED = "webhook_delivery_unrecorded";
 
   /** Reason of an in-flight payment past the recovery threshold. */
   public static final String OVERDUE = "OVERDUE";
@@ -42,6 +45,7 @@ public enum ReviewSeverity {
             default -> MEDIUM;
           };
       case FENCE_NOT_CONFIRMED -> HIGH;
+      case WEBHOOK_DELIVERY_UNRECORDED -> CRITICAL;
       case PAYMENT_IN_FLIGHT_OVERDUE -> ESCALATED.equals(reason) ? HIGH : MEDIUM;
       default -> MEDIUM;
     };

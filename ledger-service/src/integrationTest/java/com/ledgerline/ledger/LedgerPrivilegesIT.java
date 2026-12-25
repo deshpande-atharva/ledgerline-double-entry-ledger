@@ -183,6 +183,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "last_http_status",
                         "lease_id",
                         "lease_until",
+                        "max_attempts",
                         "next_attempt_at",
                         "redeliveries",
                         "status")),

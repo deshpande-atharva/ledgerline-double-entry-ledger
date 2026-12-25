@@ -34,10 +34,14 @@ Option 3.
   unique key prevents a second delivery even when the topic is replayed under a new inbox name.
 - **Public event ids** are derived deterministically from the internal event id and the public
   type (name-based UUID), so the same internal event always yields the same public ids.
-- **Claim (transaction A).** `SELECT ... FOR UPDATE OF d SKIP LOCKED` picks due `PENDING` rows and
-  `DELIVERING` rows whose lease expired, of enabled endpoints. Each is set to `DELIVERING` with a
-  new lease id and `lease_until = now() + lease`, its attempt counters incremented, and an attempt
-  row inserted naming the secrets it is signed with. Then commit.
+- **Claim (transaction A).** First, `DELIVERING` rows whose lease expired and whose attempt cycle
+  is used up (`cycle_attempts >= max_attempts`) are set to `FAILED` with error class
+  `ATTEMPTS_EXHAUSTED_UNRECORDED`, without a request: their last attempt was sent but never
+  recorded. Each is a CRITICAL review item. Then `SELECT ... FOR UPDATE OF d SKIP LOCKED` picks due
+  `PENDING` rows and `DELIVERING` rows whose lease expired, of enabled endpoints, that still have
+  an attempt left. Each is set to `DELIVERING` with a new lease id and
+  `lease_until = now() + lease`, its attempt counters incremented, and an attempt row inserted
+  naming the secrets it is signed with. Then commit.
 - **Send.** Outside any transaction: decrypt the signing secrets in memory, sign, `POST` the stored
   bytes with a 10 s connect and 10 s total limit, no redirects, no retries in the client, reading at
   most 256 bytes of the response. The lease (60 s) is longer than connect plus request time.
@@ -45,8 +49,9 @@ Option 3.
   delivery is no longer `DELIVERING` under this lease id, another worker took over after the lease
   expired: record the attempt only. Otherwise apply the outcome: 2xx `SUCCEEDED`; 410 `FAILED` and
   the endpoint disabled (`GONE`); anything else `PENDING` with the next delay of the retry schedule
-  (1 m, 5 m, 30 m, 2 h, 6 h, 12 h, 24 h, each spread by up to 20%), or `FAILED` when the schedule is
-  used up; `CANCELED` if the endpoint was disabled meanwhile.
+  (1 m, 5 m, 30 m, 2 h, 6 h, 12 h, 24 h, 24 h, each spread by up to 20%), or `FAILED` when the
+  schedule or the delivery's attempt cap is used up; `CANCELED` if the endpoint was disabled
+  meanwhile.
 - **Auto-disable.** After a failed delivery, if the endpoint's last N completed deliveries (5) all
   failed and none succeeded within a period (72 h), the endpoint is disabled (`FAILING`) and its
   pending deliveries are canceled in the same transaction.
@@ -84,3 +89,21 @@ Option 3.
   deliveries, at a cost in throughput and head-of-line blocking.
 - Merchant-scoped API keys arrive; endpoint management then moves from `ledger:admin` to the
   merchant's own keys.
+
+## Amendment: attempt cap enforced at claim
+
+The first version capped attempts only when an outcome was recorded. A delivery whose outcome
+could never be recorded (transaction B failing every time) stayed `DELIVERING`, was claimed again
+after each lease expired, and was sent indefinitely. Two changes close this:
+
+- Each delivery stores `max_attempts`, the attempt cap of its current cycle, taken from the retry
+  schedule when the delivery is created and again when it is redelivered. The cap is stored rather
+  than read from configuration so that the database can enforce it: the delivery guard (`LL132`)
+  rejects entering `DELIVERING` beyond the cap and any change of the cap outside a redelivery. A
+  configuration change applies to new cycles only.
+- The claim never selects a delivery without an attempt left, and fails a lease-expired delivery
+  at its cap without a request (`ATTEMPTS_EXHAUSTED_UNRECORDED`). Whether the receiver got the last
+  request is unknown, so the delivery is a CRITICAL review item (`webhook_delivery_unrecorded`)
+  until a person redelivers it.
+
+The default schedule gained a second 24-hour delay: nine attempts over 68.6 hours nominal.

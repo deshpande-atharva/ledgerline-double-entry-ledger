@@ -249,6 +249,48 @@ class WebhookDeliveryIT extends EventsIntegrationTest {
   }
 
   @Test
+  void aDeliveryWhoseOutcomeIsNeverRecordedStopsAtItsAttemptCap() {
+    PaymentFixture f = fixture(0, "0.00", null);
+    WebhookApi.Endpoint endpoint =
+        webhooks.register(admin, f.merchantId(), receiver.url("/unrecorded"), "payment.captured");
+    double exhaustedBefore = counter("ledger.webhooks.attempts.exhausted.unrecorded");
+    observer.stopEverySendTo(endpoint.id());
+    UUID delivery;
+    JsonNode failed;
+    try {
+      delivery = ping(endpoint.id());
+      failed = awaitDelivery(delivery, "FAILED");
+      sleep(Duration.ofSeconds(4));
+    } finally {
+      observer.resume(endpoint.id());
+    }
+
+    int cap = failed.path("maxAttempts").asInt();
+    assertThat(cap).isEqualTo(5);
+    assertThat(receiver.received("/unrecorded"))
+        .as("one request per attempt of the cycle, none after the cap")
+        .hasSize(cap);
+    assertThat(failed.path("lastErrorClass").asString()).isEqualTo("ATTEMPTS_EXHAUSTED_UNRECORDED");
+    assertThat(failed.path("attemptCount").asInt()).isEqualTo(cap);
+    assertThat(failed.path("attempts")).hasSize(cap);
+    assertThat(webhooks.delivery(admin, delivery).json().path("status").asString())
+        .isEqualTo("FAILED");
+    assertThat(counter("ledger.webhooks.attempts.exhausted.unrecorded"))
+        .isEqualTo(exhaustedBefore + 1);
+
+    Response run = post("/v1/ledgers/" + f.ledger().ledgerId() + "/verification-runs", admin, null);
+    assertThat(run.status()).as(run.text()).isEqualTo(201);
+    List<String> unrecorded = new ArrayList<>();
+    for (JsonNode w : run.json().path("warnings")) {
+      if (w.path("check").asString().equals("webhook_delivery_unrecorded")) {
+        unrecorded.add(
+            w.path("detail").path("deliveryId").asString() + ":" + w.path("severity").asString());
+      }
+    }
+    assertThat(unrecorded).containsExactly(delivery + ":CRITICAL");
+  }
+
+  @Test
   void paymentsSucceedDuringABrokerOutageAndWebhooksFollowAfterIt() {
     awaitOutboxDrained(WAIT);
     PaymentFixture f = fixture(0, "0.00", null);

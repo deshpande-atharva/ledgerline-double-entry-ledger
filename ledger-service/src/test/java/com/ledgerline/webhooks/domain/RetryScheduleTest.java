@@ -10,16 +10,17 @@ import org.junit.jupiter.api.Test;
 class RetryScheduleTest {
 
   @Test
-  void theStandardScheduleSpansAboutTwoAndAHalfDays() {
+  void theStandardScheduleSpansAboutThreeDays() {
     RetrySchedule schedule = RetrySchedule.standard();
-    assertThat(schedule.maxAttempts()).isEqualTo(8);
+    assertThat(schedule.maxAttempts()).isEqualTo(9);
     assertThat(schedule.next(1, () -> 0.5)).contains(Duration.ofMinutes(1));
     assertThat(schedule.next(4, () -> 0.5)).contains(Duration.ofHours(2));
     assertThat(schedule.next(7, () -> 0.5)).contains(Duration.ofHours(24));
-    assertThat(schedule.next(8, () -> 0.5)).isEmpty();
-    Duration nominal = Duration.ofMinutes(1 + 5 + 30).plusHours(2 + 6 + 12 + 24);
-    assertThat(nominal).isBetween(Duration.ofHours(44), Duration.ofHours(45));
-    assertThat(schedule.longestCycle()).isBetween(Duration.ofHours(52), Duration.ofHours(54));
+    assertThat(schedule.next(8, () -> 0.5)).contains(Duration.ofHours(24));
+    assertThat(schedule.next(9, () -> 0.5)).isEmpty();
+    Duration nominal = Duration.ofMinutes(1 + 5 + 30).plusHours(2 + 6 + 12 + 24 + 24);
+    assertThat(nominal).isBetween(Duration.ofHours(68), Duration.ofHours(69));
+    assertThat(schedule.longestCycle()).isBetween(Duration.ofHours(82), Duration.ofHours(83));
   }
 
   @Test

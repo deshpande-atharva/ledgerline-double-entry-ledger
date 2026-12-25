@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
  * same snapshot as the verifier's ledger checks.
  */
 @Service
-public class PaymentConsistencyReader {
+public class PaymentConsistencyReader implements ReviewItemSource {
 
   private final PaymentConsistencyQueries queries;
   private final PaymentSettings settings;
@@ -96,6 +96,7 @@ public class PaymentConsistencyReader {
   }
 
   /** Open review items across the database by severity, in a transaction of their own. */
+  @Override
   @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
   public Map<ReviewSeverity, Long> reviewItemCounts() {
     Instant now = clock.instant();

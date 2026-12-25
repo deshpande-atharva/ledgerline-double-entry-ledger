@@ -14,6 +14,7 @@ import com.ledgerline.webhooks.domain.WebhookUrl;
 import com.ledgerline.webhooks.domain.WebhookUrl.RejectedUrlException;
 import com.ledgerline.webhooks.persistence.WebhookDeliveryRepository;
 import com.ledgerline.webhooks.persistence.WebhookDeliveryRepository.Claimed;
+import com.ledgerline.webhooks.persistence.WebhookDeliveryRepository.Exhausted;
 import com.ledgerline.webhooks.persistence.WebhookEndpointRepository;
 import com.ledgerline.webhooks.persistence.WebhookSecretRepository;
 import java.nio.charset.StandardCharsets;
@@ -126,6 +127,14 @@ public class WebhookDispatcher {
   }
 
   private List<Claim> claim() {
+    for (Exhausted exhausted : deliveries.failExhausted(settings.dispatcher().batchSize())) {
+      metrics.exhaustedUnrecorded();
+      metrics.completed(exhausted.attemptCount());
+      log.error(
+          "Webhook delivery {} failed without another request: its last attempt was sent but never"
+              + " recorded and its attempt cycle is used up; it needs review",
+          exhausted.id());
+    }
     List<Claim> claims = new ArrayList<>();
     for (Claimed claimed : deliveries.claim(settings.dispatcher().batchSize(), settings.lease())) {
       WebhookDelivery delivery = claimed.delivery();
@@ -223,6 +232,7 @@ public class WebhookDispatcher {
         DeliveryOutcome.decide(
             result,
             delivery.cycleAttempts(),
+            delivery.maxAttempts(),
             enabled,
             schedule,
             () -> ThreadLocalRandom.current().nextDouble());

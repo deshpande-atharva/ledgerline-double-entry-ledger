@@ -19,6 +19,7 @@ public class RecordingDispatchObserver implements DispatchObserver {
   private final AtomicInteger sendsInsideTransaction = new AtomicInteger();
   private final Set<UUID> stopAfterSend = ConcurrentHashMap.newKeySet();
   private final Set<UUID> stopNextSendTo = ConcurrentHashMap.newKeySet();
+  private final Set<UUID> stopEverySendTo = ConcurrentHashMap.newKeySet();
 
   @Override
   public void beforeSend(WebhookDelivery delivery) {
@@ -31,7 +32,9 @@ public class RecordingDispatchObserver implements DispatchObserver {
 
   @Override
   public void afterSend(WebhookDelivery delivery, SendResult result) {
-    if (stopAfterSend.remove(delivery.id()) || stopNextSendTo.remove(delivery.endpointId())) {
+    if (stopAfterSend.remove(delivery.id())
+        || stopNextSendTo.remove(delivery.endpointId())
+        || stopEverySendTo.contains(delivery.endpointId())) {
       throw new IllegalStateException("worker stopped after sending delivery " + delivery.id());
     }
   }
@@ -44,6 +47,15 @@ public class RecordingDispatchObserver implements DispatchObserver {
   /** The next attempt to this endpoint stops after its request, before recording the outcome. */
   public void stopNextSendTo(UUID endpointId) {
     stopNextSendTo.add(endpointId);
+  }
+
+  /** Every attempt to this endpoint stops after its request, until {@link #resume} is called. */
+  public void stopEverySendTo(UUID endpointId) {
+    stopEverySendTo.add(endpointId);
+  }
+
+  public void resume(UUID endpointId) {
+    stopEverySendTo.remove(endpointId);
   }
 
   public int sends() {
