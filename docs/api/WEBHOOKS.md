@@ -222,15 +222,17 @@ With Express, read the body raw, for example `express.raw({ type: "application/j
 
 ## Secret rotation
 
-Creating an endpoint returns its signing secret once. Ledgerline stores it encrypted and never
-shows it again. To rotate, call `POST /v1/webhook-endpoints/{id}/secret-rotations` with an
-`Idempotency-Key`. The response contains the new secret, once.
+A signing secret is returned exactly once: in the response that creates the endpoint, or in the
+response of the rotation that creates it. Ledgerline stores it encrypted and never shows it again.
+Replaying either request with the same `Idempotency-Key` returns the stored response without the
+secret. If you lose a secret, you cannot retrieve it: rotate to get a new one. To rotate, call
+`POST /v1/webhook-endpoints/{id}/secret-rotations` with an `Idempotency-Key`. The response
+contains the new secret, once.
 
 After a rotation the old secret stays in use for an overlap period, 24 hours by default. During the
 overlap every request carries two `v1` signatures, one per secret, so a receiver holding either
 secret can verify it. Deploy the new secret within the overlap. After the overlap the old secret
-is retired and requests carry only the new signature. Replaying a rotation request with the same
-idempotency key returns the stored response without the secret.
+is retired and requests carry only the new signature.
 
 ## Retries
 
