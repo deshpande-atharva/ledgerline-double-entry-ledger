@@ -472,6 +472,58 @@ processor can have started its own window, so Ledgerline stops accepting capture
 the processor would. A processor that refuses a late capture anyway gives a definite rejection
 with no effect.
 
+## Card settlement
+
+### T+N, cutoffs and business days
+
+A processor does not pay each capture as it happens. It groups a day's captures and refunds and
+pays their net amount a fixed number of business days later: T+1 means one business day after the
+trade day. Which day an item trades on depends on a **cutoff**, a time of day in the processor's
+time zone: an item recorded before the cutoff of a business day belongs to that day; one recorded
+at or after it, or on a weekend or holiday, belongs to the next business day. Banks do not move
+money on weekends and holidays, so business days are counted on a calendar of the market the
+processor settles in. Ledgerline models this with a business calendar (time zone and holidays)
+and settlement terms per processor integration and currency (calendar, cutoff, lag), and computes
+`settlement date = trade day + lag business days` with a pure function
+([ADR-0033](adr/0033-settlement-calendar-rules.md)). Cutoffs falling in a daylight-saving gap move
+forward by the gap; in an overlap the earlier instant counts.
+
+### Processor fees versus platform fees
+
+Two different fees appear around a card payment:
+
+- the **platform fee** is what Ledgerline's operator charges the merchant, posted at capture from
+  the merchant payable to `FEE_REVENUE` (see "Fees" above);
+- the **processor fee** is what the processor charges the platform, withheld from the payout. It
+  is known from the processor's fee schedule (here basis points rounded HALF_EVEN plus a fixed
+  amount, capped at the item's gross) and is booked at settlement to `PROCESSOR_FEE_EXPENSE`.
+
+Whether a processor charges a fee on refunds varies; each fee schedule says so (`NONE` by default,
+or `CHARGE` with the same formula on the refund's absolute amount).
+
+### Settlement accounting and negative batches
+
+Until settlement, the processor receivable holds what the processor owes for captures less
+refunds. When a batch closes, the receivable is relieved of the batch's gross G, the processor's
+fee F is expensed, and the net N = G - F is moved to settlement clearing, the amount the platform
+expects to receive ([ADR-0032](adr/0032-settlement-accounting.md)). When refunds exceed captures,
+G is negative: the receivable is debited, and clearing is credited because the platform owes the
+processor; the processor will deduct it from a later payout or debit the platform's account.
+
+Worked example (USD, cents; fee 250 bps + 10 per capture, no refund fee): captures of 10000 and
+5001, a refund of 1000 on the same day give G = 14001; fees round_half_even(10000 x 0.025) + 10 =
+260 and round_half_even(5001 x 0.025) + 10 = 125 + 10 = 135, so F = 395 and N = 13606. The
+settlement transaction credits the receivable 14001, debits clearing 13606 and debits processor
+fee expense 395.
+
+### Why bank cash waits for reconciliation
+
+Closing a batch fixes what the processor should pay, not what arrives. A payout can be short, late,
+split or missing, and only the bank statement shows what reached the account. Posting bank cash at
+settlement would book money the bank has not confirmed, so the expected net stays in settlement
+clearing until reconciliation matches a statement line and moves it to bank cash; a difference
+becomes a break to explain, not a silent error in the cash balance.
+
 ## Value date and booking order
 
 - **Booking (posting) time** is when the ledger records the transaction. It defines the order of

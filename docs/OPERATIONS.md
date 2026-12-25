@@ -245,3 +245,71 @@ Signing secrets are encrypted under the key named by `ledgerline.webhooks.active
    (`webhook_secrets.key_id`), wait until those secrets are `RETIRED`, then remove the old key.
    Removing a key that still has `ACTIVE` or `RETIRING` secrets makes their deliveries fail with
    `SECRET_UNAVAILABLE`.
+
+## Settlement
+
+Settlement jobs assign captured and refunded card items to one batch per processor, currency and
+settlement date and close the batch with one `SETTLEMENT` posting
+([SYSTEM_ARCHITECTURE](SYSTEM_ARCHITECTURE.md#settlement), [ADR-0031](adr/0031-spring-batch-settlement-jobs.md)).
+A settlement problem never changes payments: at worst the processor receivable stays high until
+the batch closes. Batches are listed by `GET /v1/ledgers/{ledgerId}/settlement-batches` and shown
+with their items by `GET /v1/settlement-batches/{batchId}`; job executions by
+`GET /v1/settlement-jobs/{executionId}`.
+
+### Settlement metrics
+
+| Metric | Meaning |
+|---|---|
+| `ledger_settlement_job_executions_total{status}` | Finished job executions by Spring Batch status (`COMPLETED`, `FAILED`, ...) |
+| `ledger_settlement_items_assigned_total{integration,currency}` | Items inserted into batches |
+| `ledger_settlement_items_late_total{integration,currency}` | Items assigned to a batch later than their own settlement date |
+| `ledger_settlement_items_deferred_total{integration,currency}` | Items found for a batch that had already closed; they wait for a later date |
+| `ledger_settlement_batch_close_duration_seconds{integration,currency}` | Time to close and post a batch |
+| `ledger_settlement_items_overdue` | Items still unassigned longer than `ledgerline.settlement.overdue-threshold` (default 2 days) past their settlement date, as of the last verifier run |
+
+### Settlement alerts
+
+| Alert | Condition | Severity | First response |
+|---|---|---|---|
+| Settlement job failed | `increase(ledger_settlement_job_executions_total{status="FAILED"}[1h]) > 0` | Ticket, same day | See "Failed settlement job". |
+| Overdue settlement items | `ledger_settlement_items_overdue > 0` (also a HIGH review item `settlement_items_overdue`) | Ticket, same day | See "Overdue items". |
+| Late items | `increase(ledger_settlement_items_late_total[1d]) > 0` | Information | Items captured before a cutoff committed after their batch closed, or a job ran late. They settle in the next batch; reconciliation will show them as timing differences against the processor's report. |
+
+### Failed settlement job
+
+1. Read the execution: `GET /v1/settlement-jobs/{executionId}` shows the failed step, its counts
+   and the exit description; the application log has the exception.
+2. Fix the cause. Common ones: missing settlement terms or fee schedule for the currency
+   (`SETTLEMENT_TERMS_NOT_FOUND`, `FEE_SCHEDULE_NOT_FOUND`), no settlement clearing or processor
+   fee expense account in the batch's currency (`SETTLEMENT_ACCOUNT_MISSING`: create it with
+   `POST /v1/ledgers/{ledgerId}/accounts` and `systemRole`), or no open accounting period at the
+   close time.
+3. Restart with `POST /v1/settlement-jobs/{executionId}/restart`, or launch the same batch again
+   with `POST /v1/settlement-jobs`. The job resumes at the failed step; items already assigned are
+   not assigned again and a batch already closed is not posted again.
+4. A launch answered with `SETTLEMENT_JOB_RUNNING` means another instance or the scheduler is
+   running that batch now; wait and read its execution instead.
+
+### Overdue items
+
+An item is overdue when its settlement date is more than the threshold in the past and it is in no
+batch. The review item names the processor, the latest settlement date concerned and the count.
+
+1. Check that the scheduler is enabled (`ledgerline.settlement.scheduler.enabled`) and look for
+   failed executions of that processor.
+2. Check the integration's settlement terms and calendar: a processor without terms for the
+   currency is never settled.
+3. Launch the missing dates with `POST /v1/settlement-jobs` (only dates whose last cutoff has
+   passed are accepted). The scheduler re-launches only `catch-up-days` business days back.
+
+### Calendar changes
+
+Holidays are added with `PUT /v1/business-calendars/{code}/holidays/{date}` and removed with
+`DELETE` ([ADR-0033](adr/0033-settlement-calendar-rules.md)). A change never alters a closed
+batch, and items already in an open batch stay there. Make holiday changes before the batches of
+the affected dates are assembled, that is before the cutoff of the last trade day settling on
+them. A holiday added afterwards leaves the batch already closed for that date in place: the
+processor will report those items on another date, and reconciliation shows them as timing
+differences. Settlement terms (cutoff, lag) changed with `PUT
+/v1/processor-integrations/{code}/settlement-terms/{currency}` apply from the next job run in the
+same way.

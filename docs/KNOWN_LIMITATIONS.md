@@ -147,6 +147,33 @@
 - The TypeScript verification snippet in `docs/api/WEBHOOKS.md` is not run by the build (the Java
   snippet is compiled and tested from the document).
 
+## Settlement
+
+- Settlement jobs run synchronously in the thread that launches them: an administrator's launch
+  holds its HTTP request open until the batch is closed, and the scheduler runs batches one after
+  another.
+- The settlement job's reader queries the payments module's `payment_intents` and
+  `payment_refunds` tables directly, in one query with an anti-join against `settlement_items`.
+  This departs from the rule that modules read only their own tables
+  ([ADR-0031](adr/0031-spring-batch-settlement-jobs.md)); the alternative is a payments-owned query
+  interface that returns settleable items given an exclusion set.
+- `SettlementJobService.launch` itself accepts a settlement date whose last cutoff has not passed
+  (the scheduler never asks for one); the API refuses such dates. A batch assembled early closes
+  without items captured after the launch, which then settle late in the next batch.
+- Saturdays and Sundays are the only weekend days, and each processor has one cutoff per day.
+- No fee is returned when a refunded capture is settled; refund fees are either charged with the
+  capture formula or not at all.
+- Bank cash is not posted at settlement: settlement clearing holds expected payouts until
+  reconciliation is built. Settlement transactions cannot be reversed; corrections will be
+  adjustments made from reconciliation.
+- Spring Batch job history is never deleted.
+- The simulator records an operation's time when it applies it, not the time Ledgerline records
+  it, so items near a cutoff can fall on different trade days in the two systems; the simulator's
+  report shows those as timing differences, which is realistic for reconciliation but means a
+  zero-discrepancy report matches Ledgerline exactly only away from cutoffs.
+- The simulator's settlement reports are synthetic (a CSV format of this project, format
+  version 1 in its header line), not any real processor's format.
+
 ## Build and tooling
 
 - The compiler runs with `-Xlint:all` but warnings are not yet treated as errors.

@@ -78,7 +78,7 @@ them only through `ledger.application`.
 | `outbox` | Transactional outbox: `OutboxWriter` (the only writer of events), the single-leader relay that publishes to Kafka, topic provisioning, schema registration and backlog metrics. Implemented. |
 | `consumer` | Idempotent consumer framework: inbox in the effect's transaction, acknowledgement after commit, version parking, retries, dead-letter topics and replay. Implemented. |
 | `activity` | Merchant activity projection built from payment events, with rebuild and a health report. Implemented. |
-| `settlement` | End-of-day settlement batches, cutoffs, expected-settlement items. |
+| `settlement` | Business calendars, settlement terms and processor fee schedules; Spring Batch jobs assigning captured and refunded card items to settlement batches and posting each batch at close; settlement verifier queries. Implemented. |
 | `reconciliation` | Multi-pass matching of statement lines and payout items against expected settlement items; break creation, classification and lifecycle. |
 | `verifier` | Independent checks of invariants: trial balance, balance drift, orphaned or double-matched items. |
 | `api` | REST controllers, request validation, error mapping, idempotency-key handling at the edge. |
@@ -562,10 +562,11 @@ the reverse:
 1. idempotency key (the claim on `idempotency_keys` or `payment_idempotency_keys`);
 2. payment row (`FOR UPDATE`; `FOR UPDATE SKIP LOCKED` in the resolver and crash recovery);
 3. reversal target (advisory lock, reversals only);
-4. period administration (advisory, opening and closing periods only), then the accounting period
+4. settlement batch row (`FOR UPDATE`, batch close only; item inserts share-lock it);
+5. period administration (advisory, opening and closing periods only), then the accounting period
    (gate, then row: shared and `FOR SHARE` for postings, exclusive and `FOR UPDATE` for close);
-5. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
-6. `account_balances` rows, in ascending `account_id`, in one statement.
+6. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
+7. `account_balances` rows, in ascending `account_id`, in one statement.
 
 The period close locks the period and then reads entries; it never locks balance rows. Release
 and expiry take no period lock because discarding writes no transaction. The expiry job locks
@@ -576,7 +577,10 @@ takes its key, then the payment row, and only then the ledger locks of the posti
 operation it performs; no payment lock is held during a processor call. A processor callback
 inserts its inbox row first, then locks the payment row, then takes the ledger locks of what it
 applies. A balance rebuild repair
-locks only balance rows, in ascending order.
+locks only balance rows, in ascending order. A settlement close locks its batch row, then lets the
+posting engine take the period gate and the receivable, clearing and fee expense balance rows; a
+settlement job's session advisory lock is held on a separate connection outside any transaction
+and is never waited for.
 
 Writing an outbox event adds no lock: its aggregate version is allocated while the operation
 already holds the aggregate's lock (the payment row for payment and refund events, the new row for
@@ -865,6 +869,7 @@ transaction. End-to-end exactly-once delivery is not claimed.
 | `RefundStatusChanged` | `ledgerline.payments` | payment id | a payment timeline row records a refund transition |
 | `FxConversionExecuted` | `ledgerline.fx` | conversion id | an FX conversion is recorded |
 | `AccountingPeriodClosed` | `ledgerline.periods` | period id | a period is closed, with its closing balances |
+| `SettlementBatchClosed` | `ledgerline.settlement` | batch id | a settlement batch is closed, with its totals and settlement transaction |
 
 Schemas are Avro records in namespace `com.ledgerline.events.v1`
 (`ledger-service/src/main/avro`), registered under `RecordNameStrategy` subjects with FULL_TRANSITIVE
@@ -1031,6 +1036,98 @@ connection goes to exactly those addresses while `Host` and TLS SNI keep the hos
 ([ADR-0030](adr/0030-webhook-ssrf-protection.md)). Redirects are refused, there are no client
 retries or proxies, the connect and total limits are 10 s each, and at most 256 bytes of the
 response are read. The same address checks run when an endpoint is registered or its URL changes.
+
+## Settlement
+
+The `settlement` module (`com.ledgerline.settlement`: `domain`, `application`, `persistence`)
+groups each processor's captured and refunded card items into one batch per settlement date and
+posts the batch when it closes ([ADR-0031](adr/0031-spring-batch-settlement-jobs.md),
+[ADR-0032](adr/0032-settlement-accounting.md), [ADR-0033](adr/0033-settlement-calendar-rules.md)).
+It posts only through `ledger.application.SettlementPostings`; ArchUnit keeps its domain free of
+Spring, JDBC and Spring Batch.
+
+### Settlement tables
+
+| Table | Contents | Rules |
+|---|---|---|
+| `business_calendars` | code, IANA time zone | zone checked against `pg_timezone_names`; immutable, never deleted (`LL140`) |
+| `calendar_holidays` | calendar, date, name | unique per calendar and date; deletable, never updated |
+| `settlement_terms` | integration, currency, calendar, cutoff local time, lag (0 to 30 business days) | one row per integration and currency; only the terms and audit columns change |
+| `processor_fee_schedules` | integration, currency, basis points (0 to 10,000), fixed minor units, refund policy (`NONE`, `CHARGE`) | one row per integration and currency; only the fee and audit columns change |
+| `settlement_batches` | integration, ledger, processor, currency, settlement date, status, totals, settlement transaction, closer, close time | unique per integration, ledger, currency and date; created `OPEN`, then `CLOSING`, then `CLOSED`; totals present exactly when closed, net = gross - fee; a transaction exactly when money moved; closed batches final and never deleted (`LL141`); a commit never leaves one `CLOSING` and closed totals equal the items (`LL143`) |
+| `settlement_items` | batch, payment or refund, source transaction, kind, gross (captures positive, refunds negative), processor fee, net, recorded time, late flag | unique source transaction; fee between 0 and the absolute gross; admitted only into an `OPEN` batch and only for a POSTED card capture or succeeded refund of the batch's processor, ledger and currency with the exact signed amount and time (`LL142`, which share-locks the batch row); immutable and never deleted |
+
+Spring Batch's job repository lives in schema `batch` (`BATCH_` tables created by migration, not
+by Spring Batch). Runtime privileges are listed in [ADR-0031](adr/0031-spring-batch-settlement-jobs.md).
+
+### Job flow
+
+```mermaid
+flowchart TD
+    trigger["Scheduler after cutoff + grace, or POST /v1/settlement-jobs"] --> lock{"Session advisory lock on the batch"}
+    lock -- taken --> running["SETTLEMENT_JOB_RUNNING"]
+    lock -- acquired --> instance{"Job instance for integration, ledger, currency, date"}
+    instance -- completed --> noop["Return the completed execution (alreadyComplete)"]
+    instance -- new or failed --> assign
+    subgraph assign["assignItemsStep: one transaction per chunk"]
+        read["Read settleable captures and refunds recorded before settledBefore, not yet in a batch (keyset)"] --> price["Recompute settlement date, compute fee, mark late"]
+        price --> write["Create batch OPEN if absent; insert items ON CONFLICT DO NOTHING; skip if batch not OPEN"]
+    end
+    assign --> close
+    subgraph close["closeBatchStep: one transaction"]
+        lockrow["Lock batch row FOR UPDATE; stop if absent or CLOSED"] --> closing["OPEN -> CLOSING; total the items"]
+        closing --> post["Post SETTLEMENT through the posting engine (period gate, balance rows)"]
+        post --> closed["CLOSING -> CLOSED; write SettlementBatchClosed to the outbox"]
+    end
+```
+
+### Batch state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> OPEN: first chunk with items
+    OPEN --> CLOSING: close step, under the row lock
+    CLOSING --> CLOSED: same transaction (a commit in CLOSING is rejected)
+    CLOSED --> [*]
+```
+
+Items enter only `OPEN` batches. An item found after its batch closed waits and is assigned,
+marked late, to the batch of a later settlement date.
+
+### Accounting flow
+
+```mermaid
+flowchart LR
+    capture["Capture: DR processor receivable, CR merchant payable"] --> recv[("Processor receivable")]
+    refund["Refund: DR merchant payable, CR processor receivable"] --> recv
+    recv -- "Settlement: CR receivable G" --> stl["SETTLEMENT transaction"]
+    stl -- "DR settlement clearing N" --> clearing[("Settlement clearing")]
+    stl -- "DR processor fee expense F" --> fee[("Processor fee expense")]
+    clearing -. "reconciliation (not built): DR bank cash, CR clearing" .-> bank[("Bank cash")]
+```
+
+With G the batch gross, F its fee and N = G - F; a negative gross or net flips that line's side.
+Platform fees (`FEE_REVENUE`, charged to merchants at capture) are separate from processor fees.
+
+### Simulator settlement reports
+
+The processor simulator keeps its own record of every capture and refund it applied, its own copy
+of each integration's settlement terms and fee schedule (`PUT /admin/settlement-terms`), and
+produces a report for a currency and settlement date (`POST /admin/settlement-reports`, or the
+`:processor-simulator:generateSettlementReport` Gradle task). The report is CSV with Unix line
+endings:
+
+- header `H,1,<settlement date>,<currency>,<batch reference>` (1 is the format version);
+- a column line `record_type,settlement_date,batch_reference,processor_reference,merchant_reference,authorization_reference,operation,gross_minor,fee_minor,net_minor,currency,captured_at`;
+- one `D` row per settled operation (`merchant_reference` is the processor key Ledgerline sent);
+- trailer `T,<row count>,<gross>,<fee>,<net>` over the rows as reported.
+
+Discrepancies are planted per operation from a seed and per-type rates (at most one per operation,
+rates summing to at most 1): `MISSING`, `DUPLICATED`, `AMOUNT_MISMATCH`, `FEE_MISMATCH`,
+`TIMING_SHIFT` (reported one business day late), `UNKNOWN_EXTRA` and `CURRENCY_MISMATCH`. Each is
+written to a JSON Lines ground-truth file (`"synthetic": true`, with the expected row, the
+reported row or rows, and for timing shifts the direction `SHIFTED_OUT` or `SHIFTED_IN`). The same
+seed and inputs give byte-identical files. Ingesting these reports is reconciliation's job.
 
 ## HTTP API
 
@@ -1238,8 +1335,7 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Settlement and payouts** (P6): batch jobs over a settlement calendar producing settlement
-  items, fee postings and payouts.
+- **Payouts** (P6B): merchant payouts from settled funds, payout files and payout webhooks.
 - **Reconciliation** (P7): ingestion of processor reports and camt.053-subset statements,
   deterministic matching, an exception queue and maker-checker resolution.
 - **Operations and cloud** (P11 to P15): merchant platform and treasury, an operations console,
@@ -1254,7 +1350,7 @@ Implemented: the ledger core, holds, reversals and adjustments, accounting perio
 at a caller-supplied rate, payment orchestration over simulated processors, balance rebuild, the event backbone (transactional outbox, single-leader relay to Kafka with Avro
 schemas in a Schema Registry, idempotent consumers with dead-letter replay, and the merchant
 activity projection), signed merchant webhooks with encrypted secrets, retries and SSRF
-protection, the `/v1`
+protection, settlement batches with a business calendar and processor fees on Spring Batch, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

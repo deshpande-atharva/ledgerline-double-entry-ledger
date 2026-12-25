@@ -79,12 +79,17 @@ The ledger core and its posting API are implemented and tested. Implemented:
   from the topic without downtime, and checked against the payment tables;
 - signed merchant webhooks for payment and refund events, delivered at least once with retries,
   signing secrets stored encrypted and rotatable, URLs restricted to public addresses checked again
-  on every send, and a public payload contract ([docs/api/WEBHOOKS.md](docs/api/WEBHOOKS.md)).
+  on every send, and a public payload contract ([docs/api/WEBHOOKS.md](docs/api/WEBHOOKS.md));
+- settlement of card activity: a business calendar with cutoffs and holidays, processor fee
+  schedules, and restartable batch jobs that place each capture and refund in exactly one
+  settlement batch and post the batch at close to settlement clearing and processor fee expense;
+  the simulator produces its own settlement reports with labelled discrepancies for future
+  reconciliation.
 
 Not built yet: rate feeds and
 FX revaluation; maker-checker approval of adjustments; merchant-managed webhook endpoints (they are
-managed with admin keys for now); settlement;
-reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
+managed with admin keys for now); merchant payouts; bank cash postings, file ingestion and
+reconciliation; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
@@ -96,6 +101,7 @@ reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 | Persistence | PostgreSQL 18, Spring JDBC (`JdbcClient`), Flyway |
 | API and security | Spring MVC, Spring Security (API keys), springdoc-openapi |
 | Events | Apache Kafka 4.2 (KRaft), Spring Kafka, Apache Avro, Confluent Schema Registry |
+| Batch jobs | Spring Batch (JDBC job repository on PostgreSQL) |
 | Metrics | Micrometer with the Prometheus registry |
 | Build | Gradle (Kotlin DSL, version catalog, wrapper) |
 | Tests | JUnit Jupiter, AssertJ, jqwik, ArchUnit, Testcontainers (PostgreSQL, Kafka, Schema Registry) |

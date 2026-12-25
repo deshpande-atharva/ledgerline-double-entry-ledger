@@ -154,6 +154,14 @@ Upgrade-path tests close that gap, and every change that adds migrations is cove
   that is a no-op or a conflict must change nothing; a captured payment never leaves the captured
   states and the refunded total never decreases or exceeds the capture.
 
+- `SettlementDateProperties` (unit, 2,000 tries per property): random instants, cutoffs, lags
+  and holiday sets in six zones (including Asia/Kolkata and Australia/Lord_Howe); the settlement
+  date must equal a naive day-walking reference that resolves cutoffs from the zone's offsets, and
+  an item must settle on or before a date exactly when it is recorded before that date's
+  `settledBefore` instant.
+- `SettlementLinesTest` (unit, 1,000 tries in its property): settlement lines balance for every
+  sign of gross and net, with zero lines omitted.
+
 jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
 
 ## API, security and idempotency tests
@@ -279,6 +287,33 @@ test instead of the build.
   privileges; `WebhookSecretLoggingIT` captures the log at TRACE (application, web, JDBC, HTTP
   client) during creation, rotation and a signed send and finds neither secret nor encryption key.
 
+## Settlement tests
+
+- **Unit.** `SettlementDatesTest` (worked examples on a New York calendar: before and at the cutoff,
+  Friday after the cutoff, weekend, holiday Monday, year end, local date versus UTC, a cutoff in
+  the spring-forward gap and in the fall-back overlap, `settledBefore`, terms validation, a calendar
+  without business days); `ProcessorFeeScheduleTest` (HALF_EVEN ties, the cap, refund policies,
+  validation); the simulator's `SettlementReportGeneratorTest` (same seed gives identical files,
+  trailer totals equal the rows, every planted discrepancy is labelled, no discrepancies at rate
+  zero, rates validated).
+- **Jobs.** `SettlementJobIT` runs real card payments through the simulator and the job with a
+  chunk size of 2: a mixed batch (fees, entries, balances, one event, verifier clean, and the
+  simulator's zero-rate report equal to Ledgerline's items); a completed batch launched again is a
+  no-op and a later refund settles late in the next batch; restart after a failure mid-chunk and
+  after a failure before the close commits; a second launch while a job runs; two closes of one
+  batch run concurrently without the job's advisory lock; integrations, ledgers and currencies kept
+  apart, and an empty batch posting nothing; the API's cutoff guard, scopes and errors; the overdue
+  review item (clock moved ten days ahead).
+- **Database.** `SettlementDatabaseIT` checks every settlement trigger and constraint as the owner
+  role with raw SQL (item immutability and eligibility, the unique source, batch lifecycle, totals,
+  a forged settlement transaction, outbox completeness, reference-data guards, the runtime role's
+  missing update grant on items) and that a settlement cannot be reversed. `LedgerPrivilegesIT`
+  asserts the runtime role's exact privileges in the `batch` schema.
+- **Verifier.** `SettlementVerificationIT` tampers with one fact per check (triggers disabled for
+  the test) and expects exactly that check to report it.
+- **Events.** `EventPublicationIT` closes a settlement batch, launches its job again and finds one
+  `SettlementBatchClosed` on `ledgerline.settlement`.
+
 ## Mutation checks
 
 Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
@@ -294,7 +329,9 @@ per request, selecting outbox rows by a last-published-seq watermark, acknowledg
 record before its database commit, removing the consumer inbox insert, letting every relay
 publish, or writing outbox rows after the domain commit, sending webhooks inside the claiming
 transaction, dropping the unique delivery key, following redirects, skipping the send-time address
-check, or marking a delivery succeeded before sending it. Mutations are applied temporarily and
+check, or marking a delivery succeeded before sending it, sending a webhook again after its attempt cap,
+dropping the unique settlement source, ignoring holidays in settlement dates, posting the
+settlement in the item-writing step, or closing a batch without locking its row. Mutations are applied temporarily and
 never committed.
 
 ## OpenAPI drift

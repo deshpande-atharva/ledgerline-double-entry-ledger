@@ -36,3 +36,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0028](0028-webhook-delivery.md) | Webhook delivery through durable records, leases and two transactions | Accepted |
 | [0029](0029-webhook-secret-encryption.md) | Webhook signing secrets encrypted with AES-256-GCM under configured keys | Accepted |
 | [0030](0030-webhook-ssrf-protection.md) | SSRF protection with send-time address validation and connection pinning | Accepted |
+| [0031](0031-spring-batch-settlement-jobs.md) | Settlement jobs on Spring Batch with database-enforced idempotency | Accepted |
+| [0032](0032-settlement-accounting.md) | Settlement accounting through clearing and processor fee expense | Accepted |
+| [0033](0033-settlement-calendar-rules.md) | Settlement calendar rules | Accepted |

@@ -7,6 +7,32 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Settlement batches and processor fees (migration V26). Business calendars with a time zone and
+  holidays (`POST /v1/business-calendars`, `GET /v1/business-calendars/{code}`,
+  `PUT`/`DELETE /v1/business-calendars/{code}/holidays/{date}`), settlement terms
+  (`PUT`/`GET /v1/processor-integrations/{code}/settlement-terms/{currency}`: calendar, cutoff
+  local time, lag in business days) and processor fee schedules
+  (`PUT`/`GET /v1/processor-integrations/{code}/fee-schedules/{currency}`: basis points rounded
+  HALF_EVEN plus a fixed amount, capped at the item's gross; refund fees `NONE` or `CHARGE`). A
+  Spring Batch job (Spring Batch 6.0.7, job repository in schema `batch` created by migration)
+  assigns each processor's captured and refunded card items to one batch per currency and
+  settlement date in chunks, then closes the batch and posts one `SETTLEMENT` transaction from the
+  processor receivable to the new system-role accounts `SETTLEMENT_CLEARING` and
+  `PROCESSOR_FEE_EXPENSE` (added to the chart of accounts and to existing ledgers), for either sign
+  of the net. Jobs are restartable and launched after each cutoff by a scheduler
+  (`ledgerline.settlement.scheduler.*`) or by `POST /v1/settlement-jobs` (only after the batch's
+  last cutoff); `GET /v1/settlement-jobs/{executionId}` and `POST
+  /v1/settlement-jobs/{executionId}/restart`; concurrent launches of one batch are refused. Batches
+  are listed by `GET /v1/ledgers/{ledgerId}/settlement-batches` and shown with their items by `GET
+  /v1/settlement-batches/{batchId}`. Database triggers keep each item in one batch, items
+  immutable, closed batches final and their totals and postings exact. `SettlementBatchClosed` is
+  published on `ledgerline.settlement`. The verifier checks one settlement per source, batch
+  totals, settlement postings and the processor receivable equation, and reports items unassigned
+  past their settlement date as HIGH review items. Settlement metrics and runbooks in
+  `docs/OPERATIONS.md`.
+- The processor simulator keeps a record of applied captures and refunds and generates settlement
+  reports (CSV with header and trailer) with seeded discrepancies and a ground-truth label file
+  (`POST /admin/settlement-reports`, `:processor-simulator:generateSettlementReport`).
 - Signed merchant webhooks (migration V24). Endpoints per merchant
   (`POST /v1/merchants/{merchantId}/webhook-endpoints`, list, detail, `PATCH`; scope
   ledger:admin, creation idempotent) subscribe to public event types: `payment.authorized`,
@@ -20,7 +46,7 @@ All notable changes to this project are documented in this file. The format is b
   subscribed endpoint and event, storing the exact body; a dispatcher claims due deliveries with a
   lease, sends them outside any database transaction with an HMAC-SHA256
   `Ledgerline-Signature` header, and records each attempt. Failures are retried after 1 m, 5 m,
-  30 m, 2 h, 6 h, 12 h and 24 h (spread by up to 20%); 410 disables the endpoint, repeated
+  30 m, 2 h, 6 h, 12 h, 24 h and 24 h (spread by up to 20%; nine attempts over about 69 hours); 410 disables the endpoint, repeated
   failures disable it and cancel its pending deliveries; failed or canceled deliveries can be
   redelivered (`POST /v1/webhook-deliveries/{id}/redeliveries`). Delivery history with every
   attempt: `GET /v1/merchants/{merchantId}/webhook-deliveries` (keyset paginated) and
@@ -38,6 +64,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Webhook deliveries store the attempt cap of their cycle; a delivery whose last attempt was sent
+  but never recorded fails at claim time without another request
+  (`ATTEMPTS_EXHAUSTED_UNRECORDED`, a CRITICAL review item) instead of being sent after every lease
+  expiry (migration V25).
+- The webhook HTTP client never uses a proxy: its sockets are created without consulting the JVM's
+  proxy selector, so SOCKS and system proxy settings cannot route a request around the address
+  check.
+- `WEBHOOKS.md` states that a signing secret is returned exactly once and that a lost secret
+  requires rotation.
+- The startup check of the runtime database role runs as soon as the application datasource is
+  created, before any other component connects.
+- Ledger creation adds a `PROCESSOR_FEE_EXPENSE` account; the chart of accounts has 10 accounts.
 - Every Schema Registry subject uses FULL_TRANSITIVE compatibility: a schema may only add or
   remove fields that have defaults, and must stay compatible with every registered version, so
   projection rebuilds can read the whole topic history.
