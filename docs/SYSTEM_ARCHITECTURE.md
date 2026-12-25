@@ -56,8 +56,33 @@ flowchart LR
 ## Modules
 
 Module boundaries of the implemented modules are enforced with ArchUnit tests
-(`ModuleBoundaryTest`). Modules communicate through explicit Java interfaces in-process; no module reads another
-module's tables directly.
+(`ModuleBoundaryTest`). Modules communicate through explicit Java interfaces in-process.
+
+### Table ownership and read-only views
+
+Every table belongs to exactly one module, and a module's code never reads another module's tables
+directly. When a module needs another module's data inside a query (for example to join it in one
+SQL statement, or to re-check it in a database trigger), the owning module publishes a read-only
+view: created by the owning module's migration, granted SELECT to the runtime role, documented
+here, and changed only together with its consumers. The view is the contract; the tables behind it
+stay private to their module.
+
+`TableOwnershipTest` enforces the rule for Java code: it declares the owner of every table created
+by a migration (a new table without an owner fails the test) and scans the SQL in each module's
+sources for references to tables of other modules. Accepted exceptions are listed by file and
+table:
+
+- the settlement job's reader (`SettlementBatchRepository`), which reads payment tables until
+  reconciliation replaces it (risk R-47);
+- the verifier queries of payments (`PaymentConsistencyQueries`) and settlement
+  (`SettlementConsistencyQueries`), written before the rule, which recompute their invariants
+  from the raw ledger and payment tables.
+
+Each accepted exception is checked to still be needed, so a removed read also leaves the list. The
+scan sees SQL written as literal text; a table name assembled from string fragments would escape
+it, and repositories therefore write SQL as literal text blocks. Database triggers and functions in
+migrations are not scanned; triggers added from now on read other modules' data through the same
+views.
 
 Holds and accounting periods are implemented inside the ledger module (`com.ledgerline.ledger`)
 rather than as separate `holds` and `periods` modules: a hold is a pair of ledger transactions plus
