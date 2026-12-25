@@ -2,6 +2,13 @@ package com.ledgerline.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ledgerline.TestPrincipals;
+import com.ledgerline.ledger.domain.LedgerId;
+import com.ledgerline.settlement.application.SettlementJobService;
+import com.ledgerline.settlement.domain.BusinessCalendar;
+import com.ledgerline.settlement.domain.SettlementDates;
+import com.ledgerline.settlement.domain.SettlementTerms;
+import com.ledgerline.shared.money.CurrencyCode;
 import com.ledgerline.webhooks.WebhookApi;
 import com.ledgerline.webhooks.WebhookReceiver;
 import com.ledgerline.webhooks.WebhookReceiver.Reply;
@@ -16,13 +23,18 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
 import org.testcontainers.containers.Container.ExecResult;
 
 /**
@@ -35,6 +47,7 @@ import org.testcontainers.containers.Container.ExecResult;
 class UpgradeFixtureGenerator extends CallbacksApiTest {
 
   @Autowired WebhookDispatcher dispatcher;
+  @Autowired SettlementJobService settlementJobs;
 
   @Test
   void recordPopulatedDatabase() throws Exception {
@@ -52,6 +65,7 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     walletFlows(f, wallet);
     awaitCallbacksSettled();
     webhookFlows(f);
+    settlementFlows(ledgerId);
 
     Response run = post("/v1/ledgers/" + ledgerId + "/verification-runs", admin, null);
     assertThat(run.status()).as(run.text()).isEqualTo(201);
@@ -194,6 +208,52 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     awaitStatus(canceled, "AUTHORIZED", Duration.ofSeconds(10));
     cancel(canceled, key());
     awaitStatus(canceled, "CANCELED", Duration.ofSeconds(10));
+  }
+
+  private void settlementFlows(UUID ledgerId) {
+    Response calendar =
+        post("/v1/business-calendars", admin, "{\"code\":\"FIX-UTC\",\"timeZone\":\"UTC\"}");
+    assertThat(calendar.status()).as(calendar.text()).isEqualTo(201);
+    Response holiday =
+        call(
+            HttpMethod.PUT,
+            "/v1/business-calendars/FIX-UTC/holidays/" + LocalDate.now(ZoneOffset.UTC).plusYears(1),
+            admin,
+            Map.of(),
+            "{\"name\":\"Fixture holiday\"}");
+    assertThat(holiday.status()).as(holiday.text()).isEqualTo(200);
+    Response terms =
+        call(
+            HttpMethod.PUT,
+            "/v1/processor-integrations/SIM-A/settlement-terms/USD",
+            admin,
+            Map.of(),
+            "{\"calendar\":\"FIX-UTC\",\"cutoffLocalTime\":\"23:59\","
+                + "\"settlementLagBusinessDays\":0}");
+    assertThat(terms.status()).as(terms.text()).isEqualTo(200);
+    Response fees =
+        call(
+            HttpMethod.PUT,
+            "/v1/processor-integrations/SIM-A/fee-schedules/USD",
+            admin,
+            Map.of(),
+            "{\"feeBps\":150,\"feeFixed\":{\"amount\":\"0.10\",\"currency\":\"USD\"},"
+                + "\"refundFeePolicy\":\"NONE\"}");
+    assertThat(fees.status()).as(fees.text()).isEqualTo(200);
+    LocalDate settlementDate =
+        SettlementDates.settlementDate(
+            Instant.now(),
+            new SettlementTerms(
+                UUID.randomUUID(), CurrencyCode.of("USD"), "FIX-UTC", LocalTime.of(23, 59), 0),
+            new BusinessCalendar("FIX-UTC", ZoneOffset.UTC, Set.of()));
+    SettlementJobService.JobView job =
+        settlementJobs.launch(
+            "SIM-A",
+            LedgerId.of(ledgerId),
+            CurrencyCode.of("USD"),
+            settlementDate,
+            TestPrincipals.SYSTEM);
+    assertThat(job.status()).as(job.exitDescription()).isEqualTo("COMPLETED");
   }
 
   private UUID payment(String body) {

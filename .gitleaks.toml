@@ -16,6 +16,9 @@ regexes = [
   '''^pay_98983df5-c692-4ba5-b3bd-2fff3bbdc8f6_cancel_1$''',
   '''^pay_e6fadf75-4c27-41a2-a841-44dc76a94334_refund_513ef51b-09ec-41b7-bc7f-03f66b2cd624_1$''',
   '''^pay_ed0d01ef-88cc-4659-bb1b-249e8d81f265_refund_8eb4f112-db7a-49fc-a07f-b11e83a93ce8_1$''',
+  '''^pay_1b3b1d93-cc82-47de-9369-278389efdd78_refund_18717ea0-165c-4ded-b806-3a7fb0336c7c_1$''',
+  '''^pay_6fac1496-9a4a-4241-9cb9-0ed99206b45e_refund_731c1b13-7a57-46a7-ace2-ae56593d2e07_1$''',
+  '''^pay_5f46ccb2-bda8-4166-9403-1b70d04b58e9_cancel_1$''',
 ]
 
 [[allowlists]]
@@ -23,6 +26,7 @@ description = "Webhook secret row ids (secretId in stored responses) recorded in
 regexes = [
   '''^6f66424e-1d67-4532-92c1-a6adee65d3cf$''',
   '''^a49525a7-e47c-4f8f-9ae5-66abeb75a16e$''',
+  '''^c34bf383-7088-452e-b5c6-2dae0f676bcb$''',
 ]
 
 [[allowlists]]
