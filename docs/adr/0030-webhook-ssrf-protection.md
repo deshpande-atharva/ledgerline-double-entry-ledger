@@ -30,8 +30,26 @@ rebinding), and a receiver can redirect to an internal address.
   and TLS SNI and certificate validation use the name, not the address. The resolver is also
   consulted for IP literals, so a literal private address is refused at send time too.
 - **No redirects, no proxies, no retries in the client.** Redirect handling is disabled; a 3xx is a
-  failed attempt and is counted. The system proxy is not used. Response bodies are read up to 256
-  bytes and the exchange is aborted after the total deadline.
+  failed attempt and is counted. Response bodies are read up to 256 bytes and the exchange is
+  aborted after the total deadline.
+- **Proxy settings are ignored.** A proxy would make the connection itself, outside the address
+  check. Two layers could add one:
+  - HttpClient's route planner. The client is built without `useSystemProperties()`, with no
+    proxy and no `ProxySelector`, and with an explicit `DefaultRoutePlanner`, which always routes
+    directly. In HttpClient 5.6.5 the builder otherwise picks `SystemDefaultRoutePlanner` (which
+    consults the JVM's `ProxySelector`) only when a selector is set or system properties are
+    enabled; the explicit planner keeps that true if the default changes.
+  - The JDK socket. A socket created with `new Socket()` asks the default `ProxySelector` for a
+    SOCKS proxy (`socksProxyHost`, `java.net.useSystemProxies`, or an application-installed
+    selector) when it connects. A test showed HttpClient's default socket factory does exactly
+    that: with a selector returning a SOCKS proxy, the request went to the proxy. The connection
+    operator is therefore built with a socket factory that creates every socket with
+    `Proxy.NO_PROXY`, so the selector is never consulted.
+  Neither the JDK nor HttpClient reads proxy environment variables such as `HTTPS_PROXY`. A unit
+  test sets the `http`, `https` and `socks` proxy properties, `java.net.useSystemProxies` and a
+  default `ProxySelector` pointing at a trap listener, and checks that the request reaches the
+  receiver directly and that neither the trap nor the selector is used; it fails with the stock
+  socket factory.
 - **Why not the JDK HttpClient.** `java.net.http.HttpClient` resolves host names internally and
   offers no supported hook to connect to a pre-validated address while keeping the host name for
   `Host` and SNI. Rewriting the URL to the address breaks certificate validation; validating and

@@ -8,6 +8,8 @@ import com.ledgerline.webhooks.domain.SendResult;
 import com.ledgerline.webhooks.domain.WebhookUrl;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.Proxy;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
@@ -21,18 +23,28 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLException;
 import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.HttpHostConnectException;
+import org.apache.hc.client5.http.SchemePortResolver;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.DefaultSchemePortResolver;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.impl.routing.DefaultRoutePlanner;
+import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
+import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.NoHttpResponseException;
+import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.util.Timeout;
@@ -58,7 +70,7 @@ class HttpClientWebhookSender implements WebhookSender, DisposableBean {
     Timeout connect = Timeout.ofMilliseconds(settings.connectTimeout().toMillis());
     Timeout request = Timeout.ofMilliseconds(settings.requestTimeout().toMillis());
     PoolingHttpClientConnectionManager connections =
-        PoolingHttpClientConnectionManagerBuilder.create()
+        new DirectConnectionManagerBuilder()
             .setDnsResolver(
                 new ValidatingDnsResolver(resolver, settings.allowlistedHosts(), metrics))
             .setDefaultConnectionConfig(
@@ -73,6 +85,7 @@ class HttpClientWebhookSender implements WebhookSender, DisposableBean {
     this.client =
         HttpClients.custom()
             .setConnectionManager(connections)
+            .setRoutePlanner(new DefaultRoutePlanner(DefaultSchemePortResolver.INSTANCE))
             .disableRedirectHandling()
             .disableAutomaticRetries()
             .disableCookieManagement()
@@ -90,6 +103,28 @@ class HttpClientWebhookSender implements WebhookSender, DisposableBean {
           t.setDaemon(true);
           return t;
         });
+  }
+
+  /**
+   * Builds connection managers whose sockets never go through a proxy: each socket is created with
+   * {@link Proxy#NO_PROXY}, so the JDK does not consult the default {@code ProxySelector} or the
+   * {@code socksProxyHost} property when it connects to the address the resolver approved.
+   */
+  private static final class DirectConnectionManagerBuilder
+      extends PoolingHttpClientConnectionManagerBuilder {
+
+    @Override
+    protected HttpClientConnectionOperator createConnectionOperator(
+        SchemePortResolver ports, DnsResolver dns, TlsSocketStrategy tls) {
+      TlsSocketStrategy strategy = tls != null ? tls : DefaultClientTlsStrategy.createDefault();
+      return new DefaultHttpClientConnectionOperator(
+          proxy -> new Socket(Proxy.NO_PROXY),
+          ports,
+          dns,
+          RegistryBuilder.<TlsSocketStrategy>create()
+              .register(URIScheme.HTTPS.id, strategy)
+              .build());
+    }
   }
 
   @Override

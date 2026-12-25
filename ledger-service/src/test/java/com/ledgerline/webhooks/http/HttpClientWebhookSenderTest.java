@@ -14,11 +14,16 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.net.ServerSocket;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -116,6 +121,75 @@ class HttpClientWebhookSenderTest {
           assertThat(h).containsEntry("ledgerline-signature", "t=1,v1=00");
           assertThat(h.get("content-type")).startsWith("application/json");
         });
+  }
+
+  @Test
+  void proxySettingsOfTheJvmAreIgnored() throws Exception {
+    Properties saved = (Properties) System.getProperties().clone();
+    ProxySelector savedSelector = ProxySelector.getDefault();
+    AtomicInteger proxied = new AtomicInteger();
+    AtomicInteger selected = new AtomicInteger();
+    try (ServerSocket trap = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+      Thread acceptor =
+          Thread.ofVirtual()
+              .start(() -> {
+                while (!trap.isClosed()) {
+                  try {
+                    trap.accept().close();
+                    proxied.incrementAndGet();
+                  } catch (IOException e) {
+                    return;
+                  }
+                }
+              });
+      String trapPort = Integer.toString(trap.getLocalPort());
+      for (String scheme : List.of("http", "https")) {
+        System.setProperty(scheme + ".proxyHost", "127.0.0.1");
+        System.setProperty(scheme + ".proxyPort", trapPort);
+      }
+      System.setProperty("http.nonProxyHosts", "");
+      System.setProperty("socksProxyHost", "127.0.0.1");
+      System.setProperty("socksProxyPort", trapPort);
+      System.setProperty("java.net.useSystemProxies", "true");
+      InetSocketAddress trapAddress = new InetSocketAddress("127.0.0.1", trap.getLocalPort());
+      ProxySelector.setDefault(
+          new ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+              selected.incrementAndGet();
+              Proxy.Type type =
+                  uri.getScheme().startsWith("socket") ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
+              return List.of(new Proxy(type, trapAddress));
+            }
+
+            @Override
+            public void connectFailed(URI uri, SocketAddress address, IOException e) {}
+          });
+      HttpClientWebhookSender proxiedSender =
+          new HttpClientWebhookSender(
+              TestWebhookSettings.with(
+                  Map.of(), null, List.copyOf(ALLOWLIST), Duration.ofMillis(1_500)),
+              host -> HostResolver.system().resolve(host),
+              new WebhookMetrics(registry));
+      try {
+        SendResult result =
+            proxiedSender.post(
+                WebhookUrl.parse("http://127.0.0.1:" + port() + "/ok", ALLOWLIST),
+                BODY,
+                Map.of("Ledgerline-Signature", "t=1,v1=00"));
+        assertThat(result.httpStatus()).contains(204);
+        assertThat(requests.get()).isEqualTo(1);
+      } finally {
+        proxiedSender.destroy();
+        trap.close();
+        acceptor.join(Duration.ofSeconds(5));
+      }
+    } finally {
+      System.setProperties(saved);
+      ProxySelector.setDefault(savedSelector);
+    }
+    assertThat(proxied.get()).isZero();
+    assertThat(selected.get()).isZero();
   }
 
   @Test
