@@ -458,10 +458,10 @@ class LedgerLifecycleApiIT extends ApiIntegrationTest {
       Response closed = post("/v1/periods/" + id + "/close", token, null);
       assertThat(closed.status()).as(closed.text()).isEqualTo(200);
       assertThat(closed.json().path("status").asString()).isEqualTo("CLOSED");
-      assertThat(closed.json().path("closingBalances").size()).isEqualTo(9);
+      assertThat(closed.json().path("closingBalances").size()).isEqualTo(10);
 
       Response fetched = get("/v1/periods/" + id, token);
-      assertThat(fetched.json().path("closingBalances").size()).isEqualTo(9);
+      assertThat(fetched.json().path("closingBalances").size()).isEqualTo(10);
       assertThat(fetched.json().path("closedBy").isNull()).isFalse();
 
       Response again = post("/v1/periods/" + id + "/close", token, null);

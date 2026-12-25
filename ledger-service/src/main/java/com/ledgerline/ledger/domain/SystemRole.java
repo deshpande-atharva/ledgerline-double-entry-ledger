@@ -4,5 +4,11 @@ package com.ledgerline.ledger.domain;
 public enum SystemRole {
   FX_POSITION,
   /** The credit-normal revenue account that payment fees are posted to. */
-  FEE_REVENUE
+  FEE_REVENUE,
+  /**
+   * The debit-normal asset that settled card money waits in until the bank statement confirms it.
+   */
+  SETTLEMENT_CLEARING,
+  /** The debit-normal expense account that processor fees withheld at settlement are posted to. */
+  PROCESSOR_FEE_EXPENSE
 }

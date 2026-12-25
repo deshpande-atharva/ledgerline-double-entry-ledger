@@ -12,8 +12,10 @@ package com.ledgerline.payments.domain;
  *       unknown.
  *   <li>{@code HIGH}: a failed authorization's fence is unconfirmed past its threshold, a callback
  *       stayed unmatched past its retry window, or a payment is still in flight past the escalation
- *       threshold; a processor may hold funds or know of an operation the ledger does not, or
- *       recovery has not run for far longer than it should.
+ *       threshold, or a captured or refunded card item is unassigned to a settlement batch past its
+ *       settlement date by more than the overdue threshold; a processor may hold funds or know of
+ *       an operation the ledger does not, recovery has not run for far longer than it should, or
+ *       settlement is not running.
  *   <li>{@code MEDIUM}: a callback is still unprocessed past its threshold, or a payment is still
  *       in flight past the recovery threshold but not yet past the escalation threshold; automatic
  *       handling is late.
@@ -28,6 +30,7 @@ public enum ReviewSeverity {
   public static final String FENCE_NOT_CONFIRMED = "fence_not_confirmed";
   public static final String PAYMENT_IN_FLIGHT_OVERDUE = "payment_in_flight_overdue";
   public static final String WEBHOOK_DELIVERY_UNRECORDED = "webhook_delivery_unrecorded";
+  public static final String SETTLEMENT_ITEMS_OVERDUE = "settlement_items_overdue";
 
   /** Reason of an in-flight payment past the recovery threshold. */
   public static final String OVERDUE = "OVERDUE";
@@ -46,6 +49,7 @@ public enum ReviewSeverity {
           };
       case FENCE_NOT_CONFIRMED -> HIGH;
       case WEBHOOK_DELIVERY_UNRECORDED -> CRITICAL;
+      case SETTLEMENT_ITEMS_OVERDUE -> HIGH;
       case PAYMENT_IN_FLIGHT_OVERDUE -> ESCALATED.equals(reason) ? HIGH : MEDIUM;
       default -> MEDIUM;
     };

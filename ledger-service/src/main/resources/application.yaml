@@ -24,6 +24,14 @@ spring:
     create-schemas: false
     clean-disabled: true
     validate-migration-naming: true
+  # The Spring Batch job repository lives in schema batch, created by a Flyway migration; Spring
+  # Batch never creates or changes it, and no job runs at startup.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+      table-prefix: batch.BATCH_
 
 management:
   endpoints:
@@ -99,6 +107,15 @@ ledgerline:
       initial-delay: PT20S
       interval: PT10S
       batch-size: 50
+  settlement:
+    chunk-size: 200
+    overdue-threshold: 2d
+    scheduler:
+      enabled: true
+      initial-delay: PT1M
+      interval: PT5M
+      grace: 10m
+      catch-up-days: 7
   verification:
     statement-timeout: 5m
     schedule:

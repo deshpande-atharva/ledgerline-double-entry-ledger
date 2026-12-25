@@ -198,6 +198,12 @@ public class PaymentAdminService {
     return parties.merchants(ledgerId);
   }
 
+  /** The processors of every ledger that uses the integration, by ledger and currency. */
+  @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
+  public List<Processor> processorsOfIntegration(UUID integrationId) {
+    return parties.processorsOfIntegration(integrationId);
+  }
+
   @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
   public List<Processor> processors(LedgerId ledgerId) {
     return parties.processors(ledgerId);

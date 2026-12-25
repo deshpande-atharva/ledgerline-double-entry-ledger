@@ -55,7 +55,7 @@ class ApiEndpointsIT extends ApiIntegrationTest {
       assertThat(created.status()).isEqualTo(201);
       JsonNode body = created.json();
       assertThat(body.path("defaultCurrency").asString()).isEqualTo("EUR");
-      assertThat(body.path("accounts").size()).isEqualTo(9);
+      assertThat(body.path("accounts").size()).isEqualTo(10);
       assertThat(created.headers().getLocation())
           .hasPath("/v1/ledgers/" + body.path("id").asString() + "/accounts");
       List<String> codes = new ArrayList<>();
@@ -67,7 +67,7 @@ class ApiEndpointsIT extends ApiIntegrationTest {
     void accountsCanBeListedAndFetched() {
       Response list = get("/v1/ledgers/" + usd.ledgerId() + "/accounts", token);
       assertThat(list.status()).isEqualTo(200);
-      assertThat(list.json().path("items").size()).isEqualTo(9);
+      assertThat(list.json().path("items").size()).isEqualTo(10);
 
       Response account = get("/v1/accounts/" + cash(), token);
       assertThat(account.status()).isEqualTo(200);

@@ -5,7 +5,8 @@ public enum AggregateType {
   LEDGER_TRANSACTION(EventTopics.LEDGER_TRANSACTIONS, "ledger_transactions"),
   PAYMENT(EventTopics.PAYMENTS, "payment_events"),
   FX_CONVERSION(EventTopics.FX, "fx_conversions"),
-  ACCOUNTING_PERIOD(EventTopics.PERIODS, "accounting_periods");
+  ACCOUNTING_PERIOD(EventTopics.PERIODS, "accounting_periods"),
+  SETTLEMENT_BATCH(EventTopics.SETTLEMENT, "settlement_batches");
 
   private final String topic;
   private final String sourceTable;

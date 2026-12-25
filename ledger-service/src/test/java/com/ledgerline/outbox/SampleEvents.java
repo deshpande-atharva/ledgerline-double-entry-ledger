@@ -6,7 +6,9 @@ import com.ledgerline.events.v1.PaymentStatusChanged;
 import com.ledgerline.events.v1.PeriodClosingBalance;
 import com.ledgerline.events.v1.RefundStatusChanged;
 import com.ledgerline.events.v1.RefundsSummary;
+import com.ledgerline.events.v1.SettlementBatchClosed;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import org.apache.avro.specific.SpecificRecord;
 
@@ -17,7 +19,12 @@ final class SampleEvents {
 
   static List<SpecificRecord> all() {
     return List.of(
-        AvroJsonTest.sampleTransaction(), payment(), refund(), fxConversion(), periodClosed());
+        AvroJsonTest.sampleTransaction(),
+        payment(),
+        refund(),
+        fxConversion(),
+        periodClosed(),
+        settlementBatchClosed());
   }
 
   static PaymentStatusChanged payment() {
@@ -120,6 +127,26 @@ final class SampleEvents {
                     .setPostedDebitsMinor(Long.MAX_VALUE)
                     .setPostedCreditsMinor(0)
                     .build()))
+        .build();
+  }
+
+  static SettlementBatchClosed settlementBatchClosed() {
+    return SettlementBatchClosed.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("SettlementBatchClosed"))
+        .setBatchId("12121212-1212-1212-1212-121212121212")
+        .setLedgerId("22222222-2222-2222-2222-222222222222")
+        .setIntegrationCode("SIM-A")
+        .setProcessorId("34343434-3434-3434-3434-343434343434")
+        .setCurrency("USD")
+        .setSettlementDate(LocalDate.of(2026, 12, 31))
+        .setGrossMinor(Long.MIN_VALUE + 1)
+        .setFeeMinor(0L)
+        .setNetMinor(Long.MIN_VALUE + 1)
+        .setItemCount(Integer.MAX_VALUE)
+        .setLateItemCount(1)
+        .setSettlementTransactionId("11111111-1111-1111-1111-111111111111")
+        .setClosedAt(Instant.parse("2027-01-04T01:00:00.000001Z"))
+        .setClosedBy("33333333-3333-3333-3333-333333333333")
         .build();
   }
 }

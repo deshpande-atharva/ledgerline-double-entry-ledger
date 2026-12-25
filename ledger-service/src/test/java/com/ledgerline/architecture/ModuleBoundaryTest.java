@@ -148,7 +148,8 @@ class ModuleBoundaryTest {
             "com.ledgerline.api..",
             "com.ledgerline.security..",
             "com.ledgerline.verification..",
-            "com.ledgerline.payments..")
+            "com.ledgerline.payments..",
+            "com.ledgerline.settlement..")
         .check(CLASSES);
   }
 
@@ -277,7 +278,7 @@ class ModuleBoundaryTest {
   }
 
   @Test
-  void onlyLedgerAndPaymentServicesWriteTheOutbox() {
+  void onlyLedgerPaymentAndSettlementServicesWriteTheOutbox() {
     classes()
         .that()
         .haveFullyQualifiedName("com.ledgerline.outbox.OutboxWriter")
@@ -286,7 +287,8 @@ class ModuleBoundaryTest {
         .resideInAnyPackage(
             "com.ledgerline.outbox..",
             "com.ledgerline.ledger.application..",
-            "com.ledgerline.payments.application..")
+            "com.ledgerline.payments.application..",
+            "com.ledgerline.settlement.application..")
         .check(CLASSES);
   }
 
@@ -441,6 +443,84 @@ class ModuleBoundaryTest {
   @Test
   void webhookLayersAreFreeOfCycles() {
     slices().matching("com.ledgerline.webhooks.(*)..").should().beFreeOfCycles().check(CLASSES);
+  }
+
+  @Test
+  void settlementUsesOtherModulesOnlyThroughTheirApplicationLayerAndDomain() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.settlement..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.payments.persistence..",
+            "com.ledgerline.payments.adapter..",
+            "com.ledgerline.webhooks..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.consumer..",
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void ledgerPaymentsAndWebhooksDoNotDependOnSettlement() {
+    noClasses()
+        .that()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger..", "com.ledgerline.payments..", "com.ledgerline.webhooks..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("com.ledgerline.settlement..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void settlementDomainIsFreeOfSpringJdbcAndBatch() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.settlement.domain..")
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.settlement.domain..",
+            "com.ledgerline.ledger.domain..",
+            "com.ledgerline.shared.money..",
+            "java.lang..",
+            "java.util..",
+            "java.time..",
+            "java.math..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void settlementPersistenceIsUsedOnlyByTheSettlementApplicationLayer() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.settlement.persistence..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.settlement.persistence..", "com.ledgerline.settlement.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyTheSettlementApplicationLayerUsesSpringBatch() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage("com.ledgerline.settlement.application..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("org.springframework.batch..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void settlementLayersAreFreeOfCycles() {
+    slices().matching("com.ledgerline.settlement.(*)..").should().beFreeOfCycles().check(CLASSES);
   }
 
   @Test

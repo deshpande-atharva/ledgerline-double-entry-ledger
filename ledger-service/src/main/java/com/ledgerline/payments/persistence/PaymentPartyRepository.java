@@ -167,6 +167,17 @@ public class PaymentPartyRepository {
         .list();
   }
 
+  public List<Processor> processorsOfIntegration(UUID integrationId) {
+    return jdbc.sql(
+            "SELECT "
+                + PROCESSOR_COLUMNS
+                + PROCESSORS
+                + " WHERE p.integration_id = :integrationId ORDER BY p.ledger_id, p.currency")
+        .param("integrationId", integrationId)
+        .query(PaymentPartyRepository::mapProcessor)
+        .list();
+  }
+
   public List<Processor> processors(LedgerId ledgerId) {
     return jdbc.sql(
             "SELECT "

@@ -45,6 +45,12 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("accounting_periods", List.of("INSERT", "SELECT")),
                 Map.entry("accounts", List.of("INSERT", "SELECT")),
                 Map.entry("balance_rebuilds", List.of("INSERT", "SELECT")),
+                Map.entry("business_calendars", List.of("INSERT", "SELECT")),
+                Map.entry("calendar_holidays", List.of("DELETE", "INSERT", "SELECT")),
+                Map.entry("processor_fee_schedules", List.of("INSERT", "SELECT")),
+                Map.entry("settlement_batches", List.of("INSERT", "SELECT")),
+                Map.entry("settlement_items", List.of("INSERT", "SELECT")),
+                Map.entry("settlement_terms", List.of("INSERT", "SELECT")),
                 Map.entry("consumed_events", List.of("INSERT", "SELECT")),
                 Map.entry("consumer_positions", List.of("INSERT", "SELECT")),
                 Map.entry("dead_letter_replays", List.of("INSERT", "SELECT")),
@@ -174,6 +180,33 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "url")),
                 Map.entry("webhook_secrets", List.of("retires_at", "status")),
                 Map.entry(
+                    "settlement_terms",
+                    List.of(
+                        "calendar_code",
+                        "cutoff_local_time",
+                        "settlement_lag_business_days",
+                        "updated_at",
+                        "updated_by_api_key_id")),
+                Map.entry(
+                    "processor_fee_schedules",
+                    List.of(
+                        "fee_bps",
+                        "fee_fixed_minor",
+                        "refund_fee_policy",
+                        "updated_at",
+                        "updated_by_api_key_id")),
+                Map.entry(
+                    "settlement_batches",
+                    List.of(
+                        "closed_at",
+                        "closed_by_api_key_id",
+                        "fee_minor",
+                        "gross_minor",
+                        "item_count",
+                        "net_minor",
+                        "settlement_transaction_id",
+                        "status")),
+                Map.entry(
                     "webhook_deliveries",
                     List.of(
                         "attempt_count",
@@ -216,6 +249,41 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
   }
 
   @Test
+  void runtimeRoleHasExactlyTheJobRepositoryPrivilegesInTheBatchSchema() {
+    Map<String, List<String>> grants = new TreeMap<>();
+    jdbc.sql(
+            "SELECT table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs"
+                + " FROM information_schema.role_table_grants"
+                + " WHERE grantee = 'ledgerline_app' AND table_schema = 'batch'"
+                + " GROUP BY table_name")
+        .query(rs -> {
+          grants.put(rs.getString("table_name"), List.of(rs.getString("privs").split(",")));
+        });
+    List<String> sequences =
+        jdbc.sql(
+                "SELECT object_name || ':' || privilege_type FROM information_schema.usage_privileges"
+                    + " WHERE grantee = 'ledgerline_app' AND object_schema = 'batch'"
+                    + " AND object_type = 'SEQUENCE'")
+            .query(String.class)
+            .list();
+
+    assertThat(grants)
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.ofEntries(
+                Map.entry("batch_job_instance", List.of("INSERT", "SELECT")),
+                Map.entry("batch_job_execution_params", List.of("INSERT", "SELECT")),
+                Map.entry("batch_job_execution", List.of("INSERT", "SELECT", "UPDATE")),
+                Map.entry("batch_job_execution_context", List.of("INSERT", "SELECT", "UPDATE")),
+                Map.entry("batch_step_execution", List.of("INSERT", "SELECT", "UPDATE")),
+                Map.entry("batch_step_execution_context", List.of("INSERT", "SELECT", "UPDATE"))));
+    assertThat(sequences)
+        .containsExactlyInAnyOrder(
+            "batch_job_instance_seq:USAGE",
+            "batch_job_execution_seq:USAGE",
+            "batch_step_execution_seq:USAGE");
+  }
+
+  @Test
   void runtimeRoleMayExecuteOnlyTheIntendedFunctions() {
     List<String> executable =
         jdbc.sql(
@@ -238,6 +306,8 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             "check_payment(uuid)",
             "check_payment_transaction(uuid)",
             "check_reversal(uuid)",
+            "check_settlement_batch(uuid)",
+            "check_settlement_transaction(uuid)",
             "lock_period_administration(uuid)",
             "lock_period_gate(uuid,boolean)",
             "payment_transition_allowed(text,text,text)",

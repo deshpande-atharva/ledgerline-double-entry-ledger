@@ -26,7 +26,22 @@ class ChartOfAccountsTemplateTest {
             tuple("FEE_REVENUE", AccountType.REVENUE, NormalBalance.CREDIT),
             tuple("FX_POSITION_EUR", AccountType.ASSET, NormalBalance.DEBIT),
             tuple("SUSPENSE", AccountType.LIABILITY, NormalBalance.CREDIT),
-            tuple("WRITE_OFF_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT));
+            tuple("WRITE_OFF_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT),
+            tuple("PROCESSOR_FEE_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT));
+  }
+
+  @Test
+  void settlementAccountsCarryTheirSystemRoles() {
+    assertThat(ChartOfAccountsTemplate.accountsFor(EUR))
+        .filteredOn(spec -> spec.systemRole() != null)
+        .extracting(AccountSpec::code, AccountSpec::systemRole)
+        .containsExactlyInAnyOrder(
+            org.assertj.core.groups.Tuple.tuple("FX_POSITION_EUR", SystemRole.FX_POSITION),
+            org.assertj.core.groups.Tuple.tuple("FEE_REVENUE", SystemRole.FEE_REVENUE),
+            org.assertj.core.groups.Tuple.tuple(
+                "SETTLEMENT_CLEARING", SystemRole.SETTLEMENT_CLEARING),
+            org.assertj.core.groups.Tuple.tuple(
+                "PROCESSOR_FEE_EXPENSE", SystemRole.PROCESSOR_FEE_EXPENSE));
   }
 
   @Test

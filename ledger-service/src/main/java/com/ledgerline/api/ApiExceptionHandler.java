@@ -5,6 +5,7 @@ import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.payments.domain.PaymentErrorCode;
 import com.ledgerline.payments.domain.PaymentException;
+import com.ledgerline.settlement.domain.SettlementException;
 import com.ledgerline.webhooks.domain.WebhookException;
 import java.util.EnumSet;
 import java.util.List;
@@ -111,6 +112,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           case WEBHOOK_URL_NOT_ALLOWED, IDEMPOTENCY_KEY_REUSED -> HttpStatus.UNPROCESSABLE_CONTENT;
         };
     return problem(status, e.code().name(), e.getMessage(), request, new HttpHeaders());
+  }
+
+  @ExceptionHandler(SettlementException.class)
+  ResponseEntity<Object> settlementRule(SettlementException e, WebRequest request) {
+    return problem(
+        SettlementController.statusOf(e.code()),
+        e.code().name(),
+        e.getMessage(),
+        request,
+        new HttpHeaders());
   }
 
   @ExceptionHandler(ApiException.class)

@@ -14,6 +14,7 @@ public final class ChartOfAccountsTemplate {
   public static final String FEE_REVENUE = "FEE_REVENUE";
   public static final String SUSPENSE = "SUSPENSE";
   public static final String WRITE_OFF_EXPENSE = "WRITE_OFF_EXPENSE";
+  public static final String PROCESSOR_FEE_EXPENSE = "PROCESSOR_FEE_EXPENSE";
   public static final String FX_POSITION_PREFIX = "FX_POSITION_";
 
   private ChartOfAccountsTemplate() {}
@@ -44,7 +45,8 @@ public final class ChartOfAccountsTemplate {
             AccountType.ASSET,
             NormalBalance.DEBIT,
             currency,
-            true),
+            true,
+            SystemRole.SETTLEMENT_CLEARING),
         new AccountSpec(
             MERCHANT_PAYABLE,
             "Payable to merchants",
@@ -88,6 +90,14 @@ public final class ChartOfAccountsTemplate {
             AccountType.EXPENSE,
             NormalBalance.DEBIT,
             currency,
-            true));
+            true),
+        new AccountSpec(
+            PROCESSOR_FEE_EXPENSE,
+            "Processor fee expense",
+            AccountType.EXPENSE,
+            NormalBalance.DEBIT,
+            currency,
+            true,
+            SystemRole.PROCESSOR_FEE_EXPENSE));
   }
 }

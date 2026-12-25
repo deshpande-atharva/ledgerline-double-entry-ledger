@@ -7,7 +7,7 @@ import io.ledgerline.simulator.SimulatorHttpServer;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /** A processor simulator running inside the test JVM on free ports. */
-final class Simulator {
+public final class Simulator {
 
   private final ConfigurableApplicationContext context;
   private final ProcessorEngine engine;
@@ -23,7 +23,7 @@ final class Simulator {
    * Starts an instance whose TIMEOUT_AFTER answers arrive well after the client's read timeout and
    * whose LATE_ARRIVAL requests are processed after the settle window has passed.
    */
-  static Simulator start(long seed) {
+  public static Simulator start(long seed) {
     return new Simulator(
         ProcessorSimulatorApplication.startEmbedded(
             "--simulator.port=0",
@@ -34,28 +34,28 @@ final class Simulator {
             "--simulator.late-arrival-delay=5s"));
   }
 
-  String url() {
+  public String url() {
     return "http://localhost:" + server.apiPort();
   }
 
-  ProcessorEngine engine() {
+  public ProcessorEngine engine() {
     return engine;
   }
 
-  CallbackSender callbacks() {
+  public CallbackSender callbacks() {
     return context.getBean(CallbackSender.class);
   }
 
-  void refuseConnections(boolean refuse) {
+  public void refuseConnections(boolean refuse) {
     server.refuseConnections(refuse);
   }
 
-  void reset() {
+  public void reset() {
     server.refuseConnections(false);
     engine.reset();
   }
 
-  void close() {
+  public void close() {
     context.close();
   }
 }

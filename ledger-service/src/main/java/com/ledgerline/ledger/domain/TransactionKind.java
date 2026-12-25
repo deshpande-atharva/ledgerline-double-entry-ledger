@@ -15,8 +15,13 @@ public enum TransactionKind {
   PAYMENT_CAPTURE,
   /** The fee of a wallet payment capture: merchant payable to fee revenue. */
   PAYMENT_FEE,
-  /** Reserved for refunds; not yet accepted by the database. */
-  REFUND;
+  /** A confirmed refund: merchant payable to processor receivable or customer wallet. */
+  REFUND,
+  /**
+   * A closed settlement batch: processor receivable to settlement clearing and processor fee
+   * expense. Never reversible.
+   */
+  SETTLEMENT;
 
   public boolean directlyPostable() {
     return this == STANDARD || this == ADJUSTMENT;

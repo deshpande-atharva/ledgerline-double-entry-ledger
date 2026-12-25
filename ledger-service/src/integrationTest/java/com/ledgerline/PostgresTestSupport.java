@@ -90,6 +90,7 @@ public abstract class PostgresTestSupport {
     registry.add("spring.flyway.user", () -> OWNER_USER);
     registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
     registry.add("ledgerline.payments.jobs.enabled", () -> "false");
+    registry.add("ledgerline.settlement.scheduler.enabled", () -> "false");
     registry.add("ledgerline.events.relay.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
     registry.add("ledgerline.events.consumers.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
     registry.add(
@@ -229,6 +230,7 @@ public abstract class PostgresTestSupport {
         "--ledgerline.verification.schedule.enabled=false",
         "--ledgerline.holds.expiry.enabled=false",
         "--ledgerline.payments.jobs.enabled=false",
+        "--ledgerline.settlement.scheduler.enabled=false",
         "--ledgerline.events.relay.enabled=false",
         "--ledgerline.events.consumers.enabled=false",
         "--ledgerline.webhooks.dispatcher.enabled=false",

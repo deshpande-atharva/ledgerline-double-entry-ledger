@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.resilience4j.circuitbreaker)
     implementation(libs.resilience4j.micrometer)
     implementation(libs.httpclient5)
+    implementation(libs.spring.boot.starter.batch.jdbc)
     implementation(libs.spring.boot.starter.kafka)
     implementation(libs.avro)
     implementation(libs.kafka.avro.serializer) {

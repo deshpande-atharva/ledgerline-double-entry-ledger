@@ -10,6 +10,7 @@ import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.application.PaymentConsistencyReader;
 import com.ledgerline.payments.domain.ReviewSeverity;
+import com.ledgerline.settlement.application.SettlementConsistencyReader;
 import com.ledgerline.webhooks.application.WebhookReviewItems;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -55,6 +56,7 @@ public class VerificationService {
   private final LedgerConsistencyReader reader;
   private final PaymentConsistencyReader payments;
   private final WebhookReviewItems webhooks;
+  private final SettlementConsistencyReader settlement;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -68,6 +70,7 @@ public class VerificationService {
       LedgerConsistencyReader reader,
       PaymentConsistencyReader payments,
       WebhookReviewItems webhooks,
+      SettlementConsistencyReader settlement,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -77,6 +80,7 @@ public class VerificationService {
     this.reader = reader;
     this.payments = payments;
     this.webhooks = webhooks;
+    this.settlement = settlement;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -247,7 +251,43 @@ public class VerificationService {
             "INV-22",
             "refund_effect_only_when_confirmed",
             payments.refundEffectIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-35",
+            "one_settlement_per_source",
+            settlement.duplicateSourceIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-36",
+            "settlement_batch_totals_match_items",
+            settlement.batchTotalIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-37",
+            "settlement_posting_matches_batch",
+            settlement.settlementPostingIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-38",
+            "processor_receivable_equation",
+            settlement.receivableIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     List<Warning> warnings = new ArrayList<>();
+    settlement
+        .overdueItems(ledgerId)
+        .forEach(o ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.SETTLEMENT_ITEMS_OVERDUE,
+                    Map.of(
+                        "processorId", o.processor().id().value().toString(),
+                        "processor", o.integrationCode(),
+                        "settlingOnOrBefore", o.settlingOnOrBefore().toString(),
+                        "items", Long.toString(o.count()),
+                        "reason", "UNASSIGNED_PAST_SETTLEMENT_DATE"))));
     payments
         .overdueInFlight(ledgerId, MAX_VIOLATIONS_PER_CHECK)
         .forEach(o ->

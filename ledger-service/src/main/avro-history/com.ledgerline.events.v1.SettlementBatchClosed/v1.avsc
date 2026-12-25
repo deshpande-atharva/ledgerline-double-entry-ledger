@@ -1,0 +1,153 @@
+{
+  "type" : "record",
+  "name" : "SettlementBatchClosed",
+  "namespace" : "com.ledgerline.events.v1",
+  "doc" : "A settlement batch was closed: its totals are final and, when it moved money, its SETTLEMENT transaction was posted in the same database transaction.",
+  "fields" : [ {
+    "name" : "envelope",
+    "type" : {
+      "type" : "record",
+      "name" : "EventEnvelope",
+      "doc" : "Metadata carried by every Ledgerline event.",
+      "fields" : [ {
+        "name" : "event_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        },
+        "doc" : "Unique id of the event; consumers deduplicate by it."
+      }, {
+        "name" : "event_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "schema_version",
+        "type" : "int"
+      }, {
+        "name" : "occurred_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the business fact happened."
+      }, {
+        "name" : "recorded_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the event was written to the outbox."
+      }, {
+        "name" : "aggregate_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_version",
+        "type" : "long",
+        "doc" : "Starts at 1 and increases by 1 per event of the aggregate, without gaps."
+      }, {
+        "name" : "ledger_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "correlation_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "producer",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      } ]
+    }
+  }, {
+    "name" : "batch_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "ledger_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "integration_code",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "processor_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "currency",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "settlement_date",
+    "type" : {
+      "type" : "int",
+      "logicalType" : "date"
+    }
+  }, {
+    "name" : "gross_minor",
+    "type" : "long",
+    "doc" : "Signed: captures less refunds."
+  }, {
+    "name" : "fee_minor",
+    "type" : "long",
+    "doc" : "Processor fees withheld, never negative."
+  }, {
+    "name" : "net_minor",
+    "type" : "long",
+    "doc" : "gross_minor - fee_minor; negative when the platform owes the processor."
+  }, {
+    "name" : "item_count",
+    "type" : "int"
+  }, {
+    "name" : "late_item_count",
+    "type" : "int"
+  }, {
+    "name" : "settlement_transaction_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "doc" : "Absent when the batch moved no money.",
+    "default" : null
+  }, {
+    "name" : "closed_at",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-micros"
+    }
+  }, {
+    "name" : "closed_by",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  } ]
+}

@@ -682,6 +682,271 @@ paths:
       summary: Get a balance rebuild
       tags:
       - Verification
+  /v1/business-calendars:
+    post:
+      description: Requires scope ledger:admin and a key not restricted to a ledger.
+        Calendars are shared by all ledgers; their time zone is immutable. A code
+        already used is rejected with 409 DUPLICATE_CALENDAR.
+      operationId: createCalendar
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCalendarRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Create a business calendar
+      tags:
+      - Settlement
+  /v1/business-calendars/{code}:
+    get:
+      description: Requires scope ledger:admin.
+      operationId: calendar
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a business calendar
+      tags:
+      - Settlement
+  /v1/business-calendars/{code}/holidays/{date}:
+    delete:
+      description: Requires scope ledger:admin and an unrestricted key.
+      operationId: deleteHoliday
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: date
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        "200":
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Remove a holiday
+      tags:
+      - Settlement
+    put:
+      description: Requires scope ledger:admin and an unrestricted key. Settlement
+        dates computed afterwards skip the holiday; batches that already exist keep
+        their settlement date.
+      operationId: putHoliday
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: date
+        required: true
+        schema:
+          type: string
+          format: date
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutHolidayRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Add or rename a holiday
+      tags:
+      - Settlement
   /v1/fx-conversions/{conversionId}:
     get:
       description: Requires scope ledger:read.
@@ -1787,6 +2052,114 @@ paths:
       summary: Register a processor
       tags:
       - Merchants and processors
+  /v1/ledgers/{ledgerId}/settlement-batches:
+    get:
+      description: Requires scope ledger:read. Latest settlement date first; keyset
+        pagination with an opaque cursor.
+      operationId: batches
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Processor integration code
+        in: query
+        name: integration
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: currency
+        required: false
+        schema:
+          type: string
+      - description: OPEN or CLOSED
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - description: "Earliest settlement date, inclusive"
+        in: query
+        name: from
+        required: false
+        schema:
+          type: string
+          format: date
+      - description: "Latest settlement date, inclusive"
+        in: query
+        name: to
+        required: false
+        schema:
+          type: string
+          format: date
+      - description: Opaque cursor from a previous page
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Page size, 1 to 200"
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementBatchListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's settlement batches
+      tags:
+      - Settlement
   /v1/ledgers/{ledgerId}/transactions:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. Repeating a\
@@ -3155,6 +3528,148 @@ paths:
       summary: Get a processor integration
       tags:
       - Merchants and processors
+  /v1/processor-integrations/{code}/fee-schedules/{currency}:
+    get:
+      description: Requires scope ledger:admin.
+      operationId: feeSchedule
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: currency
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeeScheduleResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get the processor fee schedule of an integration for a currency
+      tags:
+      - Settlement
+    put:
+      description: "Requires scope ledger:admin and an unrestricted key. The processor\
+        \ withholds round_half_even(|gross| x feeBps / 10000) + feeFixed per item,\
+        \ never more than |gross|; refunds follow refundFeePolicy. Each item keeps\
+        \ the fee computed when it was assigned to its batch."
+      operationId: putFeeSchedule
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: currency
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeeScheduleRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeeScheduleResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Set the processor fee schedule of an integration for a currency
+      tags:
+      - Settlement
   /v1/processor-integrations/{code}/review-items:
     get:
       description: "Requires scope ledger:admin and a key not restricted to a ledger.\
@@ -3220,6 +3735,148 @@ paths:
       summary: List an integration's callbacks that need review
       tags:
       - Merchants and processors
+  /v1/processor-integrations/{code}/settlement-terms/{currency}:
+    get:
+      description: Requires scope ledger:admin.
+      operationId: terms
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: currency
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementTermsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get the settlement terms of an integration for a currency
+      tags:
+      - Settlement
+    put:
+      description: Requires scope ledger:admin and an unrestricted key. An item recorded
+        on a business day before the cutoff trades that day; otherwise on the next
+        business day. It settles settlementLagBusinessDays business days after its
+        trade day. Changes apply to items assigned afterwards.
+      operationId: putTerms
+      parameters:
+      - in: path
+        name: code
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: currency
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettlementTermsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementTermsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Set the settlement terms of an integration for a currency
+      tags:
+      - Settlement
   /v1/processors/{processorId}:
     get:
       description: Requires scope ledger:read.
@@ -3346,6 +4003,280 @@ paths:
       summary: Get a refund
       tags:
       - Payments
+  /v1/settlement-batches/{batchId}:
+    get:
+      description: "Requires scope ledger:read. Items in id order, keyset paginated."
+      operationId: batch
+      parameters:
+      - in: path
+        name: batchId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Opaque cursor from a previous read of this batch
+        in: query
+        name: itemsCursor
+        required: false
+        schema:
+          type: string
+      - description: "Items per page, 1 to 500"
+        in: query
+        name: itemsLimit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementBatchResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a settlement batch with its items
+      tags:
+      - Settlement
+  /v1/settlement-jobs:
+    post:
+      description: "Requires scope ledger:admin. Assigns the integration's captures\
+        \ and refunds that settle on or before settlementDate and are in no batch\
+        \ yet to the batch of that date (earlier ones marked late), then closes the\
+        \ batch and posts its SETTLEMENT transaction. Runs synchronously. The batch\
+        \ is the natural idempotency key: a batch whose job completed is not run again\
+        \ (alreadyComplete, 200), a failed job resumes from its failed step, and a\
+        \ launch while the same batch's job runs is rejected with 409 SETTLEMENT_JOB_RUNNING.\
+        \ A settlement date whose cutoff has not passed is rejected with 422 INVALID_SETTLEMENT_JOB,\
+        \ so a batch is never closed while items can still settle on its date. 201\
+        \ when an execution ran."
+      operationId: launch
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettlementJobRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementJobResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Run the settlement job of a batch
+      tags:
+      - Settlement
+  /v1/settlement-jobs/{executionId}:
+    get:
+      description: Requires scope ledger:admin.
+      operationId: job
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementJobResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a settlement job execution
+      tags:
+      - Settlement
+  /v1/settlement-jobs/{executionId}/restart:
+    post:
+      description: Requires scope ledger:admin. Runs the batch's job again from its
+        failed step. A completed or running execution is rejected with 409 SETTLEMENT_JOB_NOT_RESTARTABLE.
+      operationId: restart
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettlementJobResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Restart a failed settlement job
+      tags:
+      - Settlement
   /v1/transactions/{transactionId}:
     get:
       description: Requires scope ledger:read.
@@ -4010,6 +4941,8 @@ components:
           enum:
           - FX_POSITION
           - FEE_REVENUE
+          - SETTLEMENT_CLEARING
+          - PROCESSOR_FEE_EXPENSE
         type:
           type: string
           enum:
@@ -4226,6 +5159,19 @@ components:
           - "null"
           format: int64
           description: Balance version; present for current balances
+    CalendarResponse:
+      type: object
+      description: "A business calendar. Saturdays, Sundays and the listed holidays\
+        \ are not business days."
+      properties:
+        code:
+          type: string
+        holidays:
+          type: array
+          items:
+            $ref: "#/components/schemas/Holiday"
+        timeZone:
+          type: string
     CallbackReceiptResponse:
       type: object
       properties:
@@ -4283,6 +5229,8 @@ components:
           enum:
           - FX_POSITION
           - FEE_REVENUE
+          - SETTLEMENT_CLEARING
+          - PROCESSOR_FEE_EXPENSE
         type:
           type: string
           enum:
@@ -4298,6 +5246,23 @@ components:
       - name
       - normalBalance
       - type
+    CreateCalendarRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Code unique across the system
+          example: US-ACH
+          pattern: "[A-Z0-9][A-Z0-9_-]{0,31}"
+        timeZone:
+          type: string
+          description: IANA time zone the cutoffs are expressed in
+          example: America/New_York
+          maxLength: 64
+          minLength: 1
+      required:
+      - code
+      - timeZone
     CreateLedgerRequest:
       type: object
       properties:
@@ -4619,6 +5584,43 @@ components:
           - PARTIALLY_REFUNDED
           - REFUNDED
           - EXPIRED
+    FeeScheduleRequest:
+      type: object
+      properties:
+        feeBps:
+          type: integer
+          format: int32
+          description: Basis points of each item's absolute gross
+          example: 180
+          maximum: 10000
+          minimum: 0
+        feeFixed:
+          $ref: "#/components/schemas/MoneyJson"
+          description: "Fixed fee per item, in the schedule's currency"
+        refundFeePolicy:
+          type: string
+          description: "NONE: refunds carry no processor fee and the refunded capture's\
+            \ fee is not returned. CHARGE: refunds are charged the schedule."
+          example: NONE
+          pattern: NONE|CHARGE
+      required:
+      - feeBps
+      - feeFixed
+      - refundFeePolicy
+    FeeScheduleResponse:
+      type: object
+      properties:
+        currency:
+          type: string
+        feeBps:
+          type: integer
+          format: int32
+        feeFixed:
+          $ref: "#/components/schemas/MoneyJson"
+        integration:
+          type: string
+        refundFeePolicy:
+          type: string
     FxConversionResponse:
       type: object
       properties:
@@ -4736,6 +5738,14 @@ components:
           - CAPTURED
           - RELEASED
           - EXPIRED
+    Holiday:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        name:
+          type: string
     IntegrationReviewItemsResponse:
       type: object
       properties:
@@ -5119,6 +6129,7 @@ components:
           - PAYMENT_CAPTURE
           - PAYMENT_FEE
           - REFUND
+          - SETTLEMENT
         metadata:
           type: object
           description: "Free-form JSON object, at most 4096 bytes when serialized\
@@ -5258,6 +6269,15 @@ components:
           format: int64
         projection:
           type: string
+    PutHolidayRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+      required:
+      - name
     RefundResponse:
       type: object
       properties:
@@ -5354,6 +6374,218 @@ components:
           - ACTIVE
           - RETIRING
           - RETIRED
+    SettlementBatchListResponse:
+      type: object
+      properties:
+        batches:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettlementBatchResponse"
+        ledgerId:
+          type: string
+          format: uuid
+        nextCursor:
+          type: string
+    SettlementBatchResponse:
+      type: object
+      description: "A settlement batch. Totals, the closing principal and closedAt\
+        \ are present once CLOSED; settlementTransactionId is absent when the batch\
+        \ moved no money. items and nextItemsCursor are null in listings and set when\
+        \ one batch is read."
+      properties:
+        closedAt:
+          type: string
+          format: date-time
+        closedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
+        gross:
+          $ref: "#/components/schemas/MoneyJson"
+        id:
+          type: string
+          format: uuid
+        integration:
+          type: string
+        itemCount:
+          type: integer
+          format: int32
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettlementItemResponse"
+        ledgerId:
+          type: string
+          format: uuid
+        net:
+          $ref: "#/components/schemas/MoneyJson"
+        nextItemsCursor:
+          type: string
+        processorFee:
+          $ref: "#/components/schemas/MoneyJson"
+        processorId:
+          type: string
+          format: uuid
+        settlementDate:
+          type: string
+          format: date
+        settlementTransactionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+    SettlementItemResponse:
+      type: object
+      properties:
+        gross:
+          $ref: "#/components/schemas/MoneyJson"
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+        late:
+          type: boolean
+        net:
+          $ref: "#/components/schemas/MoneyJson"
+        paymentId:
+          type: string
+          format: uuid
+        processorFee:
+          $ref: "#/components/schemas/MoneyJson"
+        recordedAt:
+          type: string
+          format: date-time
+        refundId:
+          type: string
+          format: uuid
+        sourceTransactionId:
+          type: string
+          format: uuid
+    SettlementJobRequest:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: USD
+          pattern: "[A-Z]{3}"
+        integration:
+          type: string
+          description: Processor integration code
+          example: SIM-A
+        ledgerId:
+          type: string
+          format: uuid
+        settlementDate:
+          type: string
+          format: date
+          description: Settlement date of the batch
+          example: 2026-12-28
+      required:
+      - currency
+      - integration
+      - ledgerId
+      - settlementDate
+    SettlementJobResponse:
+      type: object
+      description: A settlement job execution. alreadyComplete is true when the job
+        of this batch had completed before and was not run again; the last execution
+        is returned. Timestamps are the job repository's local time.
+      properties:
+        alreadyComplete:
+          type: boolean
+        currency:
+          type: string
+        endedAt:
+          type: string
+          format: date-time
+        executionId:
+          type: integer
+          format: int64
+        exitCode:
+          type: string
+        exitDescription:
+          type: string
+        instanceId:
+          type: integer
+          format: int64
+        integration:
+          type: string
+        ledgerId:
+          type: string
+          format: uuid
+        settlementDate:
+          type: string
+          format: date
+        startedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/Step"
+    SettlementTermsRequest:
+      type: object
+      properties:
+        calendar:
+          type: string
+          description: Code of the business calendar
+          example: US-ACH
+        cutoffLocalTime:
+          type: string
+          description: "Local cutoff time in the calendar's zone, HH:mm"
+          example: 17:00
+          pattern: "([01][0-9]|2[0-3]):[0-5][0-9]"
+        settlementLagBusinessDays:
+          type: integer
+          format: int32
+          description: Business days from trade day to settlement day
+          example: 1
+          maximum: 30
+          minimum: 0
+      required:
+      - calendar
+      - cutoffLocalTime
+      - settlementLagBusinessDays
+    SettlementTermsResponse:
+      type: object
+      properties:
+        calendar:
+          type: string
+        currency:
+          type: string
+        cutoffLocalTime:
+          type: string
+        integration:
+          type: string
+        settlementLagBusinessDays:
+          type: integer
+          format: int32
+    Step:
+      type: object
+      properties:
+        commitCount:
+          type: integer
+          format: int64
+        name:
+          type: string
+        readCount:
+          type: integer
+          format: int64
+        rollbackCount:
+          type: integer
+          format: int64
+        status:
+          type: string
+        writeCount:
+          type: integer
+          format: int64
     Sums:
       type: object
       properties:
@@ -5421,6 +6653,7 @@ components:
           - PAYMENT_CAPTURE
           - PAYMENT_FEE
           - REFUND
+          - SETTLEMENT
         ledgerId:
           type: string
           format: uuid

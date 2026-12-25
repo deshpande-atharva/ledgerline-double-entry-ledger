@@ -2,16 +2,27 @@ package com.ledgerline.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ledgerline.TestPrincipals;
 import com.ledgerline.events.v1.EventEnvelope;
 import com.ledgerline.events.v1.LedgerTransactionPosted;
 import com.ledgerline.events.v1.PostedEntry;
+import com.ledgerline.events.v1.SettlementBatchClosed;
+import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.outbox.EventTopics;
+import com.ledgerline.settlement.application.SettlementJobService;
+import com.ledgerline.settlement.application.SettlementJobService.JobView;
+import com.ledgerline.settlement.domain.BusinessCalendar;
+import com.ledgerline.settlement.domain.SettlementDates;
+import com.ledgerline.settlement.domain.SettlementTerms;
+import com.ledgerline.shared.money.CurrencyCode;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -27,6 +38,7 @@ import org.apache.avro.specific.SpecificRecord;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class EventPublicationIT extends EventsIntegrationTest {
@@ -34,6 +46,11 @@ class EventPublicationIT extends EventsIntegrationTest {
   private PaymentFixture f;
   private UUID cardPayment;
   private UUID walletPayment;
+  private LocalDate settlementDate;
+  private JobView settlementJob;
+  private JobView settlementRelaunch;
+
+  @Autowired private SettlementJobService settlementJobs;
 
   @BeforeAll
   void runRepresentativeFlows() {
@@ -118,7 +135,56 @@ class EventPublicationIT extends EventsIntegrationTest {
     assertThat(cancel(walletPayment, key()).status()).isIn(200, 201);
     awaitStatus(walletPayment, "CANCELED", Duration.ofSeconds(10));
 
+    settle(ledgerId);
+
     awaitOutboxDrained(Duration.ofSeconds(60));
+  }
+
+  private void settle(UUID ledgerId) {
+    assertThat(
+            post("/v1/business-calendars", admin, "{\"code\":\"EVT-UTC\",\"timeZone\":\"UTC\"}")
+                .status())
+        .isIn(201, 409);
+    assertThat(
+            call(
+                    org.springframework.http.HttpMethod.PUT,
+                    "/v1/processor-integrations/SIM-A/settlement-terms/USD",
+                    admin,
+                    Map.of(),
+                    "{\"calendar\":\"EVT-UTC\",\"cutoffLocalTime\":\"23:59\","
+                        + "\"settlementLagBusinessDays\":0}")
+                .status())
+        .isEqualTo(200);
+    assertThat(
+            call(
+                    org.springframework.http.HttpMethod.PUT,
+                    "/v1/processor-integrations/SIM-A/fee-schedules/USD",
+                    admin,
+                    Map.of(),
+                    "{\"feeBps\":100,\"feeFixed\":{\"amount\":\"0\",\"currency\":\"USD\"},"
+                        + "\"refundFeePolicy\":\"NONE\"}")
+                .status())
+        .isEqualTo(200);
+    settlementDate =
+        SettlementDates.settlementDate(
+            Instant.now(),
+            new SettlementTerms(
+                UUID.randomUUID(), CurrencyCode.of("USD"), "EVT-UTC", LocalTime.of(23, 59), 0),
+            new BusinessCalendar("EVT-UTC", ZoneOffset.UTC, Set.of()));
+    settlementJob =
+        settlementJobs.launch(
+            "SIM-A",
+            LedgerId.of(ledgerId),
+            CurrencyCode.of("USD"),
+            settlementDate,
+            TestPrincipals.SYSTEM);
+    settlementRelaunch =
+        settlementJobs.launch(
+            "SIM-A",
+            LedgerId.of(ledgerId),
+            CurrencyCode.of("USD"),
+            settlementDate,
+            TestPrincipals.SYSTEM);
   }
 
   @Test
@@ -131,7 +197,8 @@ class EventPublicationIT extends EventsIntegrationTest {
             "PaymentStatusChanged",
             "RefundStatusChanged",
             "FxConversionExecuted",
-            "AccountingPeriodClosed");
+            "AccountingPeriodClosed",
+            "SettlementBatchClosed");
     Map<String, List<Published>> byTopic = new HashMap<>();
     for (String topic : EventTopics.ALL) {
       byTopic.put(topic, readTopic(topic));
@@ -244,7 +311,42 @@ class EventPublicationIT extends EventsIntegrationTest {
     }
     assertThat(events.stream().map(LedgerTransactionPosted::getKind).distinct())
         .contains(
-            "STANDARD", "REVERSAL", "HOLD_CAPTURE", "FX_CONVERSION", "PAYMENT_CAPTURE", "REFUND");
+            "STANDARD",
+            "REVERSAL",
+            "HOLD_CAPTURE",
+            "FX_CONVERSION",
+            "PAYMENT_CAPTURE",
+            "REFUND",
+            "SETTLEMENT");
+  }
+
+  @Test
+  void aClosedSettlementBatchIsPublishedOnceEvenWhenItsJobIsLaunchedAgain() {
+    assertThat(settlementJob.status()).isEqualTo("COMPLETED");
+    assertThat(settlementRelaunch.alreadyComplete()).isTrue();
+    assertThat(settlementRelaunch.executionId()).isEqualTo(settlementJob.executionId());
+    List<SettlementBatchClosed> closed =
+        readTopic(EventTopics.SETTLEMENT).stream()
+            .map(Published::event)
+            .filter(SettlementBatchClosed.class::isInstance)
+            .map(SettlementBatchClosed.class::cast)
+            .filter(e -> e.getLedgerId().equals(f.ledger().ledgerId().toString()))
+            .toList();
+    assertThat(closed).hasSize(1);
+    SettlementBatchClosed event = closed.getFirst();
+    assertThat(event.getIntegrationCode()).isEqualTo("SIM-A");
+    assertThat(event.getSettlementDate()).isEqualTo(settlementDate);
+    assertThat(event.getItemCount()).isEqualTo(3);
+    assertThat(event.getGrossMinor()).isZero();
+    assertThat(event.getFeeMinor()).isEqualTo(100L);
+    assertThat(event.getNetMinor()).isEqualTo(-100L);
+    assertThat(event.getSettlementTransactionId()).isNotNull();
+    assertThat(
+            eventsCount(
+                "SELECT count(*) FROM ledger.outbox_events WHERE event_type ="
+                    + " 'SettlementBatchClosed' AND source_id = ?::uuid",
+                event.getBatchId()))
+        .isEqualTo(1);
   }
 
   static EventEnvelope envelope(SpecificRecord event) {

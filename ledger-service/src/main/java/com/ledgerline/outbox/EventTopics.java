@@ -9,8 +9,10 @@ public final class EventTopics {
   public static final String PAYMENTS = "ledgerline.payments";
   public static final String FX = "ledgerline.fx";
   public static final String PERIODS = "ledgerline.periods";
+  public static final String SETTLEMENT = "ledgerline.settlement";
 
-  public static final List<String> ALL = List.of(LEDGER_TRANSACTIONS, PAYMENTS, FX, PERIODS);
+  public static final List<String> ALL =
+      List.of(LEDGER_TRANSACTIONS, PAYMENTS, FX, PERIODS, SETTLEMENT);
 
   private static final String DEAD_LETTER_SUFFIX = ".dlt";
 

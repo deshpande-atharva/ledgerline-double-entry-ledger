@@ -30,6 +30,19 @@ public record AccountSpec(
           LedgerErrorCode.INVALID_SYSTEM_ROLE,
           "a fee revenue account must be a credit-normal revenue account");
     }
+    if (systemRole == SystemRole.SETTLEMENT_CLEARING
+        && (type != AccountType.ASSET || normalBalance != NormalBalance.DEBIT || !allowNegative)) {
+      throw new LedgerException(
+          LedgerErrorCode.INVALID_SYSTEM_ROLE,
+          "a settlement clearing account must be a debit-normal asset that allows a negative"
+              + " balance");
+    }
+    if (systemRole == SystemRole.PROCESSOR_FEE_EXPENSE
+        && (type != AccountType.EXPENSE || normalBalance != NormalBalance.DEBIT)) {
+      throw new LedgerException(
+          LedgerErrorCode.INVALID_SYSTEM_ROLE,
+          "a processor fee expense account must be a debit-normal expense account");
+    }
   }
 
   public AccountSpec(

@@ -5,6 +5,7 @@ import com.ledgerline.events.v1.FxConversionExecuted;
 import com.ledgerline.events.v1.LedgerTransactionPosted;
 import com.ledgerline.events.v1.PaymentStatusChanged;
 import com.ledgerline.events.v1.RefundStatusChanged;
+import com.ledgerline.events.v1.SettlementBatchClosed;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -22,7 +23,8 @@ public final class EventTypes {
           PaymentStatusChanged.class,
           RefundStatusChanged.class,
           FxConversionExecuted.class,
-          AccountingPeriodClosed.class);
+          AccountingPeriodClosed.class,
+          SettlementBatchClosed.class);
 
   private static final Map<String, Class<? extends SpecificRecord>> BY_NAME =
       ALL.stream().collect(Collectors.toUnmodifiableMap(Class::getSimpleName, Function.identity()));

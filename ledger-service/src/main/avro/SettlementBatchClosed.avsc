@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "SettlementBatchClosed",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "A settlement batch was closed: its totals are final and, when it moved money, its SETTLEMENT transaction was posted in the same database transaction.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "batch_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "integration_code", "type": "string"},
+    {"name": "processor_id", "type": "string"},
+    {"name": "currency", "type": "string"},
+    {"name": "settlement_date", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "gross_minor", "type": "long", "doc": "Signed: captures less refunds."},
+    {"name": "fee_minor", "type": "long", "doc": "Processor fees withheld, never negative."},
+    {"name": "net_minor", "type": "long", "doc": "gross_minor - fee_minor; negative when the platform owes the processor."},
+    {"name": "item_count", "type": "int"},
+    {"name": "late_item_count", "type": "int"},
+    {"name": "settlement_transaction_id", "type": ["null", "string"], "default": null, "doc": "Absent when the batch moved no money."},
+    {"name": "closed_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "closed_by", "type": "string"}
+  ]
+}

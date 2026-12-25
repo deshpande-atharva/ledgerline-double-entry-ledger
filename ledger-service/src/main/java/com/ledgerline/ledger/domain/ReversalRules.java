@@ -23,6 +23,14 @@ public final class ReversalRules {
           LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,
           "transaction " + target.id() + " is itself a reversal");
     }
+    if (target.kind() == TransactionKind.SETTLEMENT) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,
+          "transaction "
+              + target.id()
+              + " settles a batch; settlements are corrected through"
+              + " reconciliation, not reversed");
+    }
   }
 
   public static void requireEffectiveNotBefore(LedgerTransaction target, Instant effectiveAt) {
