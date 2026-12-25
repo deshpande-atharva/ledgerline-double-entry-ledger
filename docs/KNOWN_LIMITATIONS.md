@@ -132,8 +132,8 @@
   deduplicate by event id. Ordering is not guaranteed.
 - Webhook endpoints are managed with `ledger:admin` keys. Merchants do not have their own API keys
   yet, so they cannot manage their endpoints themselves.
-- The retry schedule spans 68.6 hours nominally and at most 82.3 hours with jitter, plus attempt
-  time.
+- The retry schedule spans about 69 hours nominally (68.6 h) and at most 82.3 hours with jitter,
+  plus attempt time.
 - A delivery failed with `ATTEMPTS_EXHAUSTED_UNRECORDED` stays a CRITICAL review item until it is
   redelivered; there is no workflow to acknowledge it otherwise.
 - Encryption keys for signing secrets come from configuration. There is no managed key store and
@@ -157,9 +157,12 @@
   This departs from the rule that modules read only their own tables
   ([ADR-0031](adr/0031-spring-batch-settlement-jobs.md)); the alternative is a payments-owned query
   interface that returns settleable items given an exclusion set.
-- `SettlementJobService.launch` itself accepts a settlement date whose last cutoff has not passed
-  (the scheduler never asks for one); the API refuses such dates. A batch assembled early closes
-  without items captured after the launch, which then settle late in the next batch.
+- The cutoff guard lives in `SettlementJobService.launchAfterCutoff`, which the API uses: a
+  settlement date whose last cutoff has not passed is refused with 422 `INVALID_SETTLEMENT_JOB`.
+  The scheduler calls the unguarded `launch`, but only for dates it has computed as due, so it
+  never asks for an early one. A future caller of `launch` must not pass an early date: a batch
+  assembled early would close without items recorded after the launch, which would then settle
+  late in the next batch.
 - Saturdays and Sundays are the only weekend days, and each processor has one cutoff per day.
 - No fee is returned when a refunded capture is settled; refund fees are either charged with the
   capture formula or not at all.

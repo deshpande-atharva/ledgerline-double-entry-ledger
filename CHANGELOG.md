@@ -46,7 +46,7 @@ All notable changes to this project are documented in this file. The format is b
   subscribed endpoint and event, storing the exact body; a dispatcher claims due deliveries with a
   lease, sends them outside any database transaction with an HMAC-SHA256
   `Ledgerline-Signature` header, and records each attempt. Failures are retried after 1 m, 5 m,
-  30 m, 2 h, 6 h, 12 h, 24 h and 24 h (spread by up to 20%; nine attempts over about 69 hours); 410 disables the endpoint, repeated
+  30 m, 2 h, 6 h, 12 h, 24 h and 24 h (spread by up to 20%; nine attempts over about 69 hours nominal, at most 82.3 hours with the spread); 410 disables the endpoint, repeated
   failures disable it and cancel its pending deliveries; failed or canceled deliveries can be
   redelivered (`POST /v1/webhook-deliveries/{id}/redeliveries`). Delivery history with every
   attempt: `GET /v1/merchants/{merchantId}/webhook-deliveries` (keyset paginated) and

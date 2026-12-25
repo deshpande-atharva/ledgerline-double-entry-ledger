@@ -106,4 +106,4 @@ after each lease expired, and was sent indefinitely. Two changes close this:
   request is unknown, so the delivery is a CRITICAL review item (`webhook_delivery_unrecorded`)
   until a person redelivers it.
 
-The default schedule gained a second 24-hour delay: nine attempts over 68.6 hours nominal.
+The default schedule gained a second 24-hour delay: nine attempts over about 69 hours nominal (68.6 h), at most 82.3 hours with jitter.

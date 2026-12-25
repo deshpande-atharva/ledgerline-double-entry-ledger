@@ -239,7 +239,7 @@ is retired and requests carry only the new signature.
 A failed attempt is retried after a delay that grows with each failure: 1 minute, 5 minutes,
 30 minutes, 2 hours, 6 hours, 12 hours, 24 hours and 24 hours. Each delay is spread randomly by up
 to 20% in either direction, so retries of many webhooks do not arrive together. After the ninth
-failed attempt the delivery is `FAILED`. The waits add up to 68.6 hours, and to at most 82.3 hours
+failed attempt the delivery is `FAILED`. The waits add up to about 69 hours nominal (68.6 h), and to at most 82.3 hours
 with the spread, plus the time the attempts themselves take.
 
 A delivery never gets more than nine requests in one retry cycle, even when Ledgerline cannot
