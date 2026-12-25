@@ -60,6 +60,18 @@ public abstract class PostgresTestSupport {
               MountableFile.forHostPath(Path.of(requiredProperty("ledgerline.postgres.init-dir"))),
               "/docker-entrypoint-initdb.d/");
 
+  /** Encryption key id of webhook signing secrets in tests. */
+  protected static final String WEBHOOK_KEY_ID = "test";
+
+  /** A webhook encryption key generated for this test run; never written anywhere. */
+  protected static final String WEBHOOK_KEY = generatedKey();
+
+  private static String generatedKey() {
+    byte[] key = new byte[32];
+    new java.security.SecureRandom().nextBytes(key);
+    return java.util.Base64.getEncoder().encodeToString(key);
+  }
+
   static {
     POSTGRES.start();
     // Apply migrations through the application's own Flyway configuration once, so tests that
@@ -80,6 +92,11 @@ public abstract class PostgresTestSupport {
     registry.add("ledgerline.payments.jobs.enabled", () -> "false");
     registry.add("ledgerline.events.relay.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
     registry.add("ledgerline.events.consumers.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
+    registry.add(
+        "ledgerline.webhooks.dispatcher.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
+    registry.add("ledgerline.webhooks.active-key-id", () -> WEBHOOK_KEY_ID);
+    registry.add("ledgerline.webhooks.encryption-keys." + WEBHOOK_KEY_ID, () -> WEBHOOK_KEY);
+    registry.add("ledgerline.webhooks.http-allowlist", () -> "localhost,127.0.0.1");
   }
 
   protected static String ledgerlineJdbcUrl() {
@@ -213,7 +230,10 @@ public abstract class PostgresTestSupport {
         "--ledgerline.holds.expiry.enabled=false",
         "--ledgerline.payments.jobs.enabled=false",
         "--ledgerline.events.relay.enabled=false",
-        "--ledgerline.events.consumers.enabled=false");
+        "--ledgerline.events.consumers.enabled=false",
+        "--ledgerline.webhooks.dispatcher.enabled=false",
+        "--ledgerline.webhooks.active-key-id=" + WEBHOOK_KEY_ID,
+        "--ledgerline.webhooks.encryption-keys." + WEBHOOK_KEY_ID + "=" + WEBHOOK_KEY);
   }
 
   private static String requiredProperty(String name) {

@@ -1,0 +1,284 @@
+{
+  "$id": "urn:ledgerline:webhooks:refund-event:2026-12-01",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Refund webhook",
+  "description": "A refund reached an outcome. The object includes the payment as it was after the refund.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "api_version",
+    "created",
+    "aggregate_version",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Event id. The same event delivered again keeps its id: deduplicate by it."
+    },
+    "type": {
+      "enum": [
+        "refund.succeeded",
+        "refund.failed"
+      ]
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+      "description": "When the change happened, UTC"
+    },
+    "aggregate_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Version of the payment after the change; higher is newer. Webhooks may arrive out of order."
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "object",
+            "id",
+            "payment_id",
+            "merchant_id",
+            "status",
+            "amount",
+            "amount_minor",
+            "currency",
+            "reason",
+            "created",
+            "updated",
+            "payment"
+          ],
+          "properties": {
+            "object": {
+              "const": "refund"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "payment_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "merchant_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "status": {
+              "enum": [
+                "SUCCEEDED",
+                "FAILED"
+              ]
+            },
+            "amount": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?$",
+              "description": "Decimal amount in major units with the currency's number of decimal places"
+            },
+            "amount_minor": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "created": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "updated": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$"
+            },
+            "payment": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "object",
+                "id",
+                "merchant_id",
+                "method",
+                "status",
+                "amount",
+                "amount_minor",
+                "currency",
+                "captured_amount",
+                "captured_amount_minor",
+                "refunded_amount",
+                "refunded_amount_minor",
+                "fee",
+                "fee_minor",
+                "external_reference",
+                "created",
+                "updated"
+              ],
+              "properties": {
+                "object": {
+                  "const": "payment"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "merchant_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "method": {
+                  "enum": [
+                    "CARD",
+                    "WALLET"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "AUTHORIZED",
+                    "CAPTURED",
+                    "CANCELED",
+                    "DECLINED",
+                    "FAILED",
+                    "EXPIRED",
+                    "PARTIALLY_REFUNDED",
+                    "REFUNDED"
+                  ]
+                },
+                "amount": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                  "description": "Decimal amount in major units with the currency's number of decimal places"
+                },
+                "amount_minor": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$"
+                },
+                "captured_amount": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                      "description": "Decimal amount in major units with the currency's number of decimal places"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "captured_amount_minor": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "refunded_amount": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                  "description": "Decimal amount in major units with the currency's number of decimal places"
+                },
+                "refunded_amount_minor": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "fee": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                      "description": "Decimal amount in major units with the currency's number of decimal places"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "fee_minor": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "external_reference": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "updated": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

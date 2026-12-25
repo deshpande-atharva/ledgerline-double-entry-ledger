@@ -106,6 +106,8 @@ class ModuleBoundaryTest {
         .dependOnClassesThat()
         .resideInAnyPackage(
             "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.payments.persistence..",
+            "com.ledgerline.webhooks.persistence..",
             "org.springframework.jdbc..",
             "java.sql..",
             "javax.sql..")
@@ -300,6 +302,7 @@ class ModuleBoundaryTest {
             "com.ledgerline.payments..",
             "com.ledgerline.consumer..",
             "com.ledgerline.activity..",
+            "com.ledgerline.webhooks..",
             "com.ledgerline.api..",
             "com.ledgerline.verification..")
         .check(CLASSES);
@@ -316,6 +319,7 @@ class ModuleBoundaryTest {
             "com.ledgerline.ledger..",
             "com.ledgerline.payments..",
             "com.ledgerline.activity..",
+            "com.ledgerline.webhooks..",
             "com.ledgerline.api..",
             "com.ledgerline.verification..")
         .check(CLASSES);
@@ -328,7 +332,8 @@ class ModuleBoundaryTest {
         .resideInAnyPackage("com.ledgerline.ledger..", "com.ledgerline.payments..")
         .should()
         .dependOnClassesThat()
-        .resideInAnyPackage("com.ledgerline.consumer..", "com.ledgerline.activity..")
+        .resideInAnyPackage(
+            "com.ledgerline.consumer..", "com.ledgerline.activity..", "com.ledgerline.webhooks..")
         .check(CLASSES);
   }
 
@@ -352,11 +357,90 @@ class ModuleBoundaryTest {
     noClasses()
         .that()
         .resideOutsideOfPackages(
-            "com.ledgerline.outbox..", "com.ledgerline.consumer..", "com.ledgerline.activity..")
+            "com.ledgerline.outbox..",
+            "com.ledgerline.consumer..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.webhooks.application..")
         .should()
         .dependOnClassesThat()
         .resideInAnyPackage("org.apache.kafka..", "org.springframework.kafka..", "io.confluent..")
         .check(CLASSES);
+  }
+
+  @Test
+  void webhookDomainIsFreeOfSpringJdbcAndHttpClients() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.webhooks.domain..")
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.webhooks.domain..",
+            "java.lang..",
+            "java.util..",
+            "java.time..",
+            "java.net..",
+            "java.nio..",
+            "java.security..",
+            "javax.crypto..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void webhookPersistenceIsUsedOnlyByTheWebhookApplicationLayer() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.webhooks.persistence..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.webhooks.persistence..", "com.ledgerline.webhooks.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void theWebhookHttpClientIsReachedOnlyThroughItsPort() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage("com.ledgerline.webhooks.http..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("com.ledgerline.webhooks.http..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyTheWebhookHttpClientUsesApacheHttpClient() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage("com.ledgerline.webhooks.http..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("org.apache.hc..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void webhooksUseOtherModulesOnlyThroughTheirApplicationLayerAndDomain() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.webhooks..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.payments.persistence..",
+            "com.ledgerline.payments.adapter..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void webhookLayersAreFreeOfCycles() {
+    slices().matching("com.ledgerline.webhooks.(*)..").should().beFreeOfCycles().check(CLASSES);
   }
 
   @Test

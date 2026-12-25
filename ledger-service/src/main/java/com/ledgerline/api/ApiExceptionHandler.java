@@ -5,6 +5,7 @@ import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.payments.domain.PaymentErrorCode;
 import com.ledgerline.payments.domain.PaymentException;
+import com.ledgerline.webhooks.domain.WebhookException;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +92,23 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
               PAYMENT_CONFLICTS.contains(e.code())
                   ? HttpStatus.CONFLICT
                   : HttpStatus.UNPROCESSABLE_CONTENT;
+        };
+    return problem(status, e.code().name(), e.getMessage(), request, new HttpHeaders());
+  }
+
+  @ExceptionHandler(WebhookException.class)
+  ResponseEntity<Object> webhookRule(WebhookException e, WebRequest request) {
+    HttpStatus status =
+        switch (e.code()) {
+          case MERCHANT_NOT_FOUND, WEBHOOK_ENDPOINT_NOT_FOUND, WEBHOOK_DELIVERY_NOT_FOUND ->
+              HttpStatus.NOT_FOUND;
+          case INVALID_WEBHOOK_URL, INVALID_WEBHOOK_EVENT_TYPES -> HttpStatus.BAD_REQUEST;
+          case WEBHOOK_ENDPOINT_DISABLED,
+              WEBHOOK_DELIVERY_NOT_REDELIVERABLE,
+              IDEMPOTENCY_KEY_IN_USE ->
+              HttpStatus.CONFLICT;
+          case WEBHOOK_ENCRYPTION_NOT_CONFIGURED -> HttpStatus.SERVICE_UNAVAILABLE;
+          case WEBHOOK_URL_NOT_ALLOWED, IDEMPOTENCY_KEY_REUSED -> HttpStatus.UNPROCESSABLE_CONTENT;
         };
     return problem(status, e.code().name(), e.getMessage(), request, new HttpHeaders());
   }

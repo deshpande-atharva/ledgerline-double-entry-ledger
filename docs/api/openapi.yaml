@@ -2151,6 +2151,236 @@ paths:
       summary: List a merchant's payment activity
       tags:
       - Merchant activity
+  /v1/merchants/{merchantId}/webhook-deliveries:
+    get:
+      description: "Requires scope ledger:read. Newest first. Keyset pagination: pass\
+        \ nextCursor as cursor. Attempts are listed on the single-delivery view."
+      operationId: listWebhookDeliveries
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "PENDING, DELIVERING, SUCCEEDED, FAILED or CANCELED"
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - description: "Public event type, for example payment.captured"
+        in: query
+        name: eventType
+        required: false
+        schema:
+          type: string
+      - description: Opaque cursor from a previous page
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Page size, 1 to 200"
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a merchant's webhook deliveries
+      tags:
+      - Webhooks
+  /v1/merchants/{merchantId}/webhook-endpoints:
+    get:
+      description: Requires scope ledger:read. Secret values are never returned.
+      operationId: listWebhookEndpoints
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a merchant's webhook endpoints
+      tags:
+      - Webhooks
+    post:
+      description: "Requires scope ledger:admin and an Idempotency-Key. The URL must\
+        \ use https and its host must resolve only to public addresses (422 WEBHOOK_URL_NOT_ALLOWED\
+        \ otherwise). The response carries the endpoint's signing secret, once: a\
+        \ replay of the request returns the endpoint without it. Webhooks are signed\
+        \ as described in docs/api/WEBHOOKS.md."
+      operationId: createWebhookEndpoint
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "1 to 255 visible ASCII characters, unique per API key"
+        in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWebhookEndpointRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedWebhookEndpointResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Register a webhook endpoint for a merchant
+      tags:
+      - Webhooks
   /v1/payments:
     post:
       description: "Requires scope ledger:post and an Idempotency-Key. A CARD payment\
@@ -3331,6 +3561,419 @@ paths:
       summary: Get a verification run
       tags:
       - Verification
+  /v1/webhook-deliveries/{deliveryId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: getWebhookDelivery
+      parameters:
+      - in: path
+        name: deliveryId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a webhook delivery with its attempts
+      tags:
+      - Webhooks
+  /v1/webhook-deliveries/{deliveryId}/redeliveries:
+    post:
+      description: "Requires scope ledger:admin and an Idempotency-Key. Restarts the\
+        \ delivery with a new attempt cycle, keeping its history and its exact body.\
+        \ The endpoint must be enabled (409 WEBHOOK_ENDPOINT_DISABLED); a delivery\
+        \ that is not FAILED or CANCELED is rejected with 409 WEBHOOK_DELIVERY_NOT_REDELIVERABLE."
+      operationId: redeliverWebhook
+      parameters:
+      - in: path
+        name: deliveryId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Redeliver a failed or canceled webhook
+      tags:
+      - Webhooks
+  /v1/webhook-endpoints/{endpointId}:
+    get:
+      description: Requires scope ledger:read. Secret values are never returned.
+      operationId: getWebhookEndpoint
+      parameters:
+      - in: path
+        name: endpointId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a webhook endpoint
+      tags:
+      - Webhooks
+    patch:
+      description: "Requires scope ledger:admin. A new URL is checked like a new registration.\
+        \ Disabling cancels the endpoint's pending deliveries; enabling it again does\
+        \ not restore them, but each can be redelivered."
+      operationId: updateWebhookEndpoint
+      parameters:
+      - in: path
+        name: endpointId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWebhookEndpointRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Change a webhook endpoint
+      tags:
+      - Webhooks
+  /v1/webhook-endpoints/{endpointId}/secret-rotations:
+    post:
+      description: "Requires scope ledger:admin and an Idempotency-Key. Creates a\
+        \ new signing secret; the previous one keeps signing alongside it until its\
+        \ retiresAt (24 hours by default), so receivers can switch without missing\
+        \ a webhook. The new secret is returned only in the first response."
+      operationId: rotateWebhookSecret
+      parameters:
+      - in: path
+        name: endpointId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretRotationResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Rotate a webhook endpoint's signing secret
+      tags:
+      - Webhooks
+  /v1/webhook-endpoints/{endpointId}/test:
+    post:
+      description: "Requires scope ledger:admin. Queues a webhook.ping delivery to\
+        \ the endpoint, which must be enabled; it is signed and retried like any other\
+        \ delivery."
+      operationId: sendWebhookTest
+      parameters:
+      - in: path
+        name: endpointId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Send a test webhook
+      tags:
+      - Webhooks
 components:
   schemas:
     AccountListResponse:
@@ -3441,6 +4084,35 @@ components:
           format: uuid
           description: "REFUND requests: the refund they belong to"
         sentAt:
+          type: string
+          format: date-time
+    AttemptView:
+      type: object
+      properties:
+        attemptNo:
+          type: integer
+          format: int32
+        errorClass:
+          type: string
+        finishedAt:
+          type: string
+          format: date-time
+        httpStatus:
+          type: integer
+          format: int32
+        latencyMs:
+          type: integer
+          format: int32
+        responseExcerpt:
+          type: string
+          description: Up to the first 256 bytes of the response body
+        signedWith:
+          type: array
+          description: Ids of the secrets the request was signed with
+          items:
+            type: string
+            format: uuid
+        startedAt:
           type: string
           format: date-time
     AuthorizeHoldRequest:
@@ -3724,6 +4396,42 @@ components:
       - enabled
       - integrationCode
       - priority
+    CreateWebhookEndpointRequest:
+      type: object
+      properties:
+        enabledEvents:
+          type: array
+          description: Public event types to receive
+          example:
+          - payment.captured
+          - refund.succeeded
+          items:
+            type: string
+          maxItems: 16
+          minItems: 1
+        url:
+          type: string
+          description: https URL that receives the webhooks. Its host must resolve
+            only to public addresses; this is checked now and again on every send.
+          example: https://merchant.example/webhooks/ledgerline
+          maxLength: 2048
+          minLength: 10
+      required:
+      - enabledEvents
+      - url
+    CreatedWebhookEndpointResponse:
+      type: object
+      description: The new endpoint with its signing secret. The secret is returned
+        only in the first response; a replay of the request returns the endpoint without
+        it.
+      properties:
+        endpoint:
+          $ref: "#/components/schemas/WebhookEndpointResponse"
+        secret:
+          type:
+          - string
+          - "null"
+          description: "Signing secret (whsec_...), present only in the first response"
     CurrencyNet:
       type: object
       properties:
@@ -4607,6 +5315,45 @@ components:
           format: date-time
           description: Effective time of the reversal; defaults to now. Must lie in
             an open period and not before the reversed transaction's effective time
+    SecretRotationResponse:
+      type: object
+      description: "A secret rotation. The new secret is returned only in the first\
+        \ response; the previous secret keeps signing, alongside the new one, until\
+        \ its retiresAt."
+      properties:
+        endpointId:
+          type: string
+          format: uuid
+        secret:
+          type:
+          - string
+          - "null"
+          description: "New signing secret, present only in the first response"
+        secretId:
+          type: string
+          format: uuid
+        secrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecretView"
+    SecretView:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        retiresAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - RETIRING
+          - RETIRED
     Sums:
       type: object
       properties:
@@ -4711,6 +5458,26 @@ components:
         ledgerId:
           type: string
           format: uuid
+    UpdateWebhookEndpointRequest:
+      type: object
+      properties:
+        enabledEvents:
+          type: array
+          description: New list of public event types
+          items:
+            type: string
+          maxItems: 16
+          minItems: 1
+        status:
+          type: string
+          description: ENABLED or DISABLED. Disabling cancels the endpoint's pending
+            deliveries; enabling again does not restore them.
+          pattern: ENABLED|DISABLED
+        url:
+          type: string
+          description: "New URL, checked like a new registration"
+          maxLength: 2048
+          minLength: 10
     VerificationRunResponse:
       type: object
       properties:
@@ -4784,9 +5551,698 @@ components:
             type: string
         severity:
           type: string
+    WebhookDeliveryListResponse:
+      type: object
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookDeliveryResponse"
+        merchantId:
+          type: string
+          format: uuid
+        nextCursor:
+          type: string
+    WebhookDeliveryResponse:
+      type: object
+      properties:
+        attemptCount:
+          type: integer
+          format: int32
+          description: Attempts made in total
+        attempts:
+          type: array
+          description: "Attempts, oldest first; present only on the single-delivery\
+            \ view"
+          items:
+            $ref: "#/components/schemas/AttemptView"
+        completedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        cycleAttempts:
+          type: integer
+          format: int32
+          description: Attempts since creation or the last manual redelivery
+        endpointId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+          description: Public event id; receivers deduplicate by it
+        eventType:
+          type: string
+        id:
+          type: string
+          format: uuid
+        lastErrorClass:
+          type: string
+        lastHttpStatus:
+          type: integer
+          format: int32
+        leaseUntil:
+          type: string
+          format: date-time
+        nextAttemptAt:
+          type: string
+          format: date-time
+        payload:
+          type: string
+          description: The exact body sent on every attempt
+        redeliveries:
+          type: integer
+          format: int32
+        status:
+          type: string
+          enum:
+          - PENDING
+          - DELIVERING
+          - SUCCEEDED
+          - FAILED
+          - CANCELED
+    WebhookEndpointListResponse:
+      type: object
+      properties:
+        endpoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookEndpointResponse"
+        merchantId:
+          type: string
+          format: uuid
+    WebhookEndpointResponse:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        disabledReason:
+          type: string
+          description: Why the endpoint is disabled
+          enum:
+          - MANUAL
+          - GONE
+          - FAILING
+        enabledEvents:
+          type: array
+          items:
+            type: string
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        secrets:
+          type: array
+          description: Signing secrets as metadata; secret values are never returned
+            here
+          items:
+            $ref: "#/components/schemas/SecretView"
+        status:
+          type: string
+          enum:
+          - ENABLED
+          - DISABLED
+        updatedAt:
+          type: string
+          format: date-time
+        url:
+          type: string
+    WebhookEvent:
+      type: object
+      description: Webhook body. data.object is the merchant-facing payment or refund
+        snapshot; its fields are specified by the JSON Schemas in docs/api/webhooks/.
+      properties:
+        aggregate_version:
+          type: integer
+          format: int64
+          description: Increases with every change of the payment; use it to discard
+            stale events
+        api_version:
+          type: string
+          description: Payload version
+        created:
+          type: string
+          format: date-time
+          description: "RFC 3339, UTC"
+        data:
+          type: object
+          properties:
+            object:
+              type: object
+        id:
+          type: string
+          format: uuid
+          description: Event id
+        type:
+          type: string
+          description: Event type
+      required:
+      - aggregate_version
+      - api_version
+      - created
+      - data
+      - id
+      - type
   securitySchemes:
     apiKey:
       bearerFormat: ll_<keyId>_<secret>
       description: "API key token, sent as Authorization: Bearer <token>"
       scheme: bearer
       type: http
+webhooks:
+  payment.authorized:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.authorized.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_authorized
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.authorized
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.authorized
+  payment.canceled:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.canceled.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_canceled
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.canceled
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.canceled
+  payment.captured:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.captured.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_captured
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.captured
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.captured
+  payment.declined:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.declined.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_declined
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.declined
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.declined
+  payment.expired:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.expired.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_expired
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.expired
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.expired
+  payment.failed:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.failed.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_failed
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.failed
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.failed
+  payment.partially_refunded:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.partially_refunded.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_partially_refunded
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.partially_refunded
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.partially_refunded
+  payment.refunded:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payment.refunded.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payment_refunded
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payment.refunded
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payment.refunded
+  refund.failed:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to refund.failed.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_refund_failed
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: refund.failed
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook refund.failed
+  refund.succeeded:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to refund.succeeded.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_refund_succeeded
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: refund.succeeded
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook refund.succeeded
+  webhook.ping:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to webhook.ping.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_webhook_ping
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: webhook.ping
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook webhook.ping

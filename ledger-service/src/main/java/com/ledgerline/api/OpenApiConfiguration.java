@@ -1,9 +1,13 @@
 package com.ledgerline.api;
 
+import com.ledgerline.webhooks.domain.WebhookEventType;
+import com.ledgerline.webhooks.domain.WebhookSignature;
 import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.info.License;
 import io.swagger.v3.oas.models.media.ArraySchema;
@@ -13,7 +17,9 @@ import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
@@ -29,6 +35,7 @@ class OpenApiConfiguration {
   static final String API_KEY_SCHEME = "apiKey";
   private static final String PROBLEM = "Problem";
   private static final String PROBLEM_JSON = "application/problem+json";
+  private static final String WEBHOOK_EVENT = "WebhookEvent";
 
   @Bean
   OpenAPI ledgerlineOpenApi() {
@@ -119,14 +126,15 @@ class OpenApiConfiguration {
             "/v1/transactions/{transactionId}/reversal", ReverseTransactionRequest.class,
             "/v1/ledgers/{ledgerId}/holds", AuthorizeHoldRequest.class,
             "/v1/holds/{holdId}/capture", CaptureHoldRequest.class,
-            "/v1/holds/{holdId}/release", ReleaseHoldRequest.class);
+            "/v1/holds/{holdId}/release", ReleaseHoldRequest.class,
+            "/v1/merchants/{merchantId}/webhook-endpoints", CreateWebhookEndpointRequest.class);
     return openApi -> {
       ModelConverters converters = new ModelConverters(true);
       converters.addConverter(new JsonTreeModelConverter());
       bodies.forEach((path, type) -> {
         converters.readAll(new AnnotatedType(type)).forEach(openApi.getComponents()::addSchemas);
         Schema<?> reference = new Schema<>().$ref("#/components/schemas/" + type.getSimpleName());
-        io.swagger.v3.oas.models.Operation post = openApi.getPaths().get(path).getPost();
+        Operation post = openApi.getPaths().get(path).getPost();
         if (post.getRequestBody() == null) {
           post.setRequestBody(new io.swagger.v3.oas.models.parameters.RequestBody());
         }
@@ -138,6 +146,92 @@ class OpenApiConfiguration {
                         new MediaType().schema(reference)));
       });
     };
+  }
+
+  /**
+   * Outbound webhooks, in the OpenAPI 3.1 webhooks section. The envelope is described here; the
+   * full payload contract is the JSON Schema set under docs/api/webhooks/.
+   */
+  @Bean
+  OpenApiCustomizer outboundWebhooks() {
+    return openApi -> {
+      openApi.getComponents().addSchemas(WEBHOOK_EVENT, webhookEventSchema());
+      for (WebhookEventType type : WebhookEventType.values()) {
+        Operation post =
+            new Operation()
+                .operationId("webhook_" + type.wireName().replace('.', '_'))
+                .summary("Webhook " + type.wireName())
+                .description(
+                    "Sent at least once to every enabled endpoint subscribed to "
+                        + type.wireName()
+                        + ". Receivers verify Ledgerline-Signature, deduplicate by the event id"
+                        + " and must not rely on delivery order. See docs/api/WEBHOOKS.md.")
+                .addParametersItem(
+                    header(
+                        WebhookSignature.HEADER,
+                        "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per signing"
+                            + " secret during a rotation"))
+                .addParametersItem(header("Ledgerline-Event-Id", "The event id, also in the body"))
+                .addParametersItem(header("Ledgerline-Delivery-Id", "The delivery id"))
+                .addParametersItem(header("Ledgerline-Event-Type", type.wireName()))
+                .requestBody(
+                    new io.swagger.v3.oas.models.parameters.RequestBody()
+                        .required(true)
+                        .content(
+                            new Content()
+                                .addMediaType(
+                                    org.springframework.http.MediaType.APPLICATION_JSON_VALUE,
+                                    new MediaType()
+                                        .schema(
+                                            new Schema<>()
+                                                .$ref("#/components/schemas/" + WEBHOOK_EVENT)))))
+                .responses(
+                    new ApiResponses()
+                        .addApiResponse(
+                            "2XX",
+                            new ApiResponse().description("Accepted; the delivery succeeded"))
+                        .addApiResponse(
+                            "410",
+                            new ApiResponse()
+                                .description("Gone; the endpoint is disabled and not retried"))
+                        .addApiResponse(
+                            "default",
+                            new ApiResponse()
+                                .description(
+                                    "Any other status, a redirect, a timeout or a connection"
+                                        + " failure; the delivery is retried")));
+        post.setSecurity(List.of());
+        openApi.addWebhooks(type.wireName(), new PathItem().post(post));
+      }
+    };
+  }
+
+  private static Parameter header(String name, String description) {
+    return new Parameter()
+        .in("header")
+        .name(name)
+        .required(true)
+        .description(description)
+        .schema(new StringSchema());
+  }
+
+  private static Schema<?> webhookEventSchema() {
+    return new ObjectSchema()
+        .description(
+            "Webhook body. data.object is the merchant-facing payment or refund snapshot; its"
+                + " fields are specified by the JSON Schemas in docs/api/webhooks/.")
+        .addProperty("id", new StringSchema().format("uuid").description("Event id"))
+        .addProperty("type", new StringSchema().description("Event type"))
+        .addProperty("api_version", new StringSchema().description("Payload version"))
+        .addProperty("created", new StringSchema().format("date-time").description("RFC 3339, UTC"))
+        .addProperty(
+            "aggregate_version",
+            new IntegerSchema()
+                .format("int64")
+                .description(
+                    "Increases with every change of the payment; use it to discard stale events"))
+        .addProperty("data", new ObjectSchema().addProperty("object", new ObjectSchema()))
+        .required(List.of("id", "type", "api_version", "created", "aggregate_version", "data"));
   }
 
   private static ApiResponse problemResponse(String description) {

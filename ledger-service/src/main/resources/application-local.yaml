@@ -1,3 +1,9 @@
 spring:
   config:
     import: optional:file:./.env[.properties]
+ledgerline:
+  webhooks:
+    active-key-id: local
+    encryption-keys:
+      local: ${LEDGERLINE_WEBHOOK_KEY:}
+    http-allowlist: localhost,127.0.0.1

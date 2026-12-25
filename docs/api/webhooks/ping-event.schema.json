@@ -1,0 +1,74 @@
+{
+  "$id": "urn:ledgerline:webhooks:ping-event:2026-12-01",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Test webhook",
+  "description": "Sent only when a test is requested for an endpoint.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "api_version",
+    "created",
+    "aggregate_version",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Event id. The same event delivered again keeps its id: deduplicate by it."
+    },
+    "type": {
+      "enum": [
+        "webhook.ping"
+      ]
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+      "description": "When the change happened, UTC"
+    },
+    "aggregate_version": {
+      "const": 0
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "object",
+            "id",
+            "merchant_id"
+          ],
+          "properties": {
+            "object": {
+              "const": "webhook_endpoint"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "merchant_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

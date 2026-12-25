@@ -96,6 +96,15 @@ class SecurityConfiguration {
                     "/v1/payments/*/cancel",
                     "/v1/payments/*/refunds")
                 .hasAuthority(POST)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/merchants/*/webhook-endpoints",
+                    "/v1/webhook-endpoints/*/secret-rotations",
+                    "/v1/webhook-endpoints/*/test",
+                    "/v1/webhook-deliveries/*/redeliveries")
+                .hasAuthority(ADMIN)
+                .requestMatchers(HttpMethod.PATCH, "/v1/webhook-endpoints/*")
+                .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.GET, "/v1/processor-integrations/**")
                 .hasAuthority(ADMIN)
                 .requestMatchers("/v1/admin/**")

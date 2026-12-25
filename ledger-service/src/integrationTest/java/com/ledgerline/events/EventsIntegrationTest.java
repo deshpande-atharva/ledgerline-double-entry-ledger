@@ -67,6 +67,16 @@ public abstract class EventsIntegrationTest extends PaymentsApiTest {
     registry.add("ledgerline.events.consumers.initial-backoff", () -> "100ms");
     registry.add("ledgerline.events.consumers.max-backoff", () -> "400ms");
     registry.add("ledgerline.events.backlog-cache", () -> "0s");
+    registry.add("ledgerline.webhooks.retry-delays", () -> "200ms,400ms,800ms,1600ms");
+    registry.add("ledgerline.webhooks.retry-jitter", () -> "0");
+    registry.add("ledgerline.webhooks.connect-timeout", () -> "500ms");
+    registry.add("ledgerline.webhooks.request-timeout", () -> "1s");
+    registry.add("ledgerline.webhooks.lease", () -> "3s");
+    registry.add("ledgerline.webhooks.auto-disable-after", () -> "3");
+    registry.add("ledgerline.webhooks.auto-disable-period", () -> "1ms");
+    registry.add("ledgerline.webhooks.dispatcher.threads", () -> "3");
+    registry.add("ledgerline.webhooks.dispatcher.poll-interval", () -> "50ms");
+    registry.add("ledgerline.webhooks.dispatcher.maintenance-interval", () -> "200ms");
   }
 
   @Autowired protected TopicProvisioner topics;

@@ -13,6 +13,8 @@ import com.ledgerline.shared.money.CurrencyCode;
 import com.ledgerline.shared.money.Money;
 import com.ledgerline.verification.VerificationRun;
 import com.ledgerline.verification.VerificationService;
+import com.ledgerline.webhooks.application.WebhookAdminService;
+import com.ledgerline.webhooks.domain.DeliveryStatus;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -81,7 +83,8 @@ class UpgradePathIT extends PostgresTestSupport {
 
     List<UUID> ledgers = ids(database, "SELECT id FROM ledger.ledgers ORDER BY id");
     assertThat(ledgers).isNotEmpty();
-    try (ConfigurableApplicationContext context = startApplicationOn(database)) {
+    try (ConfigurableApplicationContext context =
+        startApplicationOn(database, "--ledgerline.webhooks.http-allowlist=127.0.0.1")) {
       VerificationService verifier = context.getBean(VerificationService.class);
       BalanceRebuildService rebuilds = context.getBean(BalanceRebuildService.class);
       for (UUID ledger : ledgers) {
@@ -104,6 +107,30 @@ class UpgradePathIT extends PostgresTestSupport {
                       EntryLine.debit(account(database, ledger, "BANK_CASH"), usd(1_00)),
                       EntryLine.credit(account(database, ledger, "CUSTOMER_WALLETS"), usd(1_00)))));
       assertClean(verifier, ledger);
+
+      List<UUID> merchants = ids(database, "SELECT id FROM ledger.merchants ORDER BY id");
+      assertThat(merchants).as("merchants recorded before the upgrade").isNotEmpty();
+      WebhookAdminService webhooks = context.getBean(WebhookAdminService.class);
+      UUID endpointId =
+          webhooks
+              .createEndpoint(
+                  TestPrincipals.SYSTEM_KEY_ID,
+                  "upgrade-" + UUID.randomUUID(),
+                  new byte[32],
+                  merchants.getFirst(),
+                  "http://127.0.0.1:9/hooks",
+                  List.of("payment.captured"),
+                  created ->
+                      new WebhookAdminService.Rendered(
+                          201,
+                          "/v1/webhook-endpoints/" + created.endpoint().id(),
+                          created.endpoint().id(),
+                          "{}"))
+              .result()
+              .orElseThrow()
+              .endpoint()
+              .id();
+      assertThat(webhooks.sendTest(endpointId).status()).isEqualTo(DeliveryStatus.PENDING);
     }
   }
 

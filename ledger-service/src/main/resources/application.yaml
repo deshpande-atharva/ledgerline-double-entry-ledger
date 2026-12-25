@@ -125,3 +125,25 @@ ledgerline:
       retries: 4
       initial-backoff: 200ms
       max-backoff: 5s
+  webhooks:
+    # AES-256 keys that encrypt webhook signing secrets, by key id, base64 encoded. Supply them from
+    # the environment (for example LEDGERLINE_WEBHOOKS_ENCRYPTIONKEYS_K1 and
+    # LEDGERLINE_WEBHOOKS_ACTIVEKEYID=k1); never commit them.
+    encryption-keys: {}
+    active-key-id: ""
+    http-allowlist: []
+    retry-delays: 1m,5m,30m,2h,6h,12h,24h
+    retry-jitter: 0.2
+    lease: 60s
+    connect-timeout: 10s
+    request-timeout: 10s
+    auto-disable-after: 5
+    auto-disable-period: 72h
+    rotation-overlap: 24h
+    idempotency-lock-timeout: 5s
+    dispatcher:
+      enabled: true
+      threads: 2
+      batch-size: 20
+      poll-interval: 1s
+      maintenance-interval: 30s

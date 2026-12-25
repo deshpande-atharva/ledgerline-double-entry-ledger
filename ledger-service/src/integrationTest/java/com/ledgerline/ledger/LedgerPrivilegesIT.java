@@ -73,7 +73,12 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("processors", List.of("INSERT", "SELECT")),
                 Map.entry("processor_integrations", List.of("INSERT", "SELECT")),
                 Map.entry("schema_info", List.of("INSERT", "SELECT")),
-                Map.entry("verification_runs", List.of("INSERT", "SELECT"))));
+                Map.entry("verification_runs", List.of("INSERT", "SELECT")),
+                Map.entry("webhook_deliveries", List.of("INSERT", "SELECT")),
+                Map.entry("webhook_delivery_attempts", List.of("INSERT", "SELECT")),
+                Map.entry("webhook_endpoints", List.of("INSERT", "SELECT")),
+                Map.entry("webhook_idempotency_keys", List.of("INSERT", "SELECT")),
+                Map.entry("webhook_secrets", List.of("INSERT", "SELECT"))));
   }
 
   @Test
@@ -159,6 +164,45 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "status",
                         "updated_at")),
                 Map.entry(
+                    "webhook_endpoints",
+                    List.of(
+                        "disabled_reason",
+                        "enabled_events",
+                        "status",
+                        "updated_at",
+                        "updated_by_api_key_id",
+                        "url")),
+                Map.entry("webhook_secrets", List.of("retires_at", "status")),
+                Map.entry(
+                    "webhook_deliveries",
+                    List.of(
+                        "attempt_count",
+                        "completed_at",
+                        "cycle_attempts",
+                        "last_error_class",
+                        "last_http_status",
+                        "lease_id",
+                        "lease_until",
+                        "next_attempt_at",
+                        "redeliveries",
+                        "status")),
+                Map.entry(
+                    "webhook_delivery_attempts",
+                    List.of(
+                        "error_class",
+                        "finished_at",
+                        "http_status",
+                        "latency_ms",
+                        "response_excerpt")),
+                Map.entry(
+                    "webhook_idempotency_keys",
+                    List.of(
+                        "completed_at",
+                        "resource_id",
+                        "response_body",
+                        "response_location",
+                        "response_status")),
+                Map.entry(
                     "idempotency_keys",
                     List.of(
                         "completed_at",
@@ -195,7 +239,9 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             "check_reversal(uuid)",
             "lock_period_administration(uuid)",
             "lock_period_gate(uuid,boolean)",
-            "payment_transition_allowed(text,text,text)");
+            "payment_transition_allowed(text,text,text)",
+            "webhook_delivery_transition_allowed(text,text)",
+            "webhook_event_types()");
   }
 
   @Test
@@ -276,6 +322,22 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
         "DELETE FROM ledger.processor_callbacks",
         "UPDATE ledger.balance_rebuilds SET mode = mode",
         "DELETE FROM ledger.balance_rebuilds",
+        "UPDATE ledger.webhook_endpoints SET merchant_id = merchant_id",
+        "UPDATE ledger.webhook_endpoints SET ledger_id = ledger_id",
+        "DELETE FROM ledger.webhook_endpoints",
+        "UPDATE ledger.webhook_secrets SET secret_ciphertext = secret_ciphertext",
+        "UPDATE ledger.webhook_secrets SET key_id = key_id",
+        "DELETE FROM ledger.webhook_secrets",
+        "UPDATE ledger.webhook_deliveries SET payload = payload",
+        "UPDATE ledger.webhook_deliveries SET event_id = event_id",
+        "UPDATE ledger.webhook_deliveries SET endpoint_id = endpoint_id",
+        "DELETE FROM ledger.webhook_deliveries",
+        "TRUNCATE ledger.webhook_deliveries",
+        "UPDATE ledger.webhook_delivery_attempts SET attempt_no = attempt_no",
+        "UPDATE ledger.webhook_delivery_attempts SET signed_with = signed_with",
+        "DELETE FROM ledger.webhook_delivery_attempts",
+        "UPDATE ledger.webhook_idempotency_keys SET request_fingerprint = request_fingerprint",
+        "DELETE FROM ledger.webhook_idempotency_keys",
         "DROP TRIGGER entries_immutable ON ledger.entries",
         "ALTER TABLE ledger.entries DISABLE TRIGGER ALL"
       })

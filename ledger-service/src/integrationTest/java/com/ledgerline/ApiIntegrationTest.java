@@ -3,6 +3,7 @@ package com.ledgerline;
 import com.ledgerline.security.ApiKeyService;
 import com.ledgerline.security.IssuedApiKey;
 import com.ledgerline.security.Scope;
+import com.ledgerline.webhooks.WebhookTestBeans;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -14,6 +15,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -24,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Base for tests that drive the application over real HTTP with API keys. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(WebhookTestBeans.class)
 public abstract class ApiIntegrationTest extends SpringIntegrationTest {
 
   /**

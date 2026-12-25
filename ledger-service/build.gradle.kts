@@ -56,6 +56,7 @@ dependencies {
     implementation(libs.springdoc.openapi.webmvc.api)
     implementation(libs.resilience4j.circuitbreaker)
     implementation(libs.resilience4j.micrometer)
+    implementation(libs.httpclient5)
     implementation(libs.spring.boot.starter.kafka)
     implementation(libs.avro)
     implementation(libs.kafka.avro.serializer) {
@@ -90,6 +91,7 @@ val studyMethodTimeout = providers.gradleProperty("studyMethodTimeout").getOrEls
 val testTaskTimeout =
     Duration.ofMinutes(providers.gradleProperty("testTaskTimeoutMinutes").getOrElse("45").toLong())
 
+val webhookSchemas = rootProject.layout.projectDirectory.dir("docs/api/webhooks").asFile
 val openApiSpec = rootProject.layout.projectDirectory.file("docs/api/openapi.yaml").asFile
 val updateOpenApiSpec = providers.gradleProperty("updateOpenApiSpec").getOrElse("false")
 
@@ -106,6 +108,7 @@ testing {
                 implementation(libs.jqwik)
                 implementation(libs.archunit)
                 implementation(libs.wiremock.standalone)
+                implementation(libs.json.schema.validator)
                 runtimeOnly(libs.junit.platform.launcher)
             }
             targets.all {
@@ -115,7 +118,11 @@ testing {
                     systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
                     systemProperty("ledgerline.compose.file", composeFile)
+                    systemProperty("ledgerline.webhook.schemas", webhookSchemas.absolutePath)
                     inputs.file(composeFile)
+                    inputs.dir(webhookSchemas).withPropertyName("webhookSchemas")
+                    inputs.file(webhookSchemas.resolveSibling("WEBHOOKS.md"))
+                        .withPropertyName("webhookGuide")
                 }
             }
         }
@@ -132,6 +139,7 @@ testing {
                 implementation(project(":processor-simulator"))
                 implementation(libs.jqwik)
                 implementation(libs.archunit)
+                implementation(libs.json.schema.validator)
                 runtimeOnly(libs.junit.platform.launcher)
             }
             targets.all {
@@ -144,6 +152,8 @@ testing {
                     systemProperty("ledgerline.postgres.init-dir", postgresInitDir)
                     systemProperty("ledgerline.openapi.spec", openApiSpec.absolutePath)
                     systemProperty("ledgerline.openapi.update", updateOpenApiSpec)
+                    systemProperty("ledgerline.webhook.schemas", webhookSchemas.absolutePath)
+                    inputs.dir(webhookSchemas).withPropertyName("webhookSchemas")
                     inputs.dir(postgresInitDir)
                     inputs.files(openApiSpec).withPropertyName("openApiSpec")
                     inputs.property("updateOpenApiSpec", updateOpenApiSpec)
