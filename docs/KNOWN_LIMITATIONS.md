@@ -125,6 +125,26 @@
 - The role initialisation script runs only when the PostgreSQL data volume is first created.
   Changing role definitions requires `docker compose ... down -v`, which deletes local data.
 
+## Webhooks
+
+- Delivery is at least once. A worker that stops after the receiver answered but before the result
+  is recorded causes the webhook to be sent again once its lease expires; receivers must
+  deduplicate by event id. Ordering is not guaranteed.
+- Webhook endpoints are managed with `ledger:admin` keys. Merchants do not have their own API keys
+  yet, so they cannot manage their endpoints themselves.
+- The retry schedule spans 44.6 hours nominally and at most 53.5 hours with jitter, a little under
+  two days plus attempt time.
+- Encryption keys for signing secrets come from configuration. There is no managed key store and
+  no job that re-encrypts existing secrets under a new key; rotating each endpoint's signing secret
+  is the way to move secrets to a new key.
+- Delivery rows and attempts are kept indefinitely; there is no retention job.
+- The send-time address check covers DNS rebinding and redirects but not an outbound proxy or a
+  network egress policy; neither is configured.
+- The OpenAPI document lists webhooks in its `webhooks` section with the envelope only; the full
+  bodies are specified by the JSON Schemas in `docs/api/webhooks/`.
+- The TypeScript verification snippet in `docs/api/WEBHOOKS.md` is not run by the build (the Java
+  snippet is compiled and tested from the document).
+
 ## Build and tooling
 
 - The compiler runs with `-Xlint:all` but warnings are not yet treated as errors.

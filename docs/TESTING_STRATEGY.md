@@ -58,7 +58,7 @@ with "Timeout has been exceeded" after one minute.
 | Unit | Pure domain logic: money arithmetic, state machines, matching rules. | JUnit Jupiter, AssertJ | Money, parsing, balance formulas, FX arithmetic and rate parsing, posting rules, token format and hashing, request fingerprints, invariant checks, idempotency key format; payment transition table (compared with the database's), fees, payment rules, outcome classification |
 | Property | Invariants over generated inputs: balanced transactions, hold sequences, FX residuals, reconciliation determinism. | jqwik | Balance math against a naive model (in memory); posting sequences against the real database; Java and database no-negative decisions agree; FX results against a fraction reference and against the database check; random payment operation sequences with injected processor outcomes against a naive model of statuses and ledger effects; interleavings of operations, refunds, inquiries and duplicated, reordered or contradicting callbacks against a naive model |
 | Integration with real dependencies | Schema, roles and privileges, migrations, repository SQL, API behaviour, triggers and constraints. | Testcontainers (PostgreSQL, later Kafka), Spring Boot test, real HTTP with `RestClient` | Ledger schema, triggers, privileges, services; every `/v1` endpoint, validation and error codes; authentication, scopes and ledger restriction; idempotency; retry; verifier; OpenAPI drift; payment flows against simulated processors, every simulator fault mode, uncertain-outcome resolution, crash recovery, routing, balance rebuild |
-| Contract | The processor adapter's mapping of every HTTP response class, timeout and connection failure to an outcome class. | WireMock | `HttpProcessorClientContractTest` |
+| Contract | The processor adapter's mapping of every HTTP response class, timeout and connection failure to an outcome class; webhook bodies against their published JSON Schemas. | WireMock; networknt json-schema-validator | `HttpProcessorClientContractTest`; `WebhookPayloadsTest`, `WebhookContract` in the webhook ITs |
 | Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; payments layering, adapter isolation and no dependency of the ledger on payments; integration-test conventions |
 | Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); FX conversions racing spends and opposite-direction conversions; forced deadlock and lock-timeout retries; capture racing cancel on one payment; concurrent creates with one key; wallet payments racing spends; resolver racing a client retry |
 | Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Processor simulator fault modes; later Toxiproxy | Processor errors before and after processing, timeouts after processing, dropped connections, refused connections, malformed answers; a test-only hook that aborts a request between the processor call and recording its outcome. Database and broker faults planned |
@@ -248,6 +248,37 @@ test instead of the build.
 - **Projection.** Rebuild from the earliest offset equals the live projection and the payment
   tables, and a concurrent reader always sees one complete version.
 
+## Webhook tests
+
+- **Unit and property.** Signature construction and verification with one and two secrets and a
+  timestamp tolerance; AES-GCM round trips, tampering, wrong associated data and old key ids; the
+  retry schedule; every blocked address range and URL rule; payload mapping for every event type;
+  the HTTP sender against a local server (redirects not followed, response read capped, timeouts,
+  refused connections, an address that changes between registration and send, literals and mixed
+  answers); and a jqwik property driving random sequences of delivery outcomes against a model of
+  the state machine (no illegal transition, terminal states final).
+- **Contract.** Every rendered body validates against its JSON Schema in `docs/api/webhooks/`
+  (networknt json-schema-validator, draft 2020-12) and contains no processor keys, internal account
+  ids or API key ids. `DocumentedVerifierTest` compiles the Java verifier from
+  `docs/api/WEBHOOKS.md` and checks it against Ledgerline's signer.
+- **API.** `WebhookApiIT`: creation with the secret shown once and stored only encrypted,
+  idempotent replays without the secret, key reuse, validation and SSRF rejections, scopes and
+  ledger-scoped 404s, rotation, test pings, redelivery and the delivery list.
+- **End to end with Kafka.** `WebhookDeliveryIT` sends to an in-test receiver that verifies
+  signatures: payment and refund events reach only subscribed endpoints, with stored bytes equal to
+  received bytes; a receiver failing with 500 and 503, a slow receiver, a stopped and restarted
+  receiver, 410, repeated failures leading to auto-disable; a worker stopping after the request
+  (one repeated send after the lease expires, same event id and body, no corrupted state); a Kafka
+  outage during payments; several dispatchers on one backlog (each event received once); a secret
+  rotation during dispatch (every request verifies with the old or new secret). Every test asserts
+  that no request was made while a transaction was open. `WebhookReplayIT` replays the payments
+  topic from the earliest offset under a new consumer group, once with a new inbox name (only the
+  unique key protects) and once with the live one, and finds no new delivery.
+- **Database.** `WebhookSchemaEnforcementIT` checks every webhook trigger and constraint as the
+  owner role with raw SQL; `LedgerPrivilegesIT` lists the runtime role's table, column and function
+  privileges; `WebhookSecretLoggingIT` captures the log at TRACE (application, web, JDBC, HTTP
+  client) during creation, rotation and a signed send and finds neither secret nor encryption key.
+
 ## Mutation checks
 
 Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
@@ -261,8 +292,10 @@ definite failure, sending inquiries and resends of an unknown payment to another
 posting the capture in the transaction that starts the request, or using a random processor key
 per request, selecting outbox rows by a last-published-seq watermark, acknowledging a consumed
 record before its database commit, removing the consumer inbox insert, letting every relay
-publish, or writing outbox rows after the domain commit. Mutations are applied temporarily and never
-committed.
+publish, or writing outbox rows after the domain commit, sending webhooks inside the claiming
+transaction, dropping the unique delivery key, following redirects, skipping the send-time address
+check, or marking a delivery succeeded before sending it. Mutations are applied temporarily and
+never committed.
 
 ## OpenAPI drift
 

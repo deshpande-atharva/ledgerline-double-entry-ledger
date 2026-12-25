@@ -7,6 +7,41 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Signed merchant webhooks (migration V24). Endpoints per merchant
+  (`POST /v1/merchants/{merchantId}/webhook-endpoints`, list, detail, `PATCH`; scope
+  ledger:admin, creation idempotent) subscribe to public event types: `payment.authorized`,
+  `payment.captured`, `payment.canceled`, `payment.declined`, `payment.failed`,
+  `payment.expired`, `payment.refunded`, `payment.partially_refunded`, `refund.succeeded`,
+  `refund.failed`, plus `webhook.ping` on request (`POST /v1/webhook-endpoints/{id}/test`).
+  Signing secrets (`whsec_`, 32 random bytes) are returned once and stored encrypted with
+  AES-256-GCM under configured keys (`ledgerline.webhooks.encryption-keys`, `active-key-id`);
+  rotation (`POST /v1/webhook-endpoints/{id}/secret-rotations`) keeps the previous secret signing
+  for 24 hours. A consumer of `ledgerline.payments` fans events out into one delivery per
+  subscribed endpoint and event, storing the exact body; a dispatcher claims due deliveries with a
+  lease, sends them outside any database transaction with an HMAC-SHA256
+  `Ledgerline-Signature` header, and records each attempt. Failures are retried after 1 m, 5 m,
+  30 m, 2 h, 6 h, 12 h and 24 h (spread by up to 20%); 410 disables the endpoint, repeated
+  failures disable it and cancel its pending deliveries; failed or canceled deliveries can be
+  redelivered (`POST /v1/webhook-deliveries/{id}/redeliveries`). Delivery history with every
+  attempt: `GET /v1/merchants/{merchantId}/webhook-deliveries` (keyset paginated) and
+  `GET /v1/webhook-deliveries/{id}`. URLs must be `https` on public addresses; addresses are
+  checked at registration and again on every send, the connection is pinned to the checked
+  address, and redirects are not followed. Public contract in `docs/api/WEBHOOKS.md` with JSON
+  Schemas in `docs/api/webhooks/` and the OpenAPI `webhooks` section; webhook metrics and
+  runbooks in `docs/OPERATIONS.md`.
+- `PaymentStatusChanged` and `RefundStatusChanged` gain optional `payment_created_at` and
+  `external_reference` (and `refund_created_at` for refunds), with defaults, so webhook bodies
+  carry them.
+- Review severity escalation: payments in flight past
+  `ledgerline.payments.verification.in-flight-escalation` (2 h by default) are reported as HIGH
+  instead of MEDIUM.
+
+### Changed
+
+- Every Schema Registry subject uses FULL_TRANSITIVE compatibility: a schema may only add or
+  remove fields that have defaults, and must stay compatible with every registered version, so
+  projection rebuilds can read the whole topic history.
+
 - Event backbone (migrations V22 and V23). Every posted transaction, payment and refund
   transition, FX conversion and period close writes an Avro event to `outbox_events` in the same
   transaction; deferred triggers reject a commit that lacks its event or an event without its fact,

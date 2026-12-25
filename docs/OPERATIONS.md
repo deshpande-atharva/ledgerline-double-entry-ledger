@@ -134,3 +134,95 @@ advisory lock `0x4c65646765724f75`.
    `ledgerline.events.relay.passive-poll` and continues from the oldest unpublished row.
 3. If no instance holds the lock, check that `ledgerline.events.relay.enabled` is true and that the
    relay can open its own database connection (it does not use the pool).
+
+## Merchant webhooks
+
+Webhooks are fanned out from `ledgerline.payments` into `webhook_deliveries` and sent by the
+dispatcher ([SYSTEM_ARCHITECTURE](SYSTEM_ARCHITECTURE.md#merchant-webhooks)). A webhook problem
+never affects payments or the ledger: at worst merchants learn of changes late. Delivery state and
+every attempt are visible through `GET /v1/merchants/{id}/webhook-deliveries` and
+`GET /v1/webhook-deliveries/{id}`.
+
+### Webhook metrics
+
+| Metric | Meaning |
+|---|---|
+| `ledger_webhooks_backlog_due` | Deliveries due now and not yet claimed |
+| `ledger_webhooks_backlog_oldest_due_age` | Seconds the oldest due delivery has waited |
+| `ledger_webhooks_deliveries_total{event_type,outcome}` | Finished attempts: `succeeded`, `retry`, `failed`, `canceled` |
+| `ledger_webhooks_delivery_latency_seconds{result}` | Attempt latency by `2xx` to `5xx` or `error` |
+| `ledger_webhooks_delivery_attempts` | Attempts per completed delivery |
+| `ledger_webhooks_endpoints_disabled_total{reason}` | Endpoints disabled automatically: `gone` (410) or `failing` |
+| `ledger_webhooks_lease_expirations_total` | Deliveries claimed again after a lease expired; each is a possible duplicate send |
+| `ledger_webhooks_ssrf_rejections_total{stage,reason}` | URLs or addresses refused at registration or at send time |
+| `ledger_webhooks_redirects_refused_total` | Receivers that answered with a redirect |
+
+### Webhook alerts
+
+| Alert | Condition | Severity | First response |
+|---|---|---|---|
+| Webhook backlog growing | `ledger_webhooks_backlog_oldest_due_age > 300` for 10 minutes | Ticket, same day | See "Growing webhook backlog". |
+| Endpoints disabled | `increase(ledger_webhooks_endpoints_disabled_total[1h]) > 0` | Ticket | See "Auto-disabled endpoint". |
+| Duplicate sends | `increase(ledger_webhooks_lease_expirations_total[15m]) > 0` | Ticket | Workers stopped mid-attempt or attempts outlasted the lease; check for restarts and for `lease` being shorter than connect plus request time. |
+| Send-time SSRF rejections | `increase(ledger_webhooks_ssrf_rejections_total{stage="send"}[1h]) > 0` | Ticket, same day | A registered host now resolves to an internal address. Find the endpoint from delivery attempts with error class `BLOCKED_ADDRESS`, disable it and contact the merchant. |
+
+### Receiver outage
+
+1. Confirm from the delivery list (filter `status=PENDING`, or an endpoint's recent deliveries)
+   that failures are one endpoint's, with error classes such as `CONNECTION_REFUSED`, `TIMEOUT` or
+   5xx statuses.
+2. Nothing needs to be done while the outage lasts: deliveries retry on the schedule (1 m, 5 m,
+   30 m, 2 h, 6 h, 12 h, 24 h, each spread by up to 20%) and succeed once the receiver is back.
+3. If the outage lasts long enough for the endpoint to be disabled (`FAILING`), follow
+   "Auto-disabled endpoint" once the receiver is back.
+
+### Growing webhook backlog
+
+1. Check that the dispatcher runs: `ledgerline.webhooks.dispatcher.enabled`, and the application
+   log for dispatcher errors.
+2. Check `ledger_webhooks_delivery_latency_seconds`: slow receivers occupy dispatcher threads for
+   up to the request limit (10 s). Raise `ledgerline.webhooks.dispatcher.threads` or run more
+   instances; claims use `SKIP LOCKED`, so instances do not send the same delivery under one lease.
+3. If one merchant's endpoint produces most of the backlog and keeps failing, disabling it
+   (`PATCH /v1/webhook-endpoints/{id}` with `"status": "DISABLED"`) cancels its pending deliveries;
+   they can be redelivered later.
+4. If the backlog is empty but webhooks are missing, check the fan-out: the consumer group
+   `ledgerline.webhooks` lag (`kafka_consumer_fetch_manager_records_lag_max`) and its dead letters
+   (`ledger_consumer_dead_letters_total{consumer="webhooks"}`).
+
+### Auto-disabled endpoint
+
+1. Read the endpoint (`GET /v1/webhook-endpoints/{id}`): `disabledReason` is `GONE` (the receiver
+   answered 410) or `FAILING` (its last deliveries all failed and none succeeded within the
+   period).
+2. Look at the latest attempts of its deliveries for the status codes, error classes and response
+   excerpts, and agree with the merchant that the receiver is fixed.
+3. Re-enable it with `PATCH /v1/webhook-endpoints/{id}` and `"status": "ENABLED"`, then send
+   `POST /v1/webhook-endpoints/{id}/test` and confirm the ping succeeds.
+4. Re-enabling does not restart canceled or failed deliveries. Redeliver the ones the merchant
+   needs with `POST /v1/webhook-deliveries/{id}/redeliveries` (one `Idempotency-Key` each). They
+   are sent with their original bodies and event ids.
+
+### Secret rotation
+
+1. `POST /v1/webhook-endpoints/{id}/secret-rotations` with an `Idempotency-Key`. Store the
+   returned secret; it is shown only in this response.
+2. During the overlap (`ledgerline.webhooks.rotation-overlap`, 24 h by default) every request is
+   signed with the old and the new secret. The merchant deploys the new secret within the overlap.
+3. After the overlap the maintenance job marks the old secret `RETIRED`; the endpoint's `secrets`
+   list shows the statuses. A merchant who suspects a leaked secret should rotate and deploy
+   immediately; the overlap cannot be shortened per endpoint.
+
+### Encryption key rotation
+
+Signing secrets are encrypted under the key named by `ledgerline.webhooks.active-key-id`
+([ADR-0029](adr/0029-webhook-secret-encryption.md)).
+
+1. Generate a 32-byte key (for example `openssl rand -base64 32`) and add it under a new key id,
+   for example `LEDGERLINE_WEBHOOKS_ENCRYPTIONKEYS_K2`, keeping the old key configured.
+2. Set `ledgerline.webhooks.active-key-id` to the new id and restart. New and rotated secrets use
+   the new key; existing secrets stay readable under the old one.
+3. To retire the old key, rotate the signing secret of every endpoint whose secrets use it
+   (`webhook_secrets.key_id`), wait until those secrets are `RETIRED`, then remove the old key.
+   Removing a key that still has `ACTIVE` or `RETIRING` secrets makes their deliveries fail with
+   `SECRET_UNAVAILABLE`.

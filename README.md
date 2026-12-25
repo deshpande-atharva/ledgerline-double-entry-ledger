@@ -76,10 +76,14 @@ The ledger core and its posting API are implemented and tested. Implemented:
   to a dead-letter topic from which they can be replayed. The ledger never reads balances from
   Kafka;
 - a merchant activity read model built from payment events, eventually consistent, rebuildable
-  from the topic without downtime, and checked against the payment tables.
+  from the topic without downtime, and checked against the payment tables;
+- signed merchant webhooks for payment and refund events, delivered at least once with retries,
+  signing secrets stored encrypted and rotatable, URLs restricted to public addresses checked again
+  on every send, and a public payload contract ([docs/api/WEBHOOKS.md](docs/api/WEBHOOKS.md)).
 
 Not built yet: rate feeds and
-FX revaluation; maker-checker approval of adjustments; merchant webhooks; settlement;
+FX revaluation; maker-checker approval of adjustments; merchant-managed webhook endpoints (they are
+managed with admin keys for now); settlement;
 reconciliation and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
@@ -267,6 +271,26 @@ and consumption delay, which the response reports as `lagEvents`:
 
 ```sh
 curl -s http://localhost:8080/v1/merchants/$MERCHANT/activity -H "Authorization: Bearer $TOKEN"
+```
+
+Merchants receive the same changes as signed webhooks ([docs/api/WEBHOOKS.md](docs/api/WEBHOOKS.md)).
+Signing secrets are stored encrypted, so set `LEDGERLINE_WEBHOOK_KEY` in `.env` first (for example
+`openssl rand -base64 32`) and restart the application. The `local` profile allows plain `http` to
+`localhost` and `127.0.0.1`; anywhere else an endpoint must be `https` on a public address. With a
+receiver listening on port 9000, `$ENDPOINT` being the endpoint id from the first response and
+`$DELIVERY` a delivery id from the list:
+
+```sh
+curl -s -X POST http://localhost:8080/v1/merchants/$MERCHANT/webhook-endpoints \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: endpoint-6001' \
+  -d '{"url":"http://localhost:9000/hooks","enabledEvents":["payment.captured","refund.succeeded"]}'
+# the response contains the signing secret (whsec_...) once
+curl -s -X POST http://localhost:8080/v1/webhook-endpoints/$ENDPOINT/test \
+  -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:8080/v1/merchants/$MERCHANT/webhook-deliveries \
+  -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:8080/v1/webhook-deliveries/$DELIVERY -H "Authorization: Bearer $TOKEN"
 ```
 
 Card tokens are simulated strings (`tok_...`); a token containing 12 or more consecutive digits is

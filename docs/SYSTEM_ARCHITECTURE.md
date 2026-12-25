@@ -85,6 +85,7 @@ them only through `ledger.application`.
 | `security` | Authentication and scope-based authorization for API clients. |
 | `audit` | Recording the principal, time and reason for every state change. |
 | `payments` | Merchants, processors, payment intents and attempts; processor calls outside database transactions; resolution of unknown outcomes; routing with a circuit breaker; fees at capture. Implemented. |
+| `webhooks` | Merchant webhook endpoints with encrypted signing secrets, fan-out of payment events into durable deliveries, signed dispatch with leases, retries and auto-disable, SSRF protection. Implemented. |
 
 ## Data flow
 
@@ -583,6 +584,12 @@ transaction and FX events, the period row for a close). Event consumers take onl
 per-aggregate advisory lock and never touch ledger or payment rows, and the relay holds no
 database transaction while it waits for Kafka.
 
+Webhook locks never mix with these: the fan-out share-locks the subscribed endpoint rows inside
+the consumer's transaction, and the dispatcher's recording transaction locks the endpoint row, then
+the delivery row. Disabling an endpoint locks it exclusively before canceling its pending
+deliveries; redelivery and test pings share-lock the endpoint first. No HTTP request is made while
+a database transaction is open.
+
 ## FX conversion
 
 A conversion moves money between two accounts of different currencies through the ledger's FX
@@ -938,6 +945,90 @@ sequenceDiagram
 | Poison or failing record | Dead-letter topic after bounded retries; successors of the same aggregate are parked; replay after the fix. |
 | Late-committing row with a lower `seq` | Published on the next batch, because selection is by `published_at IS NULL`. |
 
+## Merchant webhooks
+
+Signed HTTP webhooks to merchants are the first consumer of the event backbone outside Ledgerline
+([ADR-0028](adr/0028-webhook-delivery.md)). The public contract, separate from the internal Avro
+events, is [docs/api/WEBHOOKS.md](api/WEBHOOKS.md) with JSON Schemas in
+[docs/api/webhooks/](api/webhooks/). Delivery is at least once; receivers deduplicate by the event
+id and order by `aggregate_version`.
+
+Module `com.ledgerline.webhooks`: `domain` (event types, signatures, retry schedule, delivery
+outcome, URL and address policy; no Spring, JDBC or HTTP client), `application` (fan-out consumer,
+dispatcher, administration, payload rendering, secret encryption, metrics), `persistence`
+(`JdbcClient` repositories, used only by the application layer) and `http` (the Apache HttpClient 5
+sender behind the `WebhookSender` port). Webhooks read payment events and merchants; the ledger,
+payments, outbox and consumer modules do not depend on webhooks. ArchUnit enforces these rules.
+
+### Webhook tables
+
+| Table | Purpose |
+|---|---|
+| `webhook_endpoints` | Merchant endpoint: URL, subscribed event types (1 to 16, never `webhook.ping`), `ENABLED` or `DISABLED` with a reason (`MANUAL`, `GONE`, `FAILING`). Composite FK to the merchant and its ledger. |
+| `webhook_secrets` | Signing secrets, AES-256-GCM ciphertext with nonce and key id ([ADR-0029](adr/0029-webhook-secret-encryption.md)); `ACTIVE`, `RETIRING` (until `retires_at`) or `RETIRED`; at most one `ACTIVE` per endpoint. |
+| `webhook_deliveries` | One row per endpoint and public event (`UNIQUE (endpoint_id, event_id)`), with the exact body sent on every attempt, status, attempt counters, lease and next attempt time. |
+| `webhook_delivery_attempts` | One row per attempt: lease id, the secrets it was signed with, HTTP status or error class, latency and up to 256 bytes of the response; finished once, otherwise append-only. |
+| `webhook_idempotency_keys` | Idempotency records of endpoint creation, secret rotation and redelivery; the stored response never contains a secret. |
+
+Row triggers (`LL127` to `LL131`) allow only the transitions below, keep identities and bodies
+immutable, require a claim to start a new attempt under a new lease and a redelivery to start a new
+attempt cycle, and make completed deliveries final. No webhook row can be deleted or truncated. The
+runtime role may update only the mutable columns.
+
+### Fan-out and dispatch
+
+```mermaid
+sequenceDiagram
+    participant K as Kafka (ledgerline.payments)
+    participant F as Fan-out consumer
+    participant DB as PostgreSQL
+    participant D as Dispatcher
+    participant R as Merchant receiver
+    K->>F: PaymentStatusChanged / RefundStatusChanged
+    F->>DB: BEGIN; inbox row; share-lock subscribed endpoints
+    F->>DB: INSERT delivery per endpoint ON CONFLICT (endpoint_id, event_id) DO NOTHING
+    F->>DB: COMMIT
+    F->>K: commit offset
+    D->>DB: Txn A: claim due rows FOR UPDATE SKIP LOCKED, set DELIVERING with new lease, insert attempt
+    D->>DB: COMMIT
+    D->>D: resolve host, check every address, sign with ACTIVE and RETIRING secrets
+    D->>R: POST stored body to the checked address (no transaction open)
+    R-->>D: status, or timeout or connection failure
+    D->>DB: Txn B: lock endpoint, lock delivery, finish attempt
+    alt still DELIVERING under this lease
+        D->>DB: SUCCEEDED, PENDING with next retry, FAILED, or CANCELED; disable endpoint on 410 or repeated failure
+    else lease expired and taken over
+        D->>DB: record the attempt only
+    end
+    D->>DB: COMMIT
+```
+
+### Delivery state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: fan-out or test ping
+    PENDING --> DELIVERING: claimed (attempt n, new lease)
+    DELIVERING --> DELIVERING: lease expired, claimed again (attempt n+1)
+    DELIVERING --> SUCCEEDED: 2xx
+    DELIVERING --> PENDING: failure, retries left
+    DELIVERING --> FAILED: 410, or retries used up
+    DELIVERING --> CANCELED: endpoint disabled meanwhile
+    PENDING --> CANCELED: endpoint disabled
+    FAILED --> PENDING: redelivery (new attempt cycle)
+    CANCELED --> PENDING: redelivery (new attempt cycle)
+    SUCCEEDED --> [*]
+```
+
+### Outbound requests
+
+The sender resolves the host through a validating resolver: every address must be public (not
+loopback, private, link-local, carrier-grade NAT, multicast, unspecified or reserved), and the
+connection goes to exactly those addresses while `Host` and TLS SNI keep the host name
+([ADR-0030](adr/0030-webhook-ssrf-protection.md)). Redirects are refused, there are no client
+retries or proxies, the connect and total limits are 10 s each, and at most 256 bytes of the
+response are read. The same address checks run when an endpoint is registered or its URL changes.
+
 ## HTTP API
 
 Versioned under `/v1`; the contract is [docs/api/openapi.yaml](api/openapi.yaml), generated by
@@ -1123,6 +1214,17 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `resilience4j_circuitbreaker_*` | gauges and counters | `name` (processor id for operations, `<processor id>:inquiry` for status inquiries), `state` or `kind` |
 | `ledger_balance_repairs_total` | counter | none |
 | `ledger_database_backstop_rejections_total` | counter | `constraint` (constraint name or trigger SQLSTATE), `mapped` (`true` if translated to a ledger error, `false` if returned unchanged) |
+| `ledger_webhooks_deliveries_created_total` | counter | `event_type` |
+| `ledger_webhooks_deliveries_total` | counter | `event_type`, `outcome` (`succeeded`, `retry`, `failed`, `canceled`), one per finished attempt |
+| `ledger_webhooks_delivery_latency_seconds` | timer | `result` (`2xx`, `3xx`, `4xx`, `5xx`, `error`) |
+| `ledger_webhooks_delivery_attempts` | summary | none (attempts per completed delivery) |
+| `ledger_webhooks_backlog_due` | gauge | none (deliveries due now) |
+| `ledger_webhooks_backlog_oldest_due_age` | gauge | none (seconds the oldest due delivery has waited) |
+| `ledger_webhooks_endpoints_disabled_total` | counter | `reason` (`gone`, `failing`) |
+| `ledger_webhooks_lease_expirations_total` | counter | none (deliveries claimed again after a lease expired: a possible duplicate send) |
+| `ledger_webhooks_lease_lost_total` | counter | none (attempt results recorded after another worker took over) |
+| `ledger_webhooks_ssrf_rejections_total` | counter | `stage` (`registration`, `send`), `reason` (address class or URL rule) |
+| `ledger_webhooks_redirects_refused_total` | counter | none |
 
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
 only transaction posting; their names are kept for continuity.
@@ -1133,8 +1235,6 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Merchant webhooks** (P5B): signed webhooks to merchants as the first external consumer of the
-  event backbone.
 - **Settlement and payouts** (P6): batch jobs over a settlement calendar producing settlement
   items, fee postings and payouts.
 - **Reconciliation** (P7): ingestion of processor reports and camt.053-subset statements,
@@ -1150,7 +1250,8 @@ application services.
 Implemented: the ledger core, holds, reversals and adjustments, accounting periods, FX conversion
 at a caller-supplied rate, payment orchestration over simulated processors, balance rebuild, the event backbone (transactional outbox, single-leader relay to Kafka with Avro
 schemas in a Schema Registry, idempotent consumers with dead-letter replay, and the merchant
-activity projection), the `/v1`
+activity projection), signed merchant webhooks with encrypted secrets, retries and SSRF
+protection, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

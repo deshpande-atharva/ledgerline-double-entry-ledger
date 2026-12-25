@@ -31,5 +31,8 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0023](0023-append-only-migrations.md) | Append-only database migrations | Accepted |
 | [0024](0024-outbox-storage-and-completeness.md) | Outbox storage format and database-enforced completeness | Accepted |
 | [0025](0025-relay-leadership-and-ordering.md) | Outbox relay leadership and ordering | Accepted |
-| [0026](0026-schema-registry.md) | Confluent Schema Registry with Avro and BACKWARD compatibility | Accepted |
+| [0026](0026-schema-registry.md) | Confluent Schema Registry with Avro and FULL_TRANSITIVE compatibility | Accepted |
 | [0027](0027-consumer-inbox-and-projections.md) | Idempotent consumers, dead letters and rebuildable projections | Accepted |
+| [0028](0028-webhook-delivery.md) | Webhook delivery through durable records, leases and two transactions | Accepted |
+| [0029](0029-webhook-secret-encryption.md) | Webhook signing secrets encrypted with AES-256-GCM under configured keys | Accepted |
+| [0030](0030-webhook-ssrf-protection.md) | SSRF protection with send-time address validation and connection pinning | Accepted |
