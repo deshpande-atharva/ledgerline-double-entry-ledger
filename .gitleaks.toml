@@ -2,9 +2,27 @@
 useDefault = true
 
 [[allowlists]]
-description = "Processor idempotency keys (pay_<payment id>_<operation>[_<refund id>]_<n>) are identifiers, not secrets"
+description = "Processor idempotency keys (pay_<payment id>_<operation>[_<refund id>]_<n>) recorded in upgrade fixtures: identifiers, not secrets"
 regexes = [
-  '''^pay_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[a-z]+(_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?_[0-9]+$''',
+  '''^pay_09c3b692-24aa-470c-a316-b5790ca6f3ed_refund_a2f45ee1-223f-433e-b1e9-d0a10ba99068_1$''',
+  '''^pay_161b32be-274f-453a-9443-6962e73728b0_refund_fb1d74fe-1f15-4d05-8c8c-a14cc37c56fd_1$''',
+  '''^pay_1764d109-3bdf-4c3b-8582-418ad6addfaa_refund_230b5f1d-5216-4d5d-929b-1e0be146a8ce_1$''',
+  '''^pay_1d8153bb-6a44-4e8b-aaf8-82ea1f2b0af3_cancel_1$''',
+  '''^pay_25eb75f8-0946-4b87-bb7b-26efccb62bae_cancel_1$''',
+  '''^pay_2a9178cc-d840-4655-a56f-37c1c3c2b7fc_refund_026a7ed3-6731-4e8b-b30e-e2dc95637757_1$''',
+  '''^pay_709e3bbc-ea34-4ec9-9446-1d5dbdaa1831_refund_2d0b70d6-fcb1-4058-be97-e03702a8252e_1$''',
+  '''^pay_7e629b50-c2e2-4a06-861a-ae34cb7db98a_refund_d2520ad3-61ce-4929-abe7-12a7fd3137e7_1$''',
+  '''^pay_97a80487-b32c-4637-a953-9ded404c1198_cancel_1$''',
+  '''^pay_98983df5-c692-4ba5-b3bd-2fff3bbdc8f6_cancel_1$''',
+  '''^pay_e6fadf75-4c27-41a2-a841-44dc76a94334_refund_513ef51b-09ec-41b7-bc7f-03f66b2cd624_1$''',
+  '''^pay_ed0d01ef-88cc-4659-bb1b-249e8d81f265_refund_8eb4f112-db7a-49fc-a07f-b11e83a93ce8_1$''',
+]
+
+[[allowlists]]
+description = "Webhook secret row ids (secretId in stored responses) recorded in upgrade fixtures: identifiers, not secrets; plaintext secrets cannot be stored there"
+regexes = [
+  '''^6f66424e-1d67-4532-92c1-a6adee65d3cf$''',
+  '''^a49525a7-e47c-4f8f-9ae5-66abeb75a16e$''',
 ]
 
 [[allowlists]]
