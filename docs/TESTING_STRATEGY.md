@@ -161,6 +161,9 @@ Upgrade-path tests close that gap, and every change that adds migrations is cove
   `settledBefore` instant.
 - `SettlementLinesTest` (unit, 1,000 tries in its property): settlement lines balance for every
   sign of gross and net, with zero lines omitted.
+- `PayoutDateProperties` (unit, 2,000, 1,000, 2,000 and 2,000 tries): random calendars, holiday
+  sets, schedules, lags and holds; payout dates, the next payout date, wallet payable-on dates and
+  expected arrival must equal a naive day-walking reference.
 
 jqwik prints the seed of each run; a failing seed can be replayed with `@Property(seed = "...")`.
 
@@ -313,6 +316,36 @@ test instead of the build.
   the test) and expects exactly that check to report it.
 - **Events.** `EventPublicationIT` closes a settlement batch, launches its job again and finds one
   `SettlementBatchClosed` on `ledgerline.settlement`.
+
+## Payout tests
+
+- **Unit.** `PayoutEligibilityTest` (card items only from a closed batch, wallet items after the
+  hold), `PayoutFileFormatTest` (derived file id, header, ordered detail lines, trailer and checksum,
+  content independent of input order, totals beyond the long range refused), `PayoutLinesTest` (payout and reversal lines), payout webhook rendering in
+  `WebhookPayloadsTest`; the simulator's `PayoutBankTest` (zero rate pays every payout with its
+  amount, same seed gives identical files, every planted outcome labelled, malformed files and
+  account numbers refused, rates validated).
+- **Jobs.** `PayoutJobIT` runs real card and wallet payments, settlement and the payout jobs: card
+  items payable only after their batch closes and wallet items only after the hold; the file job
+  submits the date's payouts, the file renders identically every time and the simulator's bank
+  answers it with every payout paid; a return releases items that the next assembly pays exactly
+  once; cancel before and after submission; minimum, non-positive and unfunded sums carry
+  forward; disabled and weekly merchants; restart after a failure mid-assembly and before or after
+  the file; a second launch while a job runs; future dates refused.
+- **Concurrency.** `PayoutConcurrencyIT`: eight concurrent assemblies of one date create one
+  payout; cancels racing the file job end with each payout either canceled and absent from any
+  file or submitted and not canceled.
+- **Database.** `PayoutDatabaseIT` checks every payout trigger and constraint as the owner role
+  with raw SQL (one active item per source, item eligibility and immutability, the lifecycle,
+  totals, a forged payout transaction, funding, file totals and immutability, outbox completeness,
+  destination formats) and the runtime role's missing update, delete and view-write privileges.
+- **Verifier.** `PayoutVerificationIT` tampers with one fact per check and expects exactly that
+  check to report it, and covers both payout review items.
+- **Events.** `PayoutEventsIT` moves payouts through created, submitted, returned and paid, finds
+  one event per transition in order on `ledgerline.payouts`, and validates every payout webhook
+  against its JSON Schema without the destination token.
+- **Boundaries.** `TableOwnershipTest` assigns every table to a module and rejects SQL in one
+  module that names another module's tables, outside an explicit allowlist.
 
 ## Mutation checks
 

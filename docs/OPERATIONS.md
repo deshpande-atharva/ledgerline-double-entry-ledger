@@ -313,3 +313,89 @@ processor will report those items on another date, and reconciliation shows them
 differences. Settlement terms (cutoff, lag) changed with `PUT
 /v1/processor-integrations/{code}/settlement-terms/{currency}` apply from the next job run in the
 same way.
+
+## Payouts
+
+Payout jobs turn what the platform owes merchants into payouts and synthetic instruction files
+([PAYOUTS.md](api/PAYOUTS.md), [ADR-0034](adr/0034-payout-eligibility-and-accounting.md),
+[ADR-0035](adr/0035-payout-files.md)). A payout problem never changes payments or settlement: at
+worst merchants are paid later. Payouts are listed by `GET /v1/ledgers/{ledgerId}/payouts` and shown
+with their items by `GET /v1/payouts/{payoutId}`; job executions by `GET /v1/payout-jobs/{executionId}`;
+what a merchant is owed by `GET /v1/merchants/{merchantId}/payout-balance`.
+
+The scheduler (`ledgerline.payouts.scheduler.*`) runs every 15 minutes. For each ledger and currency
+with payout settings it launches the assembly job, then the file job when the date has `CREATED`
+payouts, for today (after `assemble-after`, 18:00 UTC by default) and the `catch-up-days`
+(default 3) calendar days before. A completed date is a no-op.
+
+### Payout metrics
+
+| Metric | Meaning |
+|---|---|
+| `ledger_payouts_created_total{currency}` | Payouts created |
+| `ledger_payouts_created_amount_minor_total{currency}` | Their amount in minor units |
+| `ledger_payouts_carried_forward_total{currency,reason}` | Merchants due on a payout date that received no payout: `DISABLED`, `NO_ITEMS`, `NOT_POSITIVE`, `BELOW_MINIMUM`, `INSUFFICIENT_BALANCE` |
+| `ledger_payouts_returned_total{currency,reason}` | Payouts returned by the bank, by return reason |
+| `ledger_payouts_transitions_total{status}` | Payout status changes |
+| `ledger_payouts_files_total{currency}` | Instruction files written |
+| `ledger_payouts_job_executions_total{job,status}` | Finished payout job executions by Spring Batch status |
+| `ledger_payouts_submitted_overdue` | Payouts submitted longer than `ledgerline.payouts.submitted-overdue-threshold` (default 3 days) without an outcome, as of the last verifier run |
+| `ledger_payouts_eligible_overdue` | Enabled merchants with eligible items that a payout date should have paid more than `ledgerline.payouts.eligible-overdue-threshold` (default 2 days) ago, as of the last verifier run |
+
+### Payout alerts
+
+| Alert | Condition | Severity | First response |
+|---|---|---|---|
+| Payout job failed | `increase(ledger_payouts_job_executions_total{status="FAILED"}[1h]) > 0` | Ticket, same day | See "Failed payout job". |
+| Submitted payouts without outcome | `ledger_payouts_submitted_overdue > 0` (also a HIGH review item `payout_submitted_overdue`) | Ticket, same day | Ask the bank for the outcome, then record it (see "Returned payout"). |
+| Unpaid eligible items | `ledger_payouts_eligible_overdue > 0` (also a HIGH review item `payout_items_overdue`) | Ticket, same day | See "Unpaid eligible items". |
+| Returns | `increase(ledger_payouts_returned_total[1d]) > 0` | Information | See "Returned payout". |
+| Insufficient merchant balance | `increase(ledger_payouts_carried_forward_total{reason="INSUFFICIENT_BALANCE"}[1d]) > 0` | Information | The merchant's payable is lower than its eligible items, usually after refunds or adjustments posted outside payments. The items wait; check the merchant's account entries. |
+
+### Failed payout job
+
+1. Read the execution: `GET /v1/payout-jobs/{executionId}` shows the failed step and its exit
+   description; the application log has the exception.
+2. Fix the cause. Common ones: no payouts in transit account in the currency (create it with
+   `POST /v1/ledgers/{ledgerId}/accounts` and `systemRole` `PAYOUTS_IN_TRANSIT`), no open accounting
+   period at the posting time, or an unwritable `ledgerline.payouts.file-directory`.
+3. Restart with `POST /v1/payout-jobs/{executionId}/restart` or launch the same date again with
+   `POST /v1/payout-jobs`. Payouts already created are not created again: a source transaction is in
+   at most one active payout, enforced by the database. A file already recorded is written again
+   with the same bytes.
+4. `PAYOUT_JOB_RUNNING` means a job of the same ledger, currency and date runs now; wait and read
+   its execution instead.
+
+### Returned payout
+
+Record the bank's answer with `POST /v1/payouts/{payoutId}/returned` and the reason. The return
+posts a `PAYOUT_REVERSAL`, which puts the amount back on the merchant's payable, and releases the
+payout's items: the next payout date pays them again. Before that date, fix the destination (`PUT
+/v1/merchants/{merchantId}/payout-settings` with a new token), or set `payoutsEnabled` to `false`
+if the merchant must not be paid until the destination is confirmed. A payout reported paid is
+recorded with `POST /v1/payouts/{payoutId}/paid`; both calls answer 200 when repeated.
+
+### Cancel before submission
+
+A `CREATED` payout can be canceled with `POST /v1/payouts/{payoutId}/cancel` until the file job
+submits it. The cancel posts a `PAYOUT_REVERSAL` and releases the items for a later payout. To keep
+the merchant from being paid again on the next date, disable payouts first. A submitted payout
+cannot be canceled (409 `INVALID_PAYOUT_TRANSITION`): wait for the bank's outcome.
+
+### Disabling a merchant
+
+`PUT /v1/merchants/{merchantId}/payout-settings` with `payoutsEnabled` `false`. Captures and
+refunds keep accruing on the merchant payable and become eligible as usual, but assembly creates no
+payout (carried forward with reason `DISABLED`) and the merchant leaves the overdue review. Payouts
+already created are not affected: cancel a `CREATED` one if needed. Enabling payouts again pays
+every eligible item on the next payout date.
+
+### Unpaid eligible items
+
+The review item names the merchant, the payout date that should have paid the items (`dueOn`),
+the item count and the eligible amount in minor units.
+
+1. Check `ledger_payouts_carried_forward_total` for that merchant's currency: `BELOW_MINIMUM`,
+   `NOT_POSITIVE` and `INSUFFICIENT_BALANCE` are expected outcomes, not faults.
+2. Check that the scheduler is enabled and look for failed payout job executions.
+3. Launch the missed dates with `POST /v1/payout-jobs` (dates after today are refused).

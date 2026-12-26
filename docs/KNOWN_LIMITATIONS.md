@@ -177,6 +177,33 @@
 - The simulator's settlement reports are synthetic (a CSV format of this project, format
   version 1 in its header line), not any real processor's format.
 
+## Payouts
+
+- Payout destinations are synthetic tokens (`dtok_` and 24 characters) with the last four digits;
+  there is no vault of real bank details, and no bank connectivity. The instruction file
+  (`LLPAYOUT-1`) and the simulator's status file (`LLPAYOUTSTATUS-1`) are formats of this project,
+  not any bank's.
+- Status files are not ingested: an administrator records `PAID` and `RETURNED` through the API.
+  `PAID` posts nothing, so payouts in transit holds every paid payout until bank statement
+  reconciliation moves it to bank cash.
+- Card items are paid once their settlement batch is closed, before the processor's deposit is
+  reconciled: the platform advances money it has not yet seen in the bank.
+- A merchant whose payable is lower than its eligible items (for example after an adjustment
+  posted outside payments) is carried forward with reason `INSUFFICIENT_BALANCE` rather than paid
+  partially. Negative items stay with the positive ones; there is no netting across currencies
+  and no separate recovery of a negative balance.
+- Payout jobs run synchronously in the launching thread, like settlement jobs. Each ledger,
+  currency and payout date is assembled once: items that become eligible after that date's
+  assembly wait for the merchant's next payout date. The scheduler assembles a date after
+  `assemble-after` (18:00 UTC by default) and catches up `catch-up-days` calendar days.
+- A weekly payout on a holiday moves to the next business day; the schedule has no monthly or
+  custom cadence, no instant payouts and no reserves.
+- Some database rejections on the payout path are not mapped to domain errors and surface as 500
+  (`LL152` and `LL155`); the Java checks prevent them in normal operation, so reaching them means a
+  defect.
+- The payout file directory is local to the instance; nothing copies files to a bank or a shared
+  store.
+
 ## Build and tooling
 
 - The compiler runs with `-Xlint:all` but warnings are not yet treated as errors.

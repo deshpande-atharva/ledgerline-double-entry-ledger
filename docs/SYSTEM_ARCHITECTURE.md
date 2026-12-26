@@ -104,6 +104,7 @@ them only through `ledger.application`.
 | `consumer` | Idempotent consumer framework: inbox in the effect's transaction, acknowledgement after commit, version parking, retries, dead-letter topics and replay. Implemented. |
 | `activity` | Merchant activity projection built from payment events, with rebuild and a health report. Implemented. |
 | `settlement` | Business calendars, settlement terms and processor fee schedules; Spring Batch jobs assigning captured and refunded card items to settlement batches and posting each batch at close; settlement verifier queries. Implemented. |
+| `payouts` | Merchant payout settings, eligibility of payable items, Spring Batch jobs assembling payouts and writing deterministic instruction files, payout outcomes and cancellation, payout verifier queries. Implemented. |
 | `reconciliation` | Multi-pass matching of statement lines and payout items against expected settlement items; break creation, classification and lifecycle. |
 | `verifier` | Independent checks of invariants: trial balance, balance drift, orphaned or double-matched items. |
 | `api` | REST controllers, request validation, error mapping, idempotency-key handling at the edge. |
@@ -588,10 +589,12 @@ the reverse:
 2. payment row (`FOR UPDATE`; `FOR UPDATE SKIP LOCKED` in the resolver and crash recovery);
 3. reversal target (advisory lock, reversals only);
 4. settlement batch row (`FOR UPDATE`, batch close only; item inserts share-lock it);
-5. period administration (advisory, opening and closing periods only), then the accounting period
+5. merchant payout lock (advisory, payout assembly only), then the payout row (`FOR UPDATE`:
+   outcomes, cancel, and the file job's lock of the date's `CREATED` payouts);
+6. period administration (advisory, opening and closing periods only), then the accounting period
    (gate, then row: shared and `FOR SHARE` for postings, exclusive and `FOR UPDATE` for close);
-6. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
-7. `account_balances` rows, in ascending `account_id`, in one statement.
+7. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
+8. `account_balances` rows, in ascending `account_id`, in one statement.
 
 The period close locks the period and then reads entries; it never locks balance rows. Release
 and expiry take no period lock because discarding writes no transaction. The expiry job locks
@@ -605,7 +608,10 @@ applies. A balance rebuild repair
 locks only balance rows, in ascending order. A settlement close locks its batch row, then lets the
 posting engine take the period gate and the receivable, clearing and fee expense balance rows; a
 settlement job's session advisory lock is held on a separate connection outside any transaction
-and is never waited for.
+and is never waited for. Payout jobs work the same way: a session advisory lock per ledger,
+currency and date, never waited for; assembly then takes the merchant's advisory lock and lets the
+posting engine take the period gate and the payable and in-transit balance rows; an outcome or a
+cancel locks the payout row, then posts. The file job locks only payout rows.
 
 Writing an outbox event adds no lock: its aggregate version is allocated while the operation
 already holds the aggregate's lock (the payment row for payment and refund events, the new row for
@@ -1154,6 +1160,96 @@ written to a JSON Lines ground-truth file (`"synthetic": true`, with the expecte
 reported row or rows, and for timing shifts the direction `SHIFTED_OUT` or `SHIFTED_IN`). The same
 seed and inputs give byte-identical files. Ingesting these reports is reconciliation's job.
 
+## Payouts
+
+The `payouts` module (`com.ledgerline.payouts`: `domain`, `application`, `persistence`) pays
+merchants what the platform owes them on a schedule and writes the bank instruction files
+([ADR-0034](adr/0034-payout-eligibility-and-accounting.md), [ADR-0035](adr/0035-payout-files.md),
+[PAYOUTS.md](api/PAYOUTS.md)). It posts only through `ledger.application.PayoutPostings` and reads
+payments, settlement and ledger data only through the read-only views those modules own
+([table ownership](#table-ownership-and-read-only-views), [ADR-0036](adr/0036-read-only-views-across-modules.md)).
+
+### Payout tables and views
+
+| Object | Contents | Rules |
+|---|---|---|
+| `merchant_payout_settings` | merchant (and its ledger and currency), schedule (`DAILY`, or `WEEKLY` with a day), calendar, lag to arrival (0 to 10 business days), minimum payout, destination token and last four digits, payouts enabled, wallet hold (0 to 30 business days) | one row per merchant; token `^dtok_[a-z0-9]{24}$`, last four exactly four digits, so no account number fits; identity immutable, never deleted (`LL150`) |
+| `payouts` | merchant, ledger, currency, payout date, expected arrival, status, amount, item count, destination token copied from the settings, payout and reversal transactions, file, return reason, creating and outcome API keys, transition times | `CREATED -> SUBMITTED -> PAID or RETURNED`, `CREATED -> CANCELED`; terminal states final; identity, amount and destination immutable; a file from submission on; never deleted (`LL150`); totals, postings and item release checked at commit (`LL152`); the payable must stay funded (`LL155`) |
+| `payout_items` | payout, source transaction, movement (capture, fee, refund), signed merchant amount, active flag, deactivation time | at most one active item per source transaction (partial unique index); admitted only for an eligible movement with its exact amount (`LL151`); only `active` changes, true to false, with its payout's cancel or return |
+| `payout_files` | ledger, currency, payout date, sequence, format version, count, total, SHA-256, creator, time | unique per ledger, currency, date and sequence; immutable; totals equal the member payouts (`LL154`) |
+| `payout_events` | payout transitions, with the outbox row each one writes | append-only; every row has its outbox event at commit (`LL123`) |
+
+Views read by payouts: `merchants_view` and `merchant_payable_movements_view` (payments: each
+posted card capture, wallet capture, wallet fee and refund with the signed amount it moved on the
+payable), `settled_items_view`, `business_calendars_view` and `calendar_holidays_view`
+(settlement), `transaction_entries_view` and `account_balances_view` (ledger). The runtime role
+has `SELECT` on each and no other privilege.
+
+### Payout flow
+
+```mermaid
+flowchart TD
+    trigger["Scheduler (after assemble-after) or POST /v1/payout-jobs"] --> joblock{"Session advisory lock: ledger, currency, date"}
+    joblock -- taken --> running["PAYOUT_JOB_RUNNING"]
+    joblock -- acquired --> assembly
+    subgraph assembly["payoutAssemblyJob: one transaction per merchant"]
+        due["Merchant due on the date (schedule, calendar)"] --> mlock["Merchant advisory lock"]
+        mlock --> items["Eligible items in no active payout (views)"]
+        items --> decide{"Enabled, sum > 0, >= minimum, payable funds it?"}
+        decide -- no --> carry["Carry forward (counter by reason)"]
+        decide -- yes --> create["Insert payout CREATED and items; post PAYOUT; outbox PayoutCreated"]
+    end
+    assembly --> file
+    subgraph file["payoutFileJob: one transaction"]
+        lockp["Lock CREATED payouts of the date FOR UPDATE"] --> render["Render LLPAYOUT-1 deterministically; write atomically"]
+        render --> record["Insert payout_files with SHA-256; payouts CREATED -> SUBMITTED; outbox PayoutSubmitted"]
+    end
+    file --> bank["Bank (simulator) answers with a status file"]
+    bank --> outcome["POST /v1/payouts/{id}/paid or /returned (ingestion not built)"]
+```
+
+### Payout state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> CREATED: assembly (posts PAYOUT)
+    CREATED --> SUBMITTED: file job
+    CREATED --> CANCELED: cancel (posts PAYOUT_REVERSAL, releases items)
+    SUBMITTED --> PAID: bank paid (no posting)
+    SUBMITTED --> RETURNED: bank returned (posts PAYOUT_REVERSAL, releases items)
+    PAID --> [*]
+    RETURNED --> [*]
+    CANCELED --> [*]
+```
+
+### Money flow
+
+```mermaid
+flowchart LR
+    capture["Card capture"] --> recv[("Processor receivable")]
+    capture --> payable[("Merchant payable")]
+    recv -- "SETTLEMENT (batch closed)" --> clearing[("Settlement clearing")]
+    clearing -. "reconciliation (not built)" .-> bank[("Bank cash")]
+    payable -- "PAYOUT: DR payable, CR in transit" --> transit[("Payouts in transit")]
+    transit -- "PAYOUT_REVERSAL on cancel or return" --> payable
+    transit -. "reconciliation (not built): DR in transit, CR bank cash" .-> bank
+```
+
+A card item becomes payable only once its settlement batch is closed; a wallet item after the
+merchant's wallet hold. `PAID` posts nothing: the amount stays in transit until the bank statement
+that shows the cash leaving is reconciled, as settlement cash waits for the statement that shows it
+arriving.
+
+### Simulator bank
+
+The processor simulator includes a bank (`POST /admin/payout-files`, or the
+`:processor-simulator:processPayoutFile` Gradle task) that validates an `LLPAYOUT-1` file (every
+line, the trailer count, total and checksum) and answers with an `LLPAYOUTSTATUS-1` status file.
+Outcomes are planted per payout from a seed and per-outcome rates: `RETURNED_ACCOUNT_CLOSED`,
+`RETURNED_INVALID_DESTINATION`, `AMOUNT_ALTERED`, `MISSING`, `UNKNOWN_EXTRA` and `DUPLICATE_LINE`,
+each written to a JSON Lines ground-truth file (`"synthetic": true`). The same seed and file give
+the same output. Ledgerline does not ingest status files yet.
+
 ## HTTP API
 
 Versioned under `/v1`; the contract is [docs/api/openapi.yaml](api/openapi.yaml), generated by
@@ -1285,6 +1381,11 @@ transaction, so all checks see the same snapshot even while postings commit
 | Refunds that have not failed never exceed the captured amount; only captured payments have refunds; the payment status is the one derived from its succeeded refunds | INV-21 |
 | Each succeeded refund has exactly one posted `REFUND` transaction with the refund's lines (card: merchant payable to processor receivable; wallet: merchant payable to the wallet); every `REFUND` transaction is recorded by a succeeded refund | INV-22 |
 | Each `FX_CONVERSION` transaction has exactly one record and each record a conversion transaction; both FX position accounts exist; the four posted legs match the record; the unrounded amount is the exact product; target plus residual is the unrounded amount with a residual of at most 0.5; the target is its HALF_EVEN rounding (computed independently of the trigger) | INV-13 |
+| No source transaction is in more than one active payout item | INV-39 |
+| Each payout's amount is positive and with its item count equals its items, which are all active while the payout is live and all inactive once it is canceled or returned; its `PAYOUT` transaction has the payout's lines and its reversal mirrors it; every `PAYOUT` and `PAYOUT_REVERSAL` transaction belongs to a payout | INV-40 |
+| Each merchant's payable equals its payment movements plus its other posted movements less its live payouts | INV-41 |
+| Each payouts in transit account equals the live payouts of its ledger and currency | INV-42 |
+| Each payout file's count and total equal its member payouts | INV-43 |
 
 Runs are recorded in `verification_runs` with counts, the isolation level used and up to 100
 violations per check. The verifier raises `statement_timeout` for its own transaction
@@ -1303,6 +1404,8 @@ for invariants the system itself guarantees; a warning is a review item with a s
 | A callback still unprocessed after `ledgerline.payments.verification.callback-pending-warning`, default 5 minutes (`callback_needs_review`, `PENDING`) | The integration's review items (or the payment's ledger once matched) | MEDIUM |
 | A payment in flight for longer than the recovery threshold (`payment_in_flight_overdue`, `OVERDUE`) | The verifier run of the payment's ledger | MEDIUM |
 | A payment in flight for longer than `ledgerline.payments.verification.in-flight-escalation`, default 2 hours, which must exceed the recovery threshold (`payment_in_flight_overdue`, `ESCALATED`) | The verifier run of the payment's ledger | HIGH |
+| A payout submitted longer than `ledgerline.payouts.submitted-overdue-threshold`, default 3 days, without an outcome (`payout_submitted_overdue`) | The verifier run of the payout's ledger | HIGH |
+| An enabled merchant with eligible items that a payout date should have paid more than `ledgerline.payouts.eligible-overdue-threshold`, default 2 days, ago (`payout_items_overdue`) | The verifier run of the merchant's ledger | HIGH |
 
 The gauge `ledger_review_items{severity}` counts the open review items of each severity across the
 database, from one query reused for `ledgerline.review-items.cache` (default 15 s). Alert
@@ -1375,7 +1478,8 @@ Implemented: the ledger core, holds, reversals and adjustments, accounting perio
 at a caller-supplied rate, payment orchestration over simulated processors, balance rebuild, the event backbone (transactional outbox, single-leader relay to Kafka with Avro
 schemas in a Schema Registry, idempotent consumers with dead-letter replay, and the merchant
 activity projection), signed merchant webhooks with encrypted secrets, retries and SSRF
-protection, settlement batches with a business calendar and processor fees on Spring Batch, the `/v1`
+protection, settlement batches with a business calendar and processor fees on Spring Batch,
+merchant payouts with deterministic instruction files and payout webhooks, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

@@ -524,6 +524,55 @@ settlement would book money the bank has not confirmed, so the expected net stay
 clearing until reconciliation matches a statement line and moves it to bank cash; a difference
 becomes a break to explain, not a silent error in the cash balance.
 
+## Merchant payouts
+
+### What the platform owes a merchant
+
+A merchant's payable account (a credit-normal liability) holds what the platform owes it. A card
+capture credits the captured amount less the platform fee; a wallet capture credits the gross and
+the wallet fee debits it; a refund debits it. Processor fees are the platform's expense and do not
+reduce what the merchant is owed. A payout pays part of that balance out; the merchant amount of
+each payable item is exactly what its source transaction moved on the payable, signed, so payouts
+add up to the payable movements by construction.
+
+### Schedules and rolling availability
+
+Platforms pay merchants on a schedule (daily, weekly) and only funds that have become available.
+Availability rolls: each day some older items become payable while newer ones wait. Ledgerline
+makes a card item available once its settlement batch is closed, that is once the processor's
+obligation to pay is fixed, and a wallet item a configurable number of business days after its
+effective day, a hold against early refunds and disputes. A payout date that falls on a holiday
+moves to the next business day; the expected arrival adds the payout lag in business days. Items
+below a minimum, a negative net (refunds exceeding captures) or a disabled merchant carry forward:
+nothing is lost, the items wait for a later date.
+
+Paying a merchant from a closed batch before the processor's deposit is reconciled is a business
+choice: the platform advances money it expects but has not seen. Ledgerline makes that choice and
+records it as a risk for reconciliation to revisit.
+
+### In-transit accounting
+
+Creating a payout moves its amount from the merchant payable to payouts in transit (a liability):
+the platform no longer owes the merchant, it owes the bank instruction. When the bank pays, the
+cash leaves the platform's bank account; the matching entry (in transit debited, bank cash
+credited) belongs to bank statement reconciliation, for the same reason settlement cash waits for
+it: only the statement shows what really left the account, and when.
+
+Worked example (USD, cents): a merchant has a card capture of 10000 with a platform fee of 300
+(payable +9700), a wallet capture of 5000 with a wallet fee of 150 (payable +5000, -150) and a
+refund of 1000 (payable -1000). Once all are eligible, the payout is 9700 + 5000 - 150 - 1000 =
+13550: PAYOUT debits the payable 13550 and credits in transit 13550. If the bank returns it,
+PAYOUT_REVERSAL debits in transit 13550 and credits the payable 13550, and the four items are paid
+again on the next date.
+
+### Returns
+
+A bank can return a payout days after accepting it: the account is closed, the destination is
+invalid or frozen. The money comes back, so the platform owes the merchant again. Ledgerline posts
+a reversal of the payout and releases its items, keeping the original payout as history; the next
+payout pays them, normally after the destination is fixed. Cancelling before the file is sent works
+the same way.
+
 ## Value date and booking order
 
 - **Booking (posting) time** is when the ledger records the transaction. It defines the order of
@@ -585,7 +634,13 @@ adjustments require approval by a second person (maker-checker).
   indicator, booking and value dates, and references). It makes no claim of ISO 20022
   conformance. The statement confirms that the net payout actually reached the bank account.
 
-Reconciling both closes the chain: ledger expectation, processor payout, bank receipt.
+- **Payout instruction file (synthetic)**: what the platform asks its bank to pay merchants, one
+  line per payout with a destination token, never account numbers ([PAYOUTS.md](api/PAYOUTS.md)).
+  The bank answers with a status file of paid and returned payouts; the simulator produces one
+  with seeded outcomes.
+
+Reconciling both closes the chain: ledger expectation, processor payout, bank receipt. Payout
+status files and the statement's debit lines close the same chain for money paid out.
 
 ## Sources
 

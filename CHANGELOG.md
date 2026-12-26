@@ -7,6 +7,37 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Merchant payouts (migration V27). Payout settings per merchant
+  (`PUT`/`GET /v1/merchants/{merchantId}/payout-settings`: `DAILY` or `WEEKLY` schedule on a
+  business calendar, lag to arrival, minimum payout, a synthetic destination token and last four
+  digits, payouts enabled, wallet hold in business days). Card captures, wallet captures, wallet
+  fees and refunds that moved a merchant payable become payable items with their signed amount,
+  card items once their settlement batch is closed and wallet items after the hold. A Spring Batch
+  assembly job creates one payout per merchant and payout date from its eligible items, posting
+  `PAYOUT` from the merchant payable to the new system-role account `PAYOUTS_IN_TRANSIT` (added to
+  the chart of accounts and to existing ledgers); amounts below the minimum, non-positive sums,
+  disabled merchants and unfunded payables carry forward. A file job writes one deterministic
+  instruction file per ledger, currency and date (`LLPAYOUT-1`, SHA-256 recorded,
+  `GET /v1/payout-files/{id}`) and submits its payouts. Outcomes `POST /v1/payouts/{id}/paid` and
+  `/returned`, and `POST /v1/payouts/{id}/cancel` before submission; cancel and return post
+  `PAYOUT_REVERSAL` and release the items for a later payout. Jobs through a scheduler
+  (`ledgerline.payouts.scheduler.*`) or `POST /v1/payout-jobs`, with `GET` and restart by
+  execution id; payouts listed by `GET /v1/ledgers/{ledgerId}/payouts` and shown with their items
+  by `GET /v1/payouts/{id}`; `GET /v1/merchants/{merchantId}/payout-balance`. Database triggers
+  keep each source transaction in at most one active payout, admit only eligible items with their
+  exact amount, and keep payout totals, postings, funding, files and the lifecycle exact. Payout
+  events (`PayoutCreated`, `PayoutSubmitted`, `PayoutPaid`, `PayoutReturned`, `PayoutCanceled`) on
+  `ledgerline.payouts` with outbox completeness, and `payout.created`, `payout.paid`,
+  `payout.returned` and `payout.canceled` merchant webhooks with a JSON Schema. The verifier checks
+  one active payout per source, payout totals and postings, the merchant payable and payouts in
+  transit equations and file totals, and reports overdue submitted payouts and unpaid eligible
+  items as HIGH review items. Payout metrics and runbooks in `docs/OPERATIONS.md`; file formats in
+  `docs/api/PAYOUTS.md`.
+- The processor simulator includes a bank that validates payout instruction files and answers with
+  a status file with seeded outcomes (returns, altered amounts, missing, extra and duplicate lines)
+  and a ground-truth label file (`POST /admin/payout-files`, `:processor-simulator:processPayoutFile`).
+- Cross-module reads go through read-only views owned by the source module; a build test rejects
+  new SQL references to another module's tables.
 - Settlement batches and processor fees (migration V26). Business calendars with a time zone and
   holidays (`POST /v1/business-calendars`, `GET /v1/business-calendars/{code}`,
   `PUT`/`DELETE /v1/business-calendars/{code}/holidays/{date}`), settlement terms

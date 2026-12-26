@@ -39,3 +39,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0031](0031-spring-batch-settlement-jobs.md) | Settlement jobs on Spring Batch with database-enforced idempotency | Accepted |
 | [0032](0032-settlement-accounting.md) | Settlement accounting through clearing and processor fee expense | Accepted |
 | [0033](0033-settlement-calendar-rules.md) | Settlement calendar rules | Accepted |
+| [0034](0034-payout-eligibility-and-accounting.md) | Payout eligibility and accounting through payouts in transit | Accepted |
+| [0035](0035-payout-files.md) | Deterministic payout instruction files | Accepted |
+| [0036](0036-read-only-views-across-modules.md) | Read-only views for reads across modules | Accepted |

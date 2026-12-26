@@ -1,7 +1,7 @@
 # Webhooks
 
 Ledgerline sends a signed HTTP `POST` to a merchant's webhook endpoints when one of the merchant's
-payments or refunds reaches a new status. This document is the public contract for those requests.
+payments, refunds or payouts reaches a new status. This document is the public contract for those requests.
 The JSON Schemas in [`webhooks/`](webhooks/) define every body exactly, and the build checks every
 body Ledgerline produces against them. The OpenAPI document lists the same requests in its
 `webhooks` section ([`openapi.yaml`](openapi.yaml)).
@@ -18,7 +18,8 @@ Payload version: `2026-12-01`, carried in every body as `api_version`.
 - **No ordering guarantee.** Webhooks for one payment can arrive in any order, for example a
   `payment.captured` retried after a `payment.partially_refunded` was delivered. Every payment and
   refund body carries `aggregate_version`, which increases with every change of the payment. Keep
-  the highest version you have applied per payment and ignore bodies with a lower one.
+  the highest version you have applied per payment and ignore bodies with a lower one. Payout
+  bodies carry their own `aggregate_version`, which increases with every change of the payout.
 - **Answer fast.** Return a 2xx status within 10 seconds, then do the work asynchronously. The
   connection attempt and the whole request each have a 10-second limit.
 - **Redirects are not followed.** A 3xx answer counts as a failed attempt.
@@ -39,11 +40,19 @@ Payload version: `2026-12-01`, carried in every body as `api_version`.
 | `payment.refunded` | A refund succeeds and the whole captured amount is refunded. | payment |
 | `refund.succeeded` | A refund succeeds. | refund, with its payment |
 | `refund.failed` | A refund fails definitively. | refund, with its payment |
+| `payout.created` | A payout to the merchant is created. | payout |
+| `payout.paid` | The bank reports the payout paid. | payout |
+| `payout.returned` | The bank returns the payout; its amount is owed to the merchant again. | payout |
+| `payout.canceled` | A payout is canceled before it is sent to the bank. | payout |
 | `webhook.ping` | Sent only on request, through `POST /v1/webhook-endpoints/{id}/test`. | webhook endpoint |
 
 A successful refund produces two webhooks for a subscribed endpoint: `refund.succeeded` and either
 `payment.partially_refunded` or `payment.refunded`, with different event ids. Payment statuses that
 are internal to Ledgerline (authorizing, capturing, outcome unknown) produce no webhook.
+
+Submitting a payout to the bank produces no webhook: the payout stays `CREATED` in the public
+status until it is paid, returned or canceled. See [PAYOUTS.md](PAYOUTS.md) for the payout
+lifecycle.
 
 Endpoints subscribe to event types when they are created or updated; `webhook.ping` cannot be
 subscribed to.
@@ -85,7 +94,31 @@ subscribed to.
   currency's minor units (`2000`). Neither is a floating-point number.
 - Timestamps are RFC 3339 in UTC.
 - Bodies never contain card data, processor references or keys, internal account ids, API key ids
-  or processor callback data.
+  or processor callback data. Payout bodies show the destination's last four digits
+  (`destination_last4`) and never its token.
+
+A payout body's `data.object`:
+
+```json
+{
+  "object": "payout",
+  "id": "3c9a1e4b-7d2f-4a6e-8b1c-2d3e4f5a6b7c",
+  "merchant_id": "0b7e3d2c-1a4f-4e6d-8c9b-5a4f3e2d1c0b",
+  "status": "RETURNED",
+  "amount": "125.40",
+  "amount_minor": 12540,
+  "currency": "USD",
+  "payout_date": "2027-01-04",
+  "expected_arrival_date": "2027-01-05",
+  "destination_last4": "6789",
+  "item_count": 7,
+  "return_reason": "ACCOUNT_CLOSED",
+  "updated": "2027-01-06T09:12:03.120000Z"
+}
+```
+
+`return_reason` is one of `ACCOUNT_CLOSED`, `INVALID_DESTINATION`, `DESTINATION_FROZEN`, `OTHER`,
+and is `null` unless the payout was returned.
 - Ledgerline may add fields to a payload version, and updates the schemas when it does. Ignore
   fields you do not know rather than rejecting the request.
 

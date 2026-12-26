@@ -84,12 +84,18 @@ The ledger core and its posting API are implemented and tested. Implemented:
   schedules, and restartable batch jobs that place each capture and refund in exactly one
   settlement batch and post the batch at close to settlement clearing and processor fee expense;
   the simulator produces its own settlement reports with labelled discrepancies for future
-  reconciliation.
+  reconciliation;
+- merchant payouts: payout settings with synthetic destination tokens, payable items that become
+  eligible once their settlement batch is closed (card) or after a hold (wallet), restartable batch
+  jobs that create at most one active payout per source transaction and write deterministic
+  instruction files, returns and cancellations that release items for a later payout, payout
+  events and webhooks ([docs/api/PAYOUTS.md](docs/api/PAYOUTS.md)); the simulator's bank answers
+  instruction files with labelled outcomes.
 
 Not built yet: rate feeds and
 FX revaluation; maker-checker approval of adjustments; merchant-managed webhook endpoints (they are
-managed with admin keys for now); merchant payouts; bank cash postings, file ingestion and
-reconciliation; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
+managed with admin keys for now); bank cash postings, ingestion of processor reports, bank
+statements and payout status files, and reconciliation; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
