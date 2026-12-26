@@ -76,7 +76,12 @@ class TableOwnershipTest {
           Map.entry("settlement_terms", "settlement"),
           Map.entry("processor_fee_schedules", "settlement"),
           Map.entry("settlement_batches", "settlement"),
-          Map.entry("settlement_items", "settlement"));
+          Map.entry("settlement_items", "settlement"),
+          Map.entry("merchant_payout_settings", "payouts"),
+          Map.entry("payouts", "payouts"),
+          Map.entry("payout_items", "payouts"),
+          Map.entry("payout_files", "payouts"),
+          Map.entry("payout_events", "payouts"));
 
   /**
    * Accepted exceptions, as file and table. The settlement reader (risk R-47) reads payment tables

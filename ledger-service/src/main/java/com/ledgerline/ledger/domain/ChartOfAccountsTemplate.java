@@ -15,6 +15,7 @@ public final class ChartOfAccountsTemplate {
   public static final String SUSPENSE = "SUSPENSE";
   public static final String WRITE_OFF_EXPENSE = "WRITE_OFF_EXPENSE";
   public static final String PROCESSOR_FEE_EXPENSE = "PROCESSOR_FEE_EXPENSE";
+  public static final String PAYOUTS_IN_TRANSIT = "PAYOUTS_IN_TRANSIT";
   public static final String FX_POSITION_PREFIX = "FX_POSITION_";
 
   private ChartOfAccountsTemplate() {}
@@ -98,6 +99,14 @@ public final class ChartOfAccountsTemplate {
             NormalBalance.DEBIT,
             currency,
             true,
-            SystemRole.PROCESSOR_FEE_EXPENSE));
+            SystemRole.PROCESSOR_FEE_EXPENSE),
+        new AccountSpec(
+            PAYOUTS_IN_TRANSIT,
+            "Merchant payouts in transit",
+            AccountType.LIABILITY,
+            NormalBalance.CREDIT,
+            currency,
+            false,
+            SystemRole.PAYOUTS_IN_TRANSIT));
   }
 }

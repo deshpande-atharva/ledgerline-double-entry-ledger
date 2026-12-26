@@ -5,6 +5,7 @@ import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.payments.domain.PaymentErrorCode;
 import com.ledgerline.payments.domain.PaymentException;
+import com.ledgerline.payouts.domain.PayoutException;
 import com.ledgerline.settlement.domain.SettlementException;
 import com.ledgerline.webhooks.domain.WebhookException;
 import java.util.EnumSet;
@@ -118,6 +119,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   ResponseEntity<Object> settlementRule(SettlementException e, WebRequest request) {
     return problem(
         SettlementController.statusOf(e.code()),
+        e.code().name(),
+        e.getMessage(),
+        request,
+        new HttpHeaders());
+  }
+
+  @ExceptionHandler(PayoutException.class)
+  ResponseEntity<Object> payoutRule(PayoutException e, WebRequest request) {
+    return problem(
+        PayoutController.statusOf(e.code()),
         e.code().name(),
         e.getMessage(),
         request,

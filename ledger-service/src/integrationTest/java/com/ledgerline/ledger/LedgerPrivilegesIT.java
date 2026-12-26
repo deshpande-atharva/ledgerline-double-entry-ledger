@@ -84,7 +84,19 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("webhook_delivery_attempts", List.of("INSERT", "SELECT")),
                 Map.entry("webhook_endpoints", List.of("INSERT", "SELECT")),
                 Map.entry("webhook_idempotency_keys", List.of("INSERT", "SELECT")),
-                Map.entry("webhook_secrets", List.of("INSERT", "SELECT"))));
+                Map.entry("webhook_secrets", List.of("INSERT", "SELECT")),
+                Map.entry("merchant_payout_settings", List.of("INSERT", "SELECT")),
+                Map.entry("payouts", List.of("INSERT", "SELECT")),
+                Map.entry("payout_items", List.of("INSERT", "SELECT")),
+                Map.entry("payout_files", List.of("INSERT", "SELECT")),
+                Map.entry("payout_events", List.of("INSERT", "SELECT")),
+                Map.entry("transaction_entries_view", List.of("SELECT")),
+                Map.entry("account_balances_view", List.of("SELECT")),
+                Map.entry("merchants_view", List.of("SELECT")),
+                Map.entry("merchant_payable_movements_view", List.of("SELECT")),
+                Map.entry("settled_items_view", List.of("SELECT")),
+                Map.entry("business_calendars_view", List.of("SELECT")),
+                Map.entry("calendar_holidays_view", List.of("SELECT"))));
   }
 
   @Test
@@ -179,6 +191,33 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "updated_by_api_key_id",
                         "url")),
                 Map.entry("webhook_secrets", List.of("retires_at", "status")),
+                Map.entry(
+                    "merchant_payout_settings",
+                    List.of(
+                        "calendar_code",
+                        "destination_last4",
+                        "destination_token",
+                        "minimum_payout_minor",
+                        "payout_lag_business_days",
+                        "payouts_enabled",
+                        "schedule",
+                        "updated_at",
+                        "updated_by_api_key_id",
+                        "wallet_hold_business_days",
+                        "weekly_day")),
+                Map.entry(
+                    "payouts",
+                    List.of(
+                        "canceled_at",
+                        "outcome_by_api_key_id",
+                        "paid_at",
+                        "payout_file_id",
+                        "return_reason",
+                        "returned_at",
+                        "reversal_transaction_id",
+                        "status",
+                        "submitted_at")),
+                Map.entry("payout_items", List.of("active", "deactivated_at")),
                 Map.entry(
                     "settlement_terms",
                     List.of(
@@ -308,6 +347,12 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             "check_reversal(uuid)",
             "check_settlement_batch(uuid)",
             "check_settlement_transaction(uuid)",
+            "check_payout(uuid)",
+            "check_payout_transaction(uuid)",
+            "check_payout_file(uuid)",
+            "is_business_day(text,date)",
+            "next_business_day_on_or_after(text,date)",
+            "add_business_days(text,date,integer)",
             "lock_period_administration(uuid)",
             "lock_period_gate(uuid,boolean)",
             "payment_transition_allowed(text,text,text)",

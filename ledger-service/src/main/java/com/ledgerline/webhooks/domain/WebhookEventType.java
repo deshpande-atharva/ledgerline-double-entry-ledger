@@ -15,6 +15,10 @@ public enum WebhookEventType {
   PAYMENT_PARTIALLY_REFUNDED("payment.partially_refunded"),
   REFUND_SUCCEEDED("refund.succeeded"),
   REFUND_FAILED("refund.failed"),
+  PAYOUT_CREATED("payout.created"),
+  PAYOUT_PAID("payout.paid"),
+  PAYOUT_RETURNED("payout.returned"),
+  PAYOUT_CANCELED("payout.canceled"),
   WEBHOOK_PING("webhook.ping");
 
   private final String wireName;

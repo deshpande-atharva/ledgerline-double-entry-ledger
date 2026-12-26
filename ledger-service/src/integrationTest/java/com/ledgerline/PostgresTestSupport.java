@@ -91,6 +91,8 @@ public abstract class PostgresTestSupport {
     registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
     registry.add("ledgerline.payments.jobs.enabled", () -> "false");
     registry.add("ledgerline.settlement.scheduler.enabled", () -> "false");
+    registry.add("ledgerline.payouts.scheduler.enabled", () -> "false");
+    registry.add("ledgerline.payouts.file-directory", () -> "build/payout-files-test");
     registry.add("ledgerline.events.relay.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
     registry.add("ledgerline.events.consumers.enabled", () -> "${" + EVENTS_OVERRIDE + ":false}");
     registry.add(
@@ -231,6 +233,8 @@ public abstract class PostgresTestSupport {
         "--ledgerline.holds.expiry.enabled=false",
         "--ledgerline.payments.jobs.enabled=false",
         "--ledgerline.settlement.scheduler.enabled=false",
+        "--ledgerline.payouts.scheduler.enabled=false",
+        "--ledgerline.payouts.file-directory=build/payout-files-test",
         "--ledgerline.events.relay.enabled=false",
         "--ledgerline.events.consumers.enabled=false",
         "--ledgerline.webhooks.dispatcher.enabled=false",

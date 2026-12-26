@@ -27,11 +27,12 @@ class ChartOfAccountsTemplateTest {
             tuple("FX_POSITION_EUR", AccountType.ASSET, NormalBalance.DEBIT),
             tuple("SUSPENSE", AccountType.LIABILITY, NormalBalance.CREDIT),
             tuple("WRITE_OFF_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT),
-            tuple("PROCESSOR_FEE_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT));
+            tuple("PROCESSOR_FEE_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT),
+            tuple("PAYOUTS_IN_TRANSIT", AccountType.LIABILITY, NormalBalance.CREDIT));
   }
 
   @Test
-  void settlementAccountsCarryTheirSystemRoles() {
+  void systemAccountsCarryTheirSystemRoles() {
     assertThat(ChartOfAccountsTemplate.accountsFor(EUR))
         .filteredOn(spec -> spec.systemRole() != null)
         .extracting(AccountSpec::code, AccountSpec::systemRole)
@@ -41,15 +42,18 @@ class ChartOfAccountsTemplateTest {
             org.assertj.core.groups.Tuple.tuple(
                 "SETTLEMENT_CLEARING", SystemRole.SETTLEMENT_CLEARING),
             org.assertj.core.groups.Tuple.tuple(
-                "PROCESSOR_FEE_EXPENSE", SystemRole.PROCESSOR_FEE_EXPENSE));
+                "PROCESSOR_FEE_EXPENSE", SystemRole.PROCESSOR_FEE_EXPENSE),
+            org.assertj.core.groups.Tuple.tuple(
+                "PAYOUTS_IN_TRANSIT", SystemRole.PAYOUTS_IN_TRANSIT));
   }
 
   @Test
-  void onlyCustomerWalletsForbidNegativeBalances() {
+  void onlyCustomerWalletsAndPayoutsInTransitForbidNegativeBalances() {
     assertThat(ChartOfAccountsTemplate.accountsFor(EUR))
         .filteredOn(spec -> !spec.allowNegative())
         .extracting(AccountSpec::code)
-        .containsExactly(ChartOfAccountsTemplate.CUSTOMER_WALLETS);
+        .containsExactlyInAnyOrder(
+            ChartOfAccountsTemplate.CUSTOMER_WALLETS, ChartOfAccountsTemplate.PAYOUTS_IN_TRANSIT);
   }
 
   private static org.assertj.core.groups.Tuple tuple(

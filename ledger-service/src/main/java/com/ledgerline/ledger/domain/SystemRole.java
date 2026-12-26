@@ -10,5 +10,10 @@ public enum SystemRole {
    */
   SETTLEMENT_CLEARING,
   /** The debit-normal expense account that processor fees withheld at settlement are posted to. */
-  PROCESSOR_FEE_EXPENSE
+  PROCESSOR_FEE_EXPENSE,
+  /**
+   * The credit-normal liability that merchant payouts wait in from creation until the bank
+   * statement confirms the cash left; never negative.
+   */
+  PAYOUTS_IN_TRANSIT
 }

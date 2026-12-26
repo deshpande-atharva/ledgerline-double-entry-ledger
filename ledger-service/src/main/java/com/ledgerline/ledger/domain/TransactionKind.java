@@ -21,7 +21,11 @@ public enum TransactionKind {
    * A closed settlement batch: processor receivable to settlement clearing and processor fee
    * expense. Never reversible.
    */
-  SETTLEMENT;
+  SETTLEMENT,
+  /** A merchant payout: merchant payable to payouts in transit. Never reversible. */
+  PAYOUT,
+  /** A canceled or returned payout: the mirror of its PAYOUT. Never reversible. */
+  PAYOUT_REVERSAL;
 
   public boolean directlyPostable() {
     return this == STANDARD || this == ADJUSTMENT;

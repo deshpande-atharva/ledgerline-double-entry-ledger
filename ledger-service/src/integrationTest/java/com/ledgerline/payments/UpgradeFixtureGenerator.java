@@ -3,7 +3,12 @@ package com.ledgerline.payments;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ledgerline.TestPrincipals;
+import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.ledger.domain.LedgerId;
+import com.ledgerline.payouts.application.PayoutAssemblyService;
+import com.ledgerline.payouts.application.PayoutFileService;
+import com.ledgerline.payouts.application.PayoutRun;
+import com.ledgerline.payouts.domain.PayoutDates;
 import com.ledgerline.settlement.application.SettlementJobService;
 import com.ledgerline.settlement.domain.BusinessCalendar;
 import com.ledgerline.settlement.domain.SettlementDates;
@@ -35,6 +40,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.Container.ExecResult;
 
 /**
@@ -48,6 +55,10 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
 
   @Autowired WebhookDispatcher dispatcher;
   @Autowired SettlementJobService settlementJobs;
+  @Autowired PayoutAssemblyService payoutAssembly;
+  @Autowired PayoutFileService payoutFiles;
+  @Autowired LedgerQueryService ledgerQueries;
+  @Autowired PlatformTransactionManager transactionManager;
 
   @Test
   void recordPopulatedDatabase() throws Exception {
@@ -66,6 +77,7 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     awaitCallbacksSettled();
     webhookFlows(f);
     settlementFlows(ledgerId);
+    payoutFlows(f, ledgerId);
 
     Response run = post("/v1/ledgers/" + ledgerId + "/verification-runs", admin, null);
     assertThat(run.status()).as(run.text()).isEqualTo(201);
@@ -254,6 +266,47 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
             settlementDate,
             TestPrincipals.SYSTEM);
     assertThat(job.status()).as(job.exitDescription()).isEqualTo("COMPLETED");
+  }
+
+  private void payoutFlows(PaymentFixture f, UUID ledgerId) {
+    Response settings =
+        call(
+            HttpMethod.PUT,
+            "/v1/merchants/" + f.merchantId() + "/payout-settings",
+            admin,
+            Map.of(),
+            "{\"schedule\":\"DAILY\",\"calendarCode\":\"FIX-UTC\",\"payoutLagBusinessDays\":1,"
+                + "\"minimumPayout\":{\"amount\":\"1.00\",\"currency\":\"USD\"},"
+                + "\"destinationToken\":\"dtok_"
+                + "fixturefixturefixture000\",\"destinationLast4\":\"4242\","
+                + "\"payoutsEnabled\":true,\"walletHoldBusinessDays\":0}");
+    assertThat(settings.status()).as(settings.text()).isEqualTo(200);
+    BusinessCalendar calendar = new BusinessCalendar("FIX-UTC", ZoneOffset.UTC, Set.of());
+    LocalDate first = PayoutDates.onOrAfter(calendar, LocalDate.now(ZoneOffset.UTC));
+    UUID returned = assembledAndSubmitted(f, ledgerId, first);
+    Response r =
+        post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}");
+    assertThat(r.status()).as(r.text()).isEqualTo(200);
+    UUID paid = assembledAndSubmitted(f, ledgerId, calendar.nextBusinessDay(first));
+    r = post("/v1/payouts/" + paid + "/paid", admin, null);
+    assertThat(r.status()).as(r.text()).isEqualTo(200);
+  }
+
+  private UUID assembledAndSubmitted(PaymentFixture f, UUID ledgerId, LocalDate date) {
+    PayoutRun run =
+        new PayoutRun(
+            LedgerId.of(ledgerId),
+            ledgerQueries.currency(CurrencyCode.of("USD")).orElseThrow(),
+            date,
+            TestPrincipals.SYSTEM);
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    PayoutAssemblyService.Outcome outcome =
+        tx.execute(status -> payoutAssembly.assemble(run, f.merchantId()).outcome());
+    assertThat(outcome).isEqualTo(PayoutAssemblyService.Outcome.CREATED);
+    tx.executeWithoutResult(status -> payoutFiles.record(run, 1));
+    Response listed = get("/v1/ledgers/" + ledgerId + "/payouts?status=SUBMITTED", admin);
+    assertThat(listed.status()).as(listed.text()).isEqualTo(200);
+    return UUID.fromString(listed.json().path("payouts").get(0).path("id").asString());
   }
 
   private UUID payment(String body) {

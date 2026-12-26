@@ -43,6 +43,15 @@ public record AccountSpec(
           LedgerErrorCode.INVALID_SYSTEM_ROLE,
           "a processor fee expense account must be a debit-normal expense account");
     }
+    if (systemRole == SystemRole.PAYOUTS_IN_TRANSIT
+        && (type != AccountType.LIABILITY
+            || normalBalance != NormalBalance.CREDIT
+            || allowNegative)) {
+      throw new LedgerException(
+          LedgerErrorCode.INVALID_SYSTEM_ROLE,
+          "a payouts-in-transit account must be a credit-normal liability that does not allow a"
+              + " negative balance");
+    }
   }
 
   public AccountSpec(

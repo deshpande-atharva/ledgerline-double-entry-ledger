@@ -45,7 +45,10 @@ class WebhookFanoutRunner implements SmartLifecycle {
     }
     container =
         containers.create(
-            fanout, WebhookFanout.GROUP_ID, List.of(EventTopics.PAYMENTS), concurrency);
+            fanout,
+            WebhookFanout.GROUP_ID,
+            List.of(EventTopics.PAYMENTS, EventTopics.PAYOUTS),
+            concurrency);
     container.start();
   }
 

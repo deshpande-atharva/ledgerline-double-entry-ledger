@@ -23,6 +23,15 @@ public final class ReversalRules {
           LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,
           "transaction " + target.id() + " is itself a reversal");
     }
+    if (target.kind() == TransactionKind.PAYOUT
+        || target.kind() == TransactionKind.PAYOUT_REVERSAL) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,
+          "transaction "
+              + target.id()
+              + " belongs to a payout; payouts are corrected by canceling or returning them,"
+              + " not reversed");
+    }
     if (target.kind() == TransactionKind.SETTLEMENT) {
       throw new LedgerException(
           LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,

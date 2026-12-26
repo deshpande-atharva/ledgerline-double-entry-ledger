@@ -7,6 +7,11 @@ import static org.mockito.Mockito.when;
 
 import com.ledgerline.events.v1.EventEnvelope;
 import com.ledgerline.events.v1.PaymentStatusChanged;
+import com.ledgerline.events.v1.PayoutCanceled;
+import com.ledgerline.events.v1.PayoutCreated;
+import com.ledgerline.events.v1.PayoutPaid;
+import com.ledgerline.events.v1.PayoutReturned;
+import com.ledgerline.events.v1.PayoutSubmitted;
 import com.ledgerline.events.v1.RefundStatusChanged;
 import com.ledgerline.events.v1.RefundsSummary;
 import com.ledgerline.ledger.application.LedgerQueryService;
@@ -16,6 +21,7 @@ import com.ledgerline.webhooks.application.WebhookPayloads.PublicEvent;
 import com.ledgerline.webhooks.domain.WebhookEventType;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -174,6 +180,186 @@ class WebhookPayloadsTest {
     }
   }
 
+  private static final String PAYOUT = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+  private static final String PAYOUT_TXN = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+  private static final String REVERSAL_TXN = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+  private static final String PAYOUT_FILE = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+  private static final LocalDate PAYOUT_DATE = LocalDate.of(2026, 12, 28);
+  private static final LocalDate ARRIVAL = LocalDate.of(2026, 12, 30);
+
+  @Test
+  void payoutChangesMapToPublicPayoutEventsThatValidate() throws Exception {
+    UUID internal = UUID.randomUUID();
+    List<PublicEvent> created = payloads.render(internal, payoutCreated());
+    assertThat(created)
+        .singleElement()
+        .satisfies(e -> {
+          assertThat(e.type()).isEqualTo(WebhookEventType.PAYOUT_CREATED);
+          assertThat(e.id()).isEqualTo(WebhookPayloads.publicEventId(internal, e.type()));
+          assertThat(e.merchantId()).isEqualTo(UUID.fromString(MERCHANT));
+          SchemaContract.assertValid(e);
+        });
+    JsonNode body = JSON.readTree(created.getFirst().body());
+    assertThat(body.get("type").asString()).isEqualTo("payout.created");
+    JsonNode object = body.path("data").path("object");
+    assertThat(object.path("object").asString()).isEqualTo("payout");
+    assertThat(object.path("amount").asString()).isEqualTo("1234.567");
+    assertThat(object.path("amount_minor").asLong()).isEqualTo(1234567);
+    assertThat(object.path("payout_date").asString()).isEqualTo("2026-12-28");
+    assertThat(object.path("expected_arrival_date").asString()).isEqualTo("2026-12-30");
+    assertThat(object.path("destination_last4").asString()).isEqualTo("6789");
+    assertThat(object.path("return_reason").isNull()).isTrue();
+
+    List<PublicEvent> paid = payloads.render(UUID.randomUUID(), payoutPaid());
+    assertThat(paid)
+        .singleElement()
+        .extracting(PublicEvent::type)
+        .isEqualTo(WebhookEventType.PAYOUT_PAID);
+    List<PublicEvent> returned = payloads.render(UUID.randomUUID(), payoutReturned());
+    assertThat(returned)
+        .singleElement()
+        .extracting(PublicEvent::type)
+        .isEqualTo(WebhookEventType.PAYOUT_RETURNED);
+    assertThat(
+            JSON.readTree(returned.getFirst().body())
+                .path("data")
+                .path("object")
+                .path("return_reason")
+                .asString())
+        .isEqualTo("ACCOUNT_CLOSED");
+    List<PublicEvent> canceled = payloads.render(UUID.randomUUID(), payoutCanceled());
+    assertThat(canceled)
+        .singleElement()
+        .extracting(PublicEvent::type)
+        .isEqualTo(WebhookEventType.PAYOUT_CANCELED);
+    for (List<PublicEvent> events : List.of(paid, returned, canceled)) {
+      events.forEach(SchemaContract::assertValid);
+    }
+  }
+
+  @Test
+  void aPayoutSubmissionHasNoPublicEvent() {
+    assertThat(payloads.render(UUID.randomUUID(), payoutSubmitted())).isEmpty();
+  }
+
+  @Test
+  void payoutPayloadsNeverCarryTheDestinationTokenOrInternalIds() {
+    List<PublicEvent> events = new ArrayList<>();
+    events.addAll(payloads.render(UUID.randomUUID(), payoutCreated()));
+    events.addAll(payloads.render(UUID.randomUUID(), payoutPaid()));
+    events.addAll(payloads.render(UUID.randomUUID(), payoutReturned()));
+    events.addAll(payloads.render(UUID.randomUUID(), payoutCanceled()));
+    assertThat(events).hasSize(4);
+    for (PublicEvent e : events) {
+      SchemaContract.assertNoForbiddenContent(e.body());
+      assertThat(e.body())
+          .doesNotContain("dtok_")
+          .doesNotContain(PAYOUT_TXN)
+          .doesNotContain(REVERSAL_TXN)
+          .doesNotContain(PAYOUT_FILE)
+          .doesNotContain(LEDGER)
+          .doesNotContain("transaction");
+    }
+  }
+
+  private static EventEnvelope payoutEnvelope(String type) {
+    return EventEnvelope.newBuilder(envelope(type))
+        .setAggregateType("payout")
+        .setAggregateId(PAYOUT)
+        .setAggregateVersion(2)
+        .build();
+  }
+
+  static PayoutCreated payoutCreated() {
+    return PayoutCreated.newBuilder()
+        .setEnvelope(payoutEnvelope("PayoutCreated"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("KWD")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(1234567)
+        .setItemCount(3)
+        .setDestinationLast4("6789")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .build();
+  }
+
+  static PayoutSubmitted payoutSubmitted() {
+    return PayoutSubmitted.newBuilder()
+        .setEnvelope(payoutEnvelope("PayoutSubmitted"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("USD")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(100)
+        .setItemCount(1)
+        .setDestinationLast4("6789")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setPayoutFileId(PAYOUT_FILE)
+        .setSubmittedAt(OCCURRED)
+        .build();
+  }
+
+  static PayoutPaid payoutPaid() {
+    return PayoutPaid.newBuilder()
+        .setEnvelope(payoutEnvelope("PayoutPaid"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("JPY")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(500)
+        .setItemCount(2)
+        .setDestinationLast4("6789")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setPayoutFileId(PAYOUT_FILE)
+        .setPaidAt(OCCURRED)
+        .build();
+  }
+
+  static PayoutReturned payoutReturned() {
+    return PayoutReturned.newBuilder()
+        .setEnvelope(payoutEnvelope("PayoutReturned"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("EUR")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(2500)
+        .setItemCount(4)
+        .setDestinationLast4("6789")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setPayoutFileId(PAYOUT_FILE)
+        .setReturnReason("ACCOUNT_CLOSED")
+        .setReversalTransactionId(REVERSAL_TXN)
+        .setReturnedAt(OCCURRED)
+        .build();
+  }
+
+  static PayoutCanceled payoutCanceled() {
+    return PayoutCanceled.newBuilder()
+        .setEnvelope(payoutEnvelope("PayoutCanceled"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("GBP")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(100)
+        .setItemCount(1)
+        .setDestinationLast4("6789")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setReversalTransactionId(REVERSAL_TXN)
+        .setCanceledAt(OCCURRED)
+        .build();
+  }
+
   private static EventEnvelope envelope(String type) {
     return EventEnvelope.newBuilder()
         .setEventId(UUID.randomUUID().toString())
@@ -269,7 +455,7 @@ class WebhookPayloadsTest {
           com.networknt.schema.SchemaRegistry.withDefaultDialect(
               com.networknt.schema.SpecificationVersion.DRAFT_2020_12);
       Map<String, com.networknt.schema.Schema> schemas = new java.util.HashMap<>();
-      for (String name : List.of("payment-event", "refund-event", "ping-event")) {
+      for (String name : List.of("payment-event", "refund-event", "payout-event", "ping-event")) {
         try (var in = java.nio.file.Files.newInputStream(dir.resolve(name + ".schema.json"))) {
           schemas.put(name, registry.getSchema(in));
         } catch (java.io.IOException e) {
@@ -284,6 +470,7 @@ class WebhookPayloadsTest {
           switch (event.type()) {
             case REFUND_SUCCEEDED, REFUND_FAILED -> "refund-event";
             case WEBHOOK_PING -> "ping-event";
+            case PAYOUT_CREATED, PAYOUT_PAID, PAYOUT_RETURNED, PAYOUT_CANCELED -> "payout-event";
             default -> "payment-event";
           };
       var errors =

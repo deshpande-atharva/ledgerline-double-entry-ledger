@@ -218,8 +218,8 @@ class OpenApiConfiguration {
   private static Schema<?> webhookEventSchema() {
     return new ObjectSchema()
         .description(
-            "Webhook body. data.object is the merchant-facing payment or refund snapshot; its"
-                + " fields are specified by the JSON Schemas in docs/api/webhooks/.")
+            "Webhook body. data.object is the merchant-facing payment, refund or payout"
+                + " snapshot; its fields are specified by the JSON Schemas in docs/api/webhooks/.")
         .addProperty("id", new StringSchema().format("uuid").description("Event id"))
         .addProperty("type", new StringSchema().description("Event type"))
         .addProperty("api_version", new StringSchema().description("Payload version"))
@@ -229,7 +229,8 @@ class OpenApiConfiguration {
             new IntegerSchema()
                 .format("int64")
                 .description(
-                    "Increases with every change of the payment; use it to discard stale events"))
+                    "Increases with every change of the payment or payout; use it to discard"
+                        + " stale events"))
         .addProperty("data", new ObjectSchema().addProperty("object", new ObjectSchema()))
         .required(List.of("id", "type", "api_version", "created", "aggregate_version", "data"));
   }

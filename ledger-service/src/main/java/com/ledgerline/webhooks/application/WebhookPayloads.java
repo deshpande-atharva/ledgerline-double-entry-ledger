@@ -1,6 +1,11 @@
 package com.ledgerline.webhooks.application;
 
 import com.ledgerline.events.v1.PaymentStatusChanged;
+import com.ledgerline.events.v1.PayoutCanceled;
+import com.ledgerline.events.v1.PayoutCreated;
+import com.ledgerline.events.v1.PayoutPaid;
+import com.ledgerline.events.v1.PayoutReturned;
+import com.ledgerline.events.v1.PayoutSubmitted;
 import com.ledgerline.events.v1.RefundStatusChanged;
 import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.shared.money.CurrencyCode;
@@ -9,19 +14,22 @@ import com.ledgerline.shared.money.Money;
 import com.ledgerline.webhooks.domain.WebhookEventType;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.apache.avro.specific.SpecificRecord;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Renders internal payment events into public webhook events. The public body is a contract of its
- * own, versioned by {@link #API_VERSION}: it carries a merchant-facing snapshot of the payment or
- * refund, and never processor keys, internal account ids, API key ids or processor callback data.
+ * Renders internal payment and payout events into public webhook events. The public body is a
+ * contract of its own, versioned by {@link #API_VERSION}: it carries a merchant-facing snapshot of
+ * the payment, refund or payout, and never processor keys, internal account ids, API key ids,
+ * processor callback data or payout destination tokens.
  *
  * <p>A public event's id is derived from the internal event id and the public type, so rendering
  * the same internal event again, for instance while the topic is replayed, gives the same id.
@@ -145,6 +153,134 @@ public class WebhookPayloads {
                       payment.deepCopy())));
     }
     return events;
+  }
+
+  /**
+   * The public event of a payout change: {@code payout.created}, {@code payout.paid}, {@code
+   * payout.returned} or {@code payout.canceled}. A submission has no public event.
+   */
+  public List<PublicEvent> render(UUID internalEventId, SpecificRecord payoutEvent) {
+    return switch (payoutEvent) {
+      case PayoutCreated e ->
+          List.of(
+              payout(
+                  internalEventId,
+                  WebhookEventType.PAYOUT_CREATED,
+                  e.getEnvelope().getOccurredAt(),
+                  e.getEnvelope().getAggregateVersion(),
+                  new PayoutSnapshot(
+                      e.getPayoutId(),
+                      e.getLedgerId(),
+                      e.getMerchantId(),
+                      "CREATED",
+                      e.getAmountMinor(),
+                      e.getCurrency(),
+                      e.getPayoutDate(),
+                      e.getExpectedArrivalDate(),
+                      e.getDestinationLast4(),
+                      e.getItemCount(),
+                      null)));
+      case PayoutPaid e ->
+          List.of(
+              payout(
+                  internalEventId,
+                  WebhookEventType.PAYOUT_PAID,
+                  e.getEnvelope().getOccurredAt(),
+                  e.getEnvelope().getAggregateVersion(),
+                  new PayoutSnapshot(
+                      e.getPayoutId(),
+                      e.getLedgerId(),
+                      e.getMerchantId(),
+                      "PAID",
+                      e.getAmountMinor(),
+                      e.getCurrency(),
+                      e.getPayoutDate(),
+                      e.getExpectedArrivalDate(),
+                      e.getDestinationLast4(),
+                      e.getItemCount(),
+                      null)));
+      case PayoutReturned e ->
+          List.of(
+              payout(
+                  internalEventId,
+                  WebhookEventType.PAYOUT_RETURNED,
+                  e.getEnvelope().getOccurredAt(),
+                  e.getEnvelope().getAggregateVersion(),
+                  new PayoutSnapshot(
+                      e.getPayoutId(),
+                      e.getLedgerId(),
+                      e.getMerchantId(),
+                      "RETURNED",
+                      e.getAmountMinor(),
+                      e.getCurrency(),
+                      e.getPayoutDate(),
+                      e.getExpectedArrivalDate(),
+                      e.getDestinationLast4(),
+                      e.getItemCount(),
+                      e.getReturnReason())));
+      case PayoutCanceled e ->
+          List.of(
+              payout(
+                  internalEventId,
+                  WebhookEventType.PAYOUT_CANCELED,
+                  e.getEnvelope().getOccurredAt(),
+                  e.getEnvelope().getAggregateVersion(),
+                  new PayoutSnapshot(
+                      e.getPayoutId(),
+                      e.getLedgerId(),
+                      e.getMerchantId(),
+                      "CANCELED",
+                      e.getAmountMinor(),
+                      e.getCurrency(),
+                      e.getPayoutDate(),
+                      e.getExpectedArrivalDate(),
+                      e.getDestinationLast4(),
+                      e.getItemCount(),
+                      null)));
+      case PayoutSubmitted e -> List.of();
+      default -> List.of();
+    };
+  }
+
+  private record PayoutSnapshot(
+      String payoutId,
+      String ledgerId,
+      String merchantId,
+      String status,
+      long amountMinor,
+      String currency,
+      LocalDate payoutDate,
+      LocalDate expectedArrivalDate,
+      String destinationLast4,
+      int itemCount,
+      String returnReason) {}
+
+  private PublicEvent payout(
+      UUID internalEventId,
+      WebhookEventType type,
+      Instant occurred,
+      long aggregateVersion,
+      PayoutSnapshot p) {
+    CurrencyUnit unit = unit(p.currency());
+    ObjectNode payout = json.createObjectNode();
+    payout.put("object", "payout");
+    payout.put("id", p.payoutId());
+    payout.put("merchant_id", p.merchantId());
+    payout.put("status", p.status());
+    money(payout, "amount", p.amountMinor(), unit);
+    payout.put("currency", p.currency());
+    payout.put("payout_date", p.payoutDate().toString());
+    payout.put("expected_arrival_date", p.expectedArrivalDate().toString());
+    payout.put("destination_last4", p.destinationLast4());
+    payout.put("item_count", p.itemCount());
+    if (p.returnReason() == null) {
+      payout.putNull("return_reason");
+    } else {
+      payout.put("return_reason", p.returnReason());
+    }
+    timestamp(payout, "updated", occurred);
+    return event(
+        internalEventId, type, p.merchantId(), p.ledgerId(), occurred, aggregateVersion, payout);
   }
 
   /** A {@code webhook.ping} event for an endpoint, sent only on request. */

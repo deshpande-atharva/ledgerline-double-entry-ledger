@@ -116,6 +116,16 @@ ledgerline:
       interval: PT5M
       grace: 10m
       catch-up-days: 7
+  payouts:
+    file-directory: ${LEDGERLINE_PAYOUT_FILE_DIRECTORY:payout-files}
+    submitted-overdue-threshold: 3d
+    eligible-overdue-threshold: 2d
+    scheduler:
+      enabled: true
+      initial-delay: PT2M
+      interval: PT15M
+      catch-up-days: 3
+      assemble-after: "18:00"
   verification:
     statement-timeout: 5m
     schedule:

@@ -3,6 +3,11 @@ package com.ledgerline.outbox;
 import com.ledgerline.events.v1.AccountingPeriodClosed;
 import com.ledgerline.events.v1.FxConversionExecuted;
 import com.ledgerline.events.v1.PaymentStatusChanged;
+import com.ledgerline.events.v1.PayoutCanceled;
+import com.ledgerline.events.v1.PayoutCreated;
+import com.ledgerline.events.v1.PayoutPaid;
+import com.ledgerline.events.v1.PayoutReturned;
+import com.ledgerline.events.v1.PayoutSubmitted;
 import com.ledgerline.events.v1.PeriodClosingBalance;
 import com.ledgerline.events.v1.RefundStatusChanged;
 import com.ledgerline.events.v1.RefundsSummary;
@@ -24,7 +29,113 @@ final class SampleEvents {
         refund(),
         fxConversion(),
         periodClosed(),
-        settlementBatchClosed());
+        settlementBatchClosed(),
+        payoutCreated(),
+        payoutSubmitted(),
+        payoutPaid(),
+        payoutReturned(),
+        payoutCanceled());
+  }
+
+  private static final String PAYOUT = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+  private static final String MERCHANT = "88888888-8888-8888-8888-888888888888";
+  private static final String LEDGER = "22222222-2222-2222-2222-222222222222";
+  private static final String PAYOUT_TXN = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+  private static final String REVERSAL_TXN = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+  private static final String FILE = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+  private static final LocalDate PAYOUT_DATE = LocalDate.of(2026, 12, 28);
+  private static final LocalDate ARRIVAL = LocalDate.of(2026, 12, 29);
+  private static final java.time.Instant AT =
+      java.time.Instant.parse("2026-12-28T09:00:00.000001Z");
+
+  static PayoutCreated payoutCreated() {
+    return PayoutCreated.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("PayoutCreated"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("JPY")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(Long.MAX_VALUE)
+        .setItemCount(3)
+        .setDestinationLast4("6789")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .build();
+  }
+
+  static PayoutSubmitted payoutSubmitted() {
+    return PayoutSubmitted.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("PayoutSubmitted"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("USD")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(1)
+        .setItemCount(1)
+        .setDestinationLast4("0000")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setPayoutFileId(FILE)
+        .setSubmittedAt(AT)
+        .build();
+  }
+
+  static PayoutPaid payoutPaid() {
+    return PayoutPaid.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("PayoutPaid"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("KWD")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(1005)
+        .setItemCount(2)
+        .setDestinationLast4("1234")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setPayoutFileId(FILE)
+        .setPaidAt(AT)
+        .build();
+  }
+
+  static PayoutReturned payoutReturned() {
+    return PayoutReturned.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("PayoutReturned"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("EUR")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(2500)
+        .setItemCount(4)
+        .setDestinationLast4("4321")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setPayoutFileId(FILE)
+        .setReturnReason("ACCOUNT_CLOSED")
+        .setReversalTransactionId(REVERSAL_TXN)
+        .setReturnedAt(AT)
+        .build();
+  }
+
+  static PayoutCanceled payoutCanceled() {
+    return PayoutCanceled.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("PayoutCanceled"))
+        .setPayoutId(PAYOUT)
+        .setLedgerId(LEDGER)
+        .setMerchantId(MERCHANT)
+        .setCurrency("GBP")
+        .setPayoutDate(PAYOUT_DATE)
+        .setExpectedArrivalDate(ARRIVAL)
+        .setAmountMinor(100)
+        .setItemCount(1)
+        .setDestinationLast4("5555")
+        .setPayoutTransactionId(PAYOUT_TXN)
+        .setReversalTransactionId(REVERSAL_TXN)
+        .setCanceledAt(AT)
+        .build();
   }
 
   static PaymentStatusChanged payment() {

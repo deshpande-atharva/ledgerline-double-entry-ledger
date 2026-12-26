@@ -113,6 +113,18 @@ class SecurityConfiguration {
                 .hasAuthority(ADMIN)
                 .requestMatchers("/v1/settlement-jobs/**", "/v1/settlement-jobs")
                 .hasAuthority(ADMIN)
+                .requestMatchers(
+                    "/v1/payout-jobs/**",
+                    "/v1/payout-jobs",
+                    "/v1/payout-files/**",
+                    "/v1/merchants/*/payout-settings")
+                .hasAuthority(ADMIN)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/payouts/*/paid",
+                    "/v1/payouts/*/returned",
+                    "/v1/payouts/*/cancel")
+                .hasAuthority(ADMIN)
                 .requestMatchers("/v1/admin/**")
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.GET, "/v1/**")

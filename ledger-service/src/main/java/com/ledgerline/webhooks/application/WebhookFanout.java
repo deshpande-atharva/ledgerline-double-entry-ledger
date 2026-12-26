@@ -13,9 +13,10 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * Turns payment events into webhook deliveries. It runs inside the consumer's transaction, with the
- * inbox row, so an event creates its deliveries exactly once even when it is delivered again; the
- * unique (endpoint, event) key also keeps a replayed topic from creating a second delivery.
+ * Turns payment and payout events into webhook deliveries. It runs inside the consumer's
+ * transaction, with the inbox row, so an event creates its deliveries exactly once even when it is
+ * delivered again; the unique (endpoint, event) key also keeps a replayed topic from creating a
+ * second delivery.
  */
 @Component
 public class WebhookFanout implements EventHandler {
@@ -53,7 +54,7 @@ public class WebhookFanout implements EventHandler {
         switch (incoming.event()) {
           case PaymentStatusChanged e -> payloads.render(incoming.eventId(), e);
           case RefundStatusChanged e -> payloads.render(incoming.eventId(), e);
-          default -> List.of();
+          default -> payloads.render(incoming.eventId(), incoming.event());
         };
     for (PublicEvent event : events) {
       for (WebhookEndpoint endpoint : endpoints.subscribed(event.merchantId(), event.type())) {

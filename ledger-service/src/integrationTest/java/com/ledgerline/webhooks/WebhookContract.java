@@ -26,7 +26,7 @@ public final class WebhookContract {
     Path dir = Path.of(System.getProperty("ledgerline.webhook.schemas"));
     SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
     Map<String, Schema> schemas = new HashMap<>();
-    for (String name : List.of("payment-event", "refund-event", "ping-event")) {
+    for (String name : List.of("payment-event", "refund-event", "payout-event", "ping-event")) {
       try (InputStream in = Files.newInputStream(dir.resolve(name + ".schema.json"))) {
         schemas.put(name, registry.getSchema(in));
       } catch (IOException e) {
@@ -40,7 +40,9 @@ public final class WebhookContract {
     String schema =
         type.startsWith("refund.")
             ? "refund-event"
-            : type.equals("webhook.ping") ? "ping-event" : "payment-event";
+            : type.startsWith("payout.")
+                ? "payout-event"
+                : type.equals("webhook.ping") ? "ping-event" : "payment-event";
     assertThat(SCHEMAS.get(schema).validate(body, InputFormat.JSON))
         .as("%s body against %s: %s", type, schema, body)
         .isEmpty();

@@ -10,6 +10,7 @@ import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.application.PaymentConsistencyReader;
 import com.ledgerline.payments.domain.ReviewSeverity;
+import com.ledgerline.payouts.application.PayoutConsistencyReader;
 import com.ledgerline.settlement.application.SettlementConsistencyReader;
 import com.ledgerline.webhooks.application.WebhookReviewItems;
 import io.micrometer.core.instrument.Counter;
@@ -57,6 +58,7 @@ public class VerificationService {
   private final PaymentConsistencyReader payments;
   private final WebhookReviewItems webhooks;
   private final SettlementConsistencyReader settlement;
+  private final PayoutConsistencyReader payouts;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -71,6 +73,7 @@ public class VerificationService {
       PaymentConsistencyReader payments,
       WebhookReviewItems webhooks,
       SettlementConsistencyReader settlement,
+      PayoutConsistencyReader payouts,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -81,6 +84,7 @@ public class VerificationService {
     this.payments = payments;
     this.webhooks = webhooks;
     this.settlement = settlement;
+    this.payouts = payouts;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -275,7 +279,66 @@ public class VerificationService {
             "INV-38",
             "processor_receivable_equation",
             settlement.receivableIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-39",
+            "one_active_payout_per_source",
+            payouts.duplicateActiveItemIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-40",
+            "payout_matches_items",
+            payouts.payoutTotalIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-40",
+            "payout_posting_matches_payout",
+            payouts.payoutPostingIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-41",
+            "merchant_payable_equation",
+            payouts.merchantEquationIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-42",
+            "payouts_in_transit_equation",
+            payouts.inTransitIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-43",
+            "payout_file_matches_payouts",
+            payouts.fileTotalIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     List<Warning> warnings = new ArrayList<>();
+    payouts
+        .submittedOverdue(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(p ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.PAYOUT_SUBMITTED_OVERDUE,
+                    Map.of(
+                        "payoutId", p.id().toString(),
+                        "merchantId", p.merchantId().toString(),
+                        "since", p.submittedAt().orElseThrow().toString(),
+                        "reason", "NO_OUTCOME_PAST_THRESHOLD"))));
+    payouts
+        .eligibleOverdue(ledgerId)
+        .forEach(o ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.PAYOUT_ITEMS_OVERDUE,
+                    Map.of(
+                        "merchantId", o.merchantId().toString(),
+                        "dueOn", o.dueOn().toString(),
+                        "items", Integer.toString(o.items()),
+                        "eligibleMinor", Long.toString(o.eligibleMinor()),
+                        "reason", "UNPAID_PAST_PAYOUT_DATE"))));
     settlement
         .overdueItems(ledgerId)
         .forEach(o ->

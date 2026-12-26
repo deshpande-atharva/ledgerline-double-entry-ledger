@@ -1,0 +1,151 @@
+{
+  "$id": "urn:ledgerline:webhooks:payout-event:2026-12-01",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Payout webhook",
+  "description": "A payout was created, paid, returned or canceled. The destination is identified by its last four digits only; the destination token is never sent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "api_version",
+    "created",
+    "aggregate_version",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Event id. The same event delivered again keeps its id: deduplicate by it."
+    },
+    "type": {
+      "enum": [
+        "payout.created",
+        "payout.paid",
+        "payout.returned",
+        "payout.canceled"
+      ]
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+      "description": "When the change happened, UTC"
+    },
+    "aggregate_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Version of the payout after the change; higher is newer. Webhooks may arrive out of order."
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "object",
+            "id",
+            "merchant_id",
+            "status",
+            "amount",
+            "amount_minor",
+            "currency",
+            "payout_date",
+            "expected_arrival_date",
+            "destination_last4",
+            "item_count",
+            "return_reason",
+            "updated"
+          ],
+          "properties": {
+            "object": {
+              "const": "payout"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "merchant_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "status": {
+              "enum": [
+                "CREATED",
+                "PAID",
+                "RETURNED",
+                "CANCELED"
+              ]
+            },
+            "amount": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?$",
+              "description": "Decimal amount in major units with the currency's number of decimal places"
+            },
+            "amount_minor": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            "payout_date": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "The business day the payout was assembled for"
+            },
+            "expected_arrival_date": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "The business day the payout is expected at the destination"
+            },
+            "destination_last4": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$"
+            },
+            "item_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "return_reason": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "ACCOUNT_CLOSED",
+                    "INVALID_DESTINATION",
+                    "DESTINATION_FROZEN",
+                    "OTHER"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Set only on payout.returned"
+            },
+            "updated": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

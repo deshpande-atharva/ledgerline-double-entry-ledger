@@ -1843,6 +1843,107 @@ paths:
       summary: Create a merchant
       tags:
       - Merchants and processors
+  /v1/ledgers/{ledgerId}/payouts:
+    get:
+      description: "Requires scope ledger:read. Ordered by payout date then id, keyset\
+        \ paginated; filters by merchant, status and an inclusive payout date range."
+      operationId: listPayouts
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: merchant
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - description: "CREATED, SUBMITTED, PAID, RETURNED or CANCELED"
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: from
+        required: false
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: to
+        required: false
+        schema:
+          type: string
+          format: date
+      - description: Opaque cursor from a previous page
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Page size, 1 to 200"
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's payouts
+      tags:
+      - Payouts
   /v1/ledgers/{ledgerId}/periods:
     get:
       description: Ordered by start. Requires scope ledger:read.
@@ -2524,6 +2625,205 @@ paths:
       summary: List a merchant's payment activity
       tags:
       - Merchant activity
+  /v1/merchants/{merchantId}/payout-balance:
+    get:
+      description: "Requires scope ledger:read. Unpaid payable items eligible now,\
+        \ unpaid items awaiting eligibility, and payouts in transit."
+      operationId: getPayoutBalance
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutBalanceResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get what a merchant is owed
+      tags:
+      - Payouts
+  /v1/merchants/{merchantId}/payout-settings:
+    get:
+      description: Requires ledger:admin.
+      operationId: getPayoutSettings
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutSettingsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a merchant's payout settings
+      tags:
+      - Payouts
+    put:
+      description: "Requires scope ledger:admin. Creates or replaces the settings;\
+        \ later assemblies use them, payouts already made keep their destination.\
+        \ The destination is a synthetic token plus its last four digits; account\
+        \ and routing numbers are rejected. The merchant is the natural key, so a\
+        \ repeated request leaves the same settings."
+      operationId: putPayoutSettings
+      parameters:
+      - in: path
+        name: merchantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutSettingsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutSettingsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Set a merchant's payout settings
+      tags:
+      - Payouts
   /v1/merchants/{merchantId}/webhook-deliveries:
     get:
       description: "Requires scope ledger:read. Newest first. Keyset pagination: pass\
@@ -3178,6 +3478,551 @@ paths:
       summary: Refund a payment
       tags:
       - Payments
+  /v1/payout-files/{fileId}:
+    get:
+      description: "Requires scope ledger:admin. The file rendered again from the\
+        \ database; its bytes are identical to the file written when it was recorded,\
+        \ and its SHA-256 is in the X-Payout-File-Sha256 header. The format is synthetic\
+        \ (see PAYOUTS.md)."
+      operationId: getPayoutFile
+      parameters:
+      - in: path
+        name: fileId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: byte
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Download a payout file
+      tags:
+      - Payouts
+  /v1/payout-jobs:
+    post:
+      description: "Requires scope ledger:admin. ASSEMBLY assembles the payout of\
+        \ every merchant whose schedule makes payoutDate a payout date; FILE records\
+        \ the date's next payout file with every CREATED payout, submits them and\
+        \ writes the file. Runs synchronously. The date is the natural idempotency\
+        \ key of an assembly: a completed one is not run again (alreadyComplete, 200).\
+        \ A FILE job resumes the date's last file job if it did not complete, and\
+        \ is rejected with 422 INVALID_PAYOUT_JOB when there is nothing to submit.\
+        \ A future payout date is rejected with 422 INVALID_PAYOUT_JOB, and a launch\
+        \ while a job of the same date runs with 409 PAYOUT_JOB_RUNNING. 201 when\
+        \ an execution ran."
+      operationId: launchPayoutJob
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutJobRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutJobResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Run a payout job
+      tags:
+      - Payouts
+  /v1/payout-jobs/{executionId}:
+    get:
+      description: Requires scope ledger:admin.
+      operationId: getPayoutJob
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutJobResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a payout job execution
+      tags:
+      - Payouts
+  /v1/payout-jobs/{executionId}/restart:
+    post:
+      description: Requires scope ledger:admin. Runs the job again from where it failed.
+        A completed or running execution is rejected with 409 PAYOUT_JOB_NOT_RESTARTABLE.
+      operationId: restartPayoutJob
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutJobResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Restart a failed payout job
+      tags:
+      - Payouts
+  /v1/payouts/{payoutId}:
+    get:
+      description: "Requires scope ledger:read. Items in id order, keyset paginated."
+      operationId: getPayout
+      parameters:
+      - in: path
+        name: payoutId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Opaque cursor from a previous read of this payout
+        in: query
+        name: itemsCursor
+        required: false
+        schema:
+          type: string
+      - description: "Items per page, 1 to 500"
+        in: query
+        name: itemsLimit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a payout with its items
+      tags:
+      - Payouts
+  /v1/payouts/{payoutId}/cancel:
+    post:
+      description: "Requires scope ledger:admin. CREATED to CANCELED: posts the PAYOUT_REVERSAL\
+        \ and releases the payout's items. A submitted payout cannot be canceled (409\
+        \ INVALID_PAYOUT_TRANSITION); repeating it on a CANCELED payout returns it\
+        \ (200)."
+      operationId: cancelPayout
+      parameters:
+      - in: path
+        name: payoutId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Cancel a payout before it is submitted
+      tags:
+      - Payouts
+  /v1/payouts/{payoutId}/paid:
+    post:
+      description: "Requires scope ledger:admin. SUBMITTED to PAID; no posting, since\
+        \ the cash movement is confirmed by bank statement reconciliation. Repeating\
+        \ it on a PAID payout returns the payout unchanged (200); any other status\
+        \ is rejected with 409 INVALID_PAYOUT_TRANSITION."
+      operationId: markPayoutPaid
+      parameters:
+      - in: path
+        name: payoutId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Record that the bank paid a payout
+      tags:
+      - Payouts
+  /v1/payouts/{payoutId}/returned:
+    post:
+      description: "Requires scope ledger:admin. SUBMITTED to RETURNED: posts the\
+        \ PAYOUT_REVERSAL and releases the payout's items, which the next assembly\
+        \ pays again. Repeating it with the same reason returns the payout unchanged\
+        \ (200); any other transition is rejected with 409 INVALID_PAYOUT_TRANSITION."
+      operationId: markPayoutReturned
+      parameters:
+      - in: path
+        name: payoutId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnPayoutRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Record that the bank returned a payout
+      tags:
+      - Payouts
   /v1/periods/{periodId}:
     get:
       description: Includes the closing balances of a closed period. Requires scope
@@ -4943,6 +5788,7 @@ components:
           - FEE_REVENUE
           - SETTLEMENT_CLEARING
           - PROCESSOR_FEE_EXPENSE
+          - PAYOUTS_IN_TRANSIT
         type:
           type: string
           enum:
@@ -5231,6 +6077,7 @@ components:
           - FEE_REVENUE
           - SETTLEMENT_CLEARING
           - PROCESSOR_FEE_EXPENSE
+          - PAYOUTS_IN_TRANSIT
         type:
           type: string
           enum:
@@ -5757,19 +6604,21 @@ components:
             $ref: "#/components/schemas/Item"
     Item:
       type: object
+      description: A source transaction paid by the payout and the signed amount it
+        moved on the merchant payable. Inactive once the payout is canceled or returned.
       properties:
-        callbackId:
+        active:
+          type: boolean
+        id:
           type: string
           format: uuid
-        check:
+        merchantAmount:
+          $ref: "#/components/schemas/MoneyJson"
+        movement:
           type: string
-        reason:
+        sourceTransactionId:
           type: string
-        receivedAt:
-          type: string
-          format: date-time
-        severity:
-          type: string
+          format: uuid
     LedgerResponse:
       type: object
       properties:
@@ -6023,6 +6872,264 @@ components:
           - string
           - "null"
           format: uuid
+    PayoutBalanceResponse:
+      type: object
+      description: "What a merchant is owed. eligibleNow: unpaid payable items eligible\
+        \ today (card items whose settlement batch closed, wallet items past their\
+        \ hold). pendingEligibility: unpaid items not eligible yet. inTransit: CREATED\
+        \ and SUBMITTED payouts. Eligible and pending are signed sums; refunds and\
+        \ fees reduce them."
+      properties:
+        eligibleItems:
+          type: integer
+          format: int32
+        eligibleNow:
+          $ref: "#/components/schemas/MoneyJson"
+        inTransit:
+          $ref: "#/components/schemas/MoneyJson"
+        ledgerId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        payoutsEnabled:
+          type: boolean
+        pendingEligibility:
+          $ref: "#/components/schemas/MoneyJson"
+        pendingItems:
+          type: integer
+          format: int32
+    PayoutJobRequest:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: USD
+          pattern: "[A-Z]{3}"
+        job:
+          type: string
+          description: "ASSEMBLY assembles the date's payouts; FILE records, submits\
+            \ and writes the date's next payout file"
+          example: ASSEMBLY
+          pattern: ASSEMBLY|FILE
+        ledgerId:
+          type: string
+          format: uuid
+        payoutDate:
+          type: string
+          format: date
+          description: Payout date; not after today (UTC)
+          example: 2026-12-28
+      required:
+      - currency
+      - job
+      - ledgerId
+      - payoutDate
+    PayoutJobResponse:
+      type: object
+      description: A payout job execution. alreadyComplete is true when the job had
+        completed before and was not run again; the last execution is returned. Timestamps
+        are the job repository's local time.
+      properties:
+        alreadyComplete:
+          type: boolean
+        currency:
+          type: string
+        endedAt:
+          type: string
+          format: date-time
+        executionId:
+          type: integer
+          format: int64
+        exitCode:
+          type: string
+        exitDescription:
+          type: string
+        fileSequence:
+          type: integer
+          format: int32
+        instanceId:
+          type: integer
+          format: int64
+        job:
+          type: string
+        ledgerId:
+          type: string
+          format: uuid
+        payoutDate:
+          type: string
+          format: date
+        payoutFileId:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/Step"
+    PayoutListResponse:
+      type: object
+      properties:
+        ledgerId:
+          type: string
+          format: uuid
+        nextCursor:
+          type: string
+        payouts:
+          type: array
+          items:
+            $ref: "#/components/schemas/PayoutResponse"
+    PayoutResponse:
+      type: object
+      description: A merchant payout. items and nextItemsCursor are set only when
+        one payout is read; the destination token is never returned.
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        canceledAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        destinationLast4:
+          type: string
+        expectedArrivalDate:
+          type: string
+          format: date
+        id:
+          type: string
+          format: uuid
+        itemCount:
+          type: integer
+          format: int32
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Item"
+        ledgerId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        nextItemsCursor:
+          type: string
+        paidAt:
+          type: string
+          format: date-time
+        payoutDate:
+          type: string
+          format: date
+        payoutFileId:
+          type: string
+          format: uuid
+        payoutTransactionId:
+          type: string
+          format: uuid
+        returnReason:
+          type: string
+        returnedAt:
+          type: string
+          format: date-time
+        reversalTransactionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        submittedAt:
+          type: string
+          format: date-time
+    PayoutSettingsRequest:
+      type: object
+      properties:
+        calendarCode:
+          type: string
+          description: Business calendar code
+          example: US-NY
+        destinationLast4:
+          type: string
+          description: Last four digits shown for the destination
+          example: "6789"
+        destinationToken:
+          type: string
+          description: "Synthetic destination token: dtok_ followed by 24 lowercase\
+            \ letters or digits. Bank account and routing numbers are never accepted.\
+            \ Write-only."
+          example: dtok_0123456789abcdefghijklmn
+        minimumPayout:
+          $ref: "#/components/schemas/MoneyJson"
+          description: Smallest payout; defaults to one major unit of the merchant's
+            currency. Smaller sums carry forward to the next payout date.
+        payoutLagBusinessDays:
+          type: integer
+          format: int32
+          description: "Business days from the payout date to the expected arrival,\
+            \ 0 to 10"
+          example: 1
+        payoutsEnabled:
+          type: boolean
+          description: A disabled merchant accrues payable items but is never paid
+        schedule:
+          type: string
+          description: DAILY or WEEKLY
+          example: DAILY
+          pattern: DAILY|WEEKLY
+        walletHoldBusinessDays:
+          type: integer
+          format: int32
+          description: "Business days a wallet capture, fee or refund waits before\
+            \ it is payable, 0 to 30; defaults to 2"
+          example: 2
+        weeklyDay:
+          type: string
+          description: Day of the week of a WEEKLY schedule (MONDAY to SUNDAY); omit
+            for DAILY. A holiday or weekend on that day moves the payout to the next
+            business day.
+          example: FRIDAY
+          pattern: MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY
+      required:
+      - calendarCode
+      - destinationLast4
+      - destinationToken
+      - payoutsEnabled
+      - schedule
+    PayoutSettingsResponse:
+      type: object
+      description: A merchant's payout settings. The destination token is write-only
+        and never returned.
+      properties:
+        calendarCode:
+          type: string
+        currency:
+          type: string
+        destinationLast4:
+          type: string
+        ledgerId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        minimumPayout:
+          $ref: "#/components/schemas/MoneyJson"
+        payoutLagBusinessDays:
+          type: integer
+          format: int32
+        payoutsEnabled:
+          type: boolean
+        schedule:
+          type: string
+        walletHoldBusinessDays:
+          type: integer
+          format: int32
+        weeklyDay:
+          type: string
     PeriodListResponse:
       type: object
       properties:
@@ -6130,6 +7237,8 @@ components:
           - PAYMENT_FEE
           - REFUND
           - SETTLEMENT
+          - PAYOUT
+          - PAYOUT_REVERSAL
         metadata:
           type: object
           description: "Free-form JSON object, at most 4096 bytes when serialized\
@@ -6323,6 +7432,21 @@ components:
           - FAILED
           - UNKNOWN
     ReleaseHoldRequest: {}
+    ReturnPayoutRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          description: Why the bank returned the payout
+          enum:
+          - ACCOUNT_CLOSED
+          - INVALID_DESTINATION
+          - DESTINATION_FROZEN
+          - OTHER
+          example: ACCOUNT_CLOSED
+          pattern: ACCOUNT_CLOSED|INVALID_DESTINATION|DESTINATION_FROZEN|OTHER
+      required:
+      - reason
     ReverseTransactionRequest:
       type: object
       properties:
@@ -6654,6 +7778,8 @@ components:
           - PAYMENT_FEE
           - REFUND
           - SETTLEMENT
+          - PAYOUT
+          - PAYOUT_REVERSAL
         ledgerId:
           type: string
           format: uuid
@@ -6914,14 +8040,14 @@ components:
           type: string
     WebhookEvent:
       type: object
-      description: Webhook body. data.object is the merchant-facing payment or refund
-        snapshot; its fields are specified by the JSON Schemas in docs/api/webhooks/.
+      description: "Webhook body. data.object is the merchant-facing payment, refund\
+        \ or payout snapshot; its fields are specified by the JSON Schemas in docs/api/webhooks/."
       properties:
         aggregate_version:
           type: integer
           format: int64
-          description: Increases with every change of the payment; use it to discard
-            stale events
+          description: Increases with every change of the payment or payout; use it
+            to discard stale events
         api_version:
           type: string
           description: Payload version
@@ -7339,6 +8465,198 @@ webhooks:
             \ the delivery is retried"
       security: []
       summary: Webhook payment.refunded
+  payout.canceled:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payout.canceled.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payout_canceled
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payout.canceled
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payout.canceled
+  payout.created:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payout.created.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payout_created
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payout.created
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payout.created
+  payout.paid:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payout.paid.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payout_paid
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payout.paid
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payout.paid
+  payout.returned:
+    post:
+      description: "Sent at least once to every enabled endpoint subscribed to payout.returned.\
+        \ Receivers verify Ledgerline-Signature, deduplicate by the event id and must\
+        \ not rely on delivery order. See docs/api/WEBHOOKS.md."
+      operationId: webhook_payout_returned
+      parameters:
+      - description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>, one v1 per\
+          \ signing secret during a rotation"
+        in: header
+        name: Ledgerline-Signature
+        required: true
+        schema:
+          type: string
+      - description: "The event id, also in the body"
+        in: header
+        name: Ledgerline-Event-Id
+        required: true
+        schema:
+          type: string
+      - description: The delivery id
+        in: header
+        name: Ledgerline-Delivery-Id
+        required: true
+        schema:
+          type: string
+      - description: payout.returned
+        in: header
+        name: Ledgerline-Event-Type
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+        required: true
+      responses:
+        "2XX":
+          description: Accepted; the delivery succeeded
+        "410":
+          description: Gone; the endpoint is disabled and not retried
+        default:
+          description: "Any other status, a redirect, a timeout or a connection failure;\
+            \ the delivery is retried"
+      security: []
+      summary: Webhook payout.returned
   refund.failed:
     post:
       description: "Sent at least once to every enabled endpoint subscribed to refund.failed.\
