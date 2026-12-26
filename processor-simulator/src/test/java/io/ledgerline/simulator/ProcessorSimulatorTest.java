@@ -721,4 +721,42 @@ class ProcessorSimulatorTest {
                 .status())
         .isEqualTo(400);
   }
+
+  @Test
+  void theBankAnswersAPayoutFileWithAStatusFileAndLabelsAndWritesThem(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+    Simulator sim = start("--simulator.payout-status-directory=" + directory);
+    String body =
+        "H,LLPAYOUT-1,0f0f0f0f-0000-4000-8000-000000000002,2027-01-04,JPY\n"
+            + "D,0f0f0f0f-0000-4000-8000-0000000000aa,M-A,dtok_"
+            + "abcdefghijklmnopqrstuvwx,6789,1500\n";
+    String file =
+        body
+            + "T,1,1500,"
+            + PayoutBank.sha256(body.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+            + "\n";
+    tools.jackson.databind.node.ObjectNode request = JSON.createObjectNode();
+    request.put("file", file);
+    request.put("seed", 5);
+    request.putObject("rates").put("RETURNED_ACCOUNT_CLOSED", 1.0);
+
+    Answer answer = admin(sim, "POST", "/admin/payout-files", JSON.writeValueAsString(request));
+
+    assertThat(answer.status()).isEqualTo(200);
+    assertThat(answer.body().path("lines").asInt()).isEqualTo(1);
+    String status = answer.body().path("status").asString();
+    assertThat(status)
+        .contains("D,0f0f0f0f-0000-4000-8000-0000000000aa,RETURNED,1500,ACCOUNT_CLOSED\n");
+    assertThat(
+            java.nio.file.Files.readString(
+                directory.resolve(answer.body().path("statusFileName").asString())))
+        .isEqualTo(status);
+    assertThat(
+            java.nio.file.Files.readString(
+                directory.resolve(answer.body().path("labelsFileName").asString())))
+        .contains("\"outcome\":\"RETURNED_ACCOUNT_CLOSED\"");
+    request.put("file", file.replace("1500\n", "1501\n"));
+    assertThat(admin(sim, "POST", "/admin/payout-files", JSON.writeValueAsString(request)).status())
+        .isEqualTo(400);
+  }
 }

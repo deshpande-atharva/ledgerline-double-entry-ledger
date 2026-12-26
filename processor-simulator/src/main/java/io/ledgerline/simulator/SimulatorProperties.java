@@ -18,6 +18,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param authorizationValidity how long an authorization stays capturable after it is created
  * @param settlementReportDirectory where generated settlement reports and their label files are
  *     also written; when absent they are only returned by the admin API
+ * @param payoutStatusDirectory where generated payout status files and their label files are also
+ *     written; when absent they are only returned by the admin API
  */
 @ConfigurationProperties("simulator")
 public record SimulatorProperties(
@@ -28,7 +30,8 @@ public record SimulatorProperties(
     Duration timeoutAfterDelay,
     Duration lateArrivalDelay,
     Duration authorizationValidity,
-    Path settlementReportDirectory) {
+    Path settlementReportDirectory,
+    Path payoutStatusDirectory) {
 
   public SimulatorProperties {
     if (timeoutAfterDelay == null) {

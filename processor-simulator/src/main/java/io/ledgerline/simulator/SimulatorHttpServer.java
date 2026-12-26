@@ -43,7 +43,9 @@ import tools.jackson.databind.node.ObjectNode;
  * /admin/keys/{idempotencyKey}}, {@code GET|PUT /admin/callbacks}, {@code POST
  * /admin/callbacks/script}, {@code POST /admin/callbacks/release} and {@code GET|PUT
  * /admin/authorization-validity} (body {@code {"millis": n}}), {@code PUT /admin/settlement-terms},
- * {@code GET /admin/settled-operations} and {@code POST /admin/settlement-reports}.
+ * {@code GET /admin/settled-operations}, {@code POST /admin/settlement-reports} and {@code POST
+ * /admin/payout-files} (body {@code {"file": "<payout instruction file>", "seed": n, "rates":
+ * {...}}}), which answers with the simulated bank's payout status file and its labels.
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
@@ -237,6 +239,9 @@ public class SimulatorHttpServer implements SmartLifecycle {
       case "POST /admin/settlement-reports" -> {
         return settlementReport(json.readTree(body));
       }
+      case "POST /admin/payout-files" -> {
+        return payoutStatus(json.readTree(body));
+      }
       case "POST /admin/refuse" -> {
         refuseConnections(json.readTree(body).path("refusing").asBoolean(false));
         return "{\"refusing\":" + refusingConnections() + "}";
@@ -284,6 +289,34 @@ public class SimulatorHttpServer implements SmartLifecycle {
         throw new IllegalArgumentException("unknown admin request");
       }
     }
+  }
+
+  private String payoutStatus(JsonNode request) {
+    Map<PayoutOutcome, Double> rates = new EnumMap<>(PayoutOutcome.class);
+    request
+        .path("rates")
+        .properties()
+        .forEach(e -> rates.put(PayoutOutcome.valueOf(e.getKey()), e.getValue().asDouble()));
+    PayoutBank.StatusFile status =
+        new PayoutBank()
+            .process(request.path("file").asString(""), request.path("seed").asLong(0), rates);
+    ObjectNode answer = json.createObjectNode();
+    answer.put("lines", status.lines());
+    answer.put("statusFileName", status.fileName() + ".csv");
+    answer.put("labelsFileName", status.fileName() + ".labels.jsonl");
+    answer.put("status", status.csv());
+    answer.put("labels", status.labels());
+    Path directory = properties.payoutStatusDirectory();
+    if (directory != null) {
+      try {
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve(status.fileName() + ".csv"), status.csv());
+        Files.writeString(directory.resolve(status.fileName() + ".labels.jsonl"), status.labels());
+      } catch (IOException e) {
+        throw new UncheckedIOException("cannot write the payout status file", e);
+      }
+    }
+    return json.writeValueAsString(answer);
   }
 
   private String settlementReport(JsonNode request) {

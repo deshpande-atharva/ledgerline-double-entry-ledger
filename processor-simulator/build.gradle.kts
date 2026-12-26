@@ -75,3 +75,27 @@ tasks.register<JavaExec>("generateSettlementReport") {
         },
     )
 }
+
+tasks.register<JavaExec>("processPayoutFile") {
+    group = "simulator"
+    description =
+        "Sends a payout file to a running simulator's bank, for example " +
+            "-Pinput=payouts.csv -Pseed=7 -Prates=RETURNED_ACCOUNT_CLOSED=0.05 -PoutputDir=build/payout-status"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "io.ledgerline.simulator.PayoutStatusCli"
+    val options =
+        mapOf(
+            "admin-url" to "adminUrl",
+            "input" to "input",
+            "seed" to "seed",
+            "rates" to "rates",
+            "output-dir" to "outputDir",
+        )
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            options.mapNotNull { (arg, property) ->
+                providers.gradleProperty(property).orNull?.let { "--$arg=$it" }
+            }
+        },
+    )
+}
