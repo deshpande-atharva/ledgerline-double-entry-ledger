@@ -7,6 +7,41 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- File ingestion and reconciliation (migration V31). Inbound files (`SETTLEMENT_REPORT`,
+  `PAYOUT_STATUS`, `BANK_STATEMENT`) are uploaded with `POST /v1/ledgers/{ledgerId}/inbound-files`
+  or picked up by a directory poller, registered once by SHA-256, validated whole (text rules,
+  header, trailer count and total, checksum, statement balance) and staged into immutable lines;
+  a failing file is `REJECTED` and stages nothing. A restartable Spring Batch job reconciles each
+  file. Settlement reports are matched to settlement batch items by processor key (`MATCHED`,
+  `TIMING` resolved automatically, `MISSING_IN_REPORT` after a grace period, `DUPLICATE`,
+  `AMOUNT_MISMATCH`, `FEE_MISMATCH`, `UNEXPECTED_IN_REPORT`). Payout status files drive payout
+  outcomes through the payout service; lines whose amount or state do not fit are breaks and change
+  nothing. Bank statements post bank cash only for matched lines: `BANK_DEPOSIT` (bank cash against
+  settlement clearing), `PAYOUT_CLEARED` (payouts in transit against bank cash) and `BANK_FEE` for
+  configured fee rules, through the new system roles `BANK_CASH` and `BANK_FEE_EXPENSE`; other
+  lines open breaks, and a cash check against the closing balance opens `CASH_BALANCE_DIFFERENCE`.
+  A break register (`GET /v1/ledgers/{ledgerId}/reconciliation-breaks`, resolve with
+  `AUTO_TIMING`, `MATCHED_LATER`, `WRITTEN_OFF` linked to a bank cash adjustment, `EXTERNAL_FIX`
+  or `FALSE_POSITIVE`), a daily summary, and reconciliation settings with
+  `requireReconciledSettlement`, which holds card payout items until their batch deposit is
+  matched. Events `InboundFileIngested`, `ReconciliationBreakOpened` and
+  `ReconciliationBreakResolved` with outbox completeness. The verifier checks the settlement
+  clearing and bank cash equations, one statement line per bank transaction, one match per batch
+  and payout, and fully classified files, and reports undeposited batches, uncleared payouts, old
+  breaks and cash differences as HIGH review items. Formats in `docs/api/RECONCILIATION.md`;
+  metrics and runbooks in `docs/OPERATIONS.md`.
+- The processor simulator produces bank statements with seeded discrepancies (short, split, late,
+  missing and duplicate deposits, unexpected credits and debits, unexplained fees) and a label
+  file.
+- A payout returned for a closed, invalid or frozen destination marks the merchant's destination
+  invalid (migration V28); assembly carries the merchant forward until the destination token
+  changes.
+- Payout writes the database rejects as unfunded answer `409 INSUFFICIENT_MERCHANT_BALANCE`; ones
+  it rejects as inconsistent answer `500 PAYOUT_INTEGRITY_VIOLATION` and record a CRITICAL payout
+  integrity incident (migration V29, `GET /v1/ledgers/{ledgerId}/payout-incidents`).
+- The settlement reader and the payments and settlement verifier queries read other modules
+  through read-only views (migration V30); the table-ownership allowlist is empty.
+
 - Merchant payouts (migration V27). Payout settings per merchant
   (`PUT`/`GET /v1/merchants/{merchantId}/payout-settings`: `DAILY` or `WEEKLY` schedule on a
   business calendar, lag to arrival, minimum payout, a synthetic destination token and last four

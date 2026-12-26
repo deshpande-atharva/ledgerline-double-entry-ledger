@@ -82,6 +82,10 @@ Published views:
 | `merchants_view`, `merchant_payable_movements_view` | payments | payouts |
 | `payment_intents_view`, `payment_refunds_view`, `processors_view`, `processor_integrations_view` | payments | settlement reader and verifier queries |
 | `settled_items_view`, `business_calendars_view`, `calendar_holidays_view` | settlement | payouts |
+| `settlement_batches_view`, `settlement_items_view` | settlement | reconciliation |
+| `processor_operation_keys_view` | payments | reconciliation |
+| `payouts_view`, `payout_files_view` | payouts | reconciliation |
+| `settlement_deposits_view`, `cleared_payouts_view`, `reconciliation_settings_view` | reconciliation | payouts (eligibility, in-transit check) |
 
 The `V30` views project one table each, so the planner inlines them; `EXPLAIN` of the settlement
 reader and the verifier queries showed the same plan nodes as over the tables.
@@ -1213,7 +1217,7 @@ flowchart TD
         render --> record["Insert payout_files with SHA-256; payouts CREATED -> SUBMITTED; outbox PayoutSubmitted"]
     end
     file --> bank["Bank (simulator) answers with a status file"]
-    bank --> outcome["POST /v1/payouts/{id}/paid or /returned (ingestion not built)"]
+    bank --> outcome["Status file reconciled (or POST /v1/payouts/{id}/paid, /returned)"]
 ```
 
 ### Payout state machine
@@ -1237,10 +1241,10 @@ flowchart LR
     capture["Card capture"] --> recv[("Processor receivable")]
     capture --> payable[("Merchant payable")]
     recv -- "SETTLEMENT (batch closed)" --> clearing[("Settlement clearing")]
-    clearing -. "reconciliation (not built)" .-> bank[("Bank cash")]
+    clearing -- "BANK_DEPOSIT (matched statement line)" --> bank[("Bank cash")]
     payable -- "PAYOUT: DR payable, CR in transit" --> transit[("Payouts in transit")]
     transit -- "PAYOUT_REVERSAL on cancel or return" --> payable
-    transit -. "reconciliation (not built): DR in transit, CR bank cash" .-> bank
+    transit -- "PAYOUT_CLEARED (matched statement line)" --> bank
 ```
 
 A card item becomes payable only once its settlement batch is closed; a wallet item after the
@@ -1256,7 +1260,98 @@ line, the trailer count, total and checksum) and answers with an `LLPAYOUTSTATUS
 Outcomes are planted per payout from a seed and per-outcome rates: `RETURNED_ACCOUNT_CLOSED`,
 `RETURNED_INVALID_DESTINATION`, `AMOUNT_ALTERED`, `MISSING`, `UNKNOWN_EXTRA` and `DUPLICATE_LINE`,
 each written to a JSON Lines ground-truth file (`"synthetic": true`). The same seed and file give
-the same output. Ledgerline does not ingest status files yet.
+the same output. Ledgerline ingests status files through [reconciliation](#reconciliation).
+
+## Reconciliation
+
+The `reconciliation` module (`com.ledgerline.reconciliation`: `domain`, `application`,
+`persistence`) ingests settlement reports, payout status files and bank statements, reconciles
+them against Ledgerline's records, recognizes bank cash for matched statement lines and keeps the
+break register ([ADR-0037](adr/0037-inbound-file-ingestion.md),
+[ADR-0038](adr/0038-matching-and-break-model.md), [ADR-0039](adr/0039-bank-cash-recognition.md),
+[RECONCILIATION.md](api/RECONCILIATION.md)). It posts only through
+`ledger.application.BankPostings`, drives payout outcomes only through the payouts application
+service, and reads settlement, payments and payout data only through their views.
+
+### Reconciliation tables and views
+
+| Object | Contents | Rules |
+|---|---|---|
+| `inbound_files` | kind, source, ledger, bytes, SHA-256, parsed header and trailer fields, status, reject reason, times, receiving API key | SHA-256 unique; content and identity immutable; `RECEIVED -> PARSED -> RECONCILED`, or `REJECTED`; never deleted (`LL160`); `RECONCILED` and `REJECTED` need their event (`LL162`) |
+| `settlement_report_lines`, `payout_status_lines`, `bank_statement_lines` | the staged lines of a file, with their single classification and match | inserted only while the file is `RECEIVED`; classified once while it is `PARSED`; never deleted (`LL160`); one line per matched item, batch deposit and payout debit (partial unique indexes) |
+| `reconciliation_breaks` | ledger, currency, file kind, kind, file, line, subject, expected and actual amounts, dedupe key, status, resolution, note, adjustment | one per dedupe key; opened `OPEN`, resolved once (`LL160`); a write-off names a posted adjustment of bank cash (`LL160`); each transition needs its event (`LL162`) |
+| `reconciliation_expectations` | settlement items, batch deposits and payout debits that were due and absent | `PENDING -> BREAK or CLEARED`, once (`LL160`) |
+| `reconciliation_events` | file outcomes and break transitions, with their outbox rows | append-only; every row has its outbox event (`LL123`) |
+| `reconciliation_settings` | per ledger: `require_reconciled_settlement` | never deleted |
+
+Bank transactions (`BANK_DEPOSIT`, `PAYOUT_CLEARED`, `BANK_FEE`) are checked at commit by
+`check_bank_transaction`: each belongs to exactly one matched line of its ledger, moves exactly the
+line's amount between bank cash and the right counter account, and has the line's kind (`LL161`).
+
+### Ingestion and matching flow
+
+```mermaid
+flowchart TD
+    upload["POST /v1/ledgers/{id}/inbound-files or directory poller"] --> sha{"SHA-256 registered?"}
+    sha -- "yes, this ledger" --> existing["Return the existing file (job resumed if unfinished)"]
+    sha -- "yes, other ledger" --> refuse["422 INVALID_INBOUND_FILE"]
+    sha -- no --> register["Insert inbound_files RECEIVED"]
+    register --> job["Spring Batch job (file id), session advisory lock per file"]
+    job --> parse{"Whole-file validation"}
+    parse -- fails --> rejected["REJECTED with reason; nothing staged; InboundFileIngested"]
+    parse -- passes --> staged["Stage lines unclassified; PARSED"]
+    staged --> reconcile["One transaction: classify every line in file order"]
+    reconcile --> kinds{"File kind"}
+    kinds -- settlement report --> sr["Key: processor idempotency key -> settlement item"]
+    kinds -- payout status --> ps["Key: payout id within the named payout file"]
+    kinds -- bank statement --> bs["Key: STL:integration:date, PAYOUT:id, FEE"]
+    sr --> breaks["Matched, or one break per finding"]
+    ps --> outcome["Matching line: payout outcome service (PAID, RETURNED)"]
+    ps --> breaks
+    bs --> post["Matched line: BANK_DEPOSIT, PAYOUT_CLEARED or BANK_FEE"]
+    bs --> breaks
+    breaks --> expect["Absent subjects: pending expectations; past the grace period: missing breaks"]
+    expect --> cash["Bank statements: closing balance against bank cash"]
+    cash --> done["RECONCILED; events through the outbox"]
+```
+
+### Break state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> OPEN: finding (one per dedupe key)
+    OPEN --> RESOLVED: AUTO_TIMING (system, TIMING only)
+    OPEN --> RESOLVED: MATCHED_LATER (system, later evidence)
+    OPEN --> RESOLVED: WRITTEN_OFF (bank breaks, posted bank cash adjustment)
+    OPEN --> RESOLVED: EXTERNAL_FIX or FALSE_POSITIVE (admin, with a note)
+    RESOLVED --> [*]
+```
+
+### Full money flow
+
+```mermaid
+flowchart LR
+    capture["Card capture"] --> recv[("Processor receivable")]
+    capture --> payable[("Merchant payable")]
+    recv -- "SETTLEMENT (batch closed)" --> clearing[("Settlement clearing")]
+    clearing -- "BANK_DEPOSIT: deposit line matches the batch net" --> bank[("Bank cash")]
+    payable -- "PAYOUT (assembly)" --> transit[("Payouts in transit")]
+    transit -- "PAYOUT_CLEARED: debit line matches a PAID payout" --> bank
+    bank -- "BANK_FEE: fee line matches a fee rule" --> fees[("Bank fee expense")]
+```
+
+Clearing holds closed batch nets less matched deposits, in transit holds live payouts less cleared
+ones, and bank cash holds exactly the matched lines plus any write-off adjustments; the verifier
+checks all three.
+
+### Simulator bank statements
+
+The processor simulator also writes `LLBANKSTMT-1` statements (`POST /admin/bank-statements`)
+from its own records: per settlement date the net each processor owes, the payouts the bank paid,
+and an agreed fee. Discrepancies are planted per deposit or payout from a seed and per-kind rates
+(`MISSING_DEPOSIT`, `DEPOSIT_AMOUNT_MISMATCH`, `SPLIT_DEPOSIT`, `LATE_DEPOSIT`, `UNKNOWN_CREDIT`,
+`MISSING_PAYOUT_DEBIT`, `PAYOUT_DEBIT_AMOUNT_MISMATCH`, `DUPLICATE_LINE`, `UNEXPLAINED_FEE`) and
+written to a JSON Lines ground-truth file.
 
 ## HTTP API
 
@@ -1392,14 +1487,20 @@ transaction, so all checks see the same snapshot even while postings commit
 | No source transaction is in more than one active payout item | INV-39 |
 | Each payout's amount is positive and with its item count equals its items, which are all active while the payout is live and all inactive once it is canceled or returned; its `PAYOUT` transaction has the payout's lines and its reversal mirrors it; every `PAYOUT` and `PAYOUT_REVERSAL` transaction belongs to a payout | INV-40 |
 | Each merchant's payable equals its payment movements plus its other posted movements less its live payouts | INV-41 |
-| Each payouts in transit account equals the live payouts of its ledger and currency | INV-42 |
+| Each payouts in transit account equals the live payouts of its ledger and currency less those whose bank debit is matched | INV-42 |
 | Each payout file's count and total equal its member payouts | INV-43 |
+| Each settlement clearing account equals the nets of the closed batches of its ledger and currency less the matched deposits | INV-44 |
+| Each bank cash account's movements from bank transactions equal the matched statement lines | INV-45 |
+| Each bank transaction belongs to exactly one statement line and moved exactly its amount | INV-46 |
+| No settlement item, batch deposit or payout debit is matched by more than one line | INV-47 |
+| Every staged line of a reconciled file is classified; a rejected file has no staged lines | INV-48 |
 
 Runs are recorded in `verification_runs` with counts, the isolation level used and up to 100
 violations per check. The verifier raises `statement_timeout` for its own transaction
 (`ledgerline.verification.statement-timeout`, default 5 minutes) above the 30 s connection
 default. They run on demand through the API and on a schedule
-(`ledgerline.verification.schedule.*`, default every 5 minutes after a 1 minute delay). The gauge
+(`ledgerline.verification.schedule.*`, default every 5 minutes after a 1 minute delay); a sweep
+visits the newest ledgers first and verifies ledgers created during the sweep before the rest. The gauge
 `ledger_invariant_violations{ledger}` holds the violation count of each ledger's latest run.
 Runs also record warnings, which break no invariant but need a person. Violations stay reserved
 for invariants the system itself guarantees; a warning is a review item with a severity:
@@ -1414,6 +1515,16 @@ for invariants the system itself guarantees; a warning is a review item with a s
 | A payment in flight for longer than `ledgerline.payments.verification.in-flight-escalation`, default 2 hours, which must exceed the recovery threshold (`payment_in_flight_overdue`, `ESCALATED`) | The verifier run of the payment's ledger | HIGH |
 | A payout submitted longer than `ledgerline.payouts.submitted-overdue-threshold`, default 3 days, without an outcome (`payout_submitted_overdue`) | The verifier run of the payout's ledger | HIGH |
 | An enabled merchant with eligible items that a payout date should have paid more than `ledgerline.payouts.eligible-overdue-threshold`, default 2 days, ago (`payout_items_overdue`) | The verifier run of the merchant's ledger | HIGH |
+
+Reconciliation adds these review items, all HIGH except the last: a closed batch that moved money
+without a matched deposit after `ledgerline.reconciliation.deposit-overdue-threshold`, default 3
+days (`deposit_not_reconciled`); a `PAID` payout without a matched debit after
+`payout-debit-overdue-threshold`, default 3 days (`payout_debit_not_reconciled`); a break open
+longer than `break-age-threshold`, default 7 days (`reconciliation_break_overdue`); any open
+`CASH_BALANCE_DIFFERENCE` break (`cash_balance_difference`); and bank cash moved by anything other
+than bank transactions or adjustments, for a ledger and currency with at least one reconciled
+bank statement (`bank_cash_other_movements`, MEDIUM). Wallet top-ups funded from bank cash are such
+movements: they are not reconciled against the bank yet (see KNOWN_LIMITATIONS).
 
 The gauge `ledger_review_items{severity}` counts the open review items of each severity across the
 database, from one query reused for `ledgerline.review-items.cache` (default 15 s). Alert
@@ -1461,6 +1572,15 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 | `ledger_webhooks_lease_lost_total` | counter | none (attempt results recorded after another worker took over) |
 | `ledger_webhooks_ssrf_rejections_total` | counter | `stage` (`registration`, `send`), `reason` (address class or URL rule) |
 | `ledger_webhooks_redirects_refused_total` | counter | none |
+| `ledger_reconciliation_files` | gauge | `kind`, `status` |
+| `ledger_reconciliation_breaks_open` | gauge | `kind`, `age` (bucket) |
+| `ledger_reconciliation_unmatched_cash_minor` | gauge | none (absolute amount of statement lines in open breaks) |
+| `ledger_reconciliation_files_finished_total` | counter | `kind`, `status` |
+| `ledger_reconciliation_lines_matched_total` | counter | `kind` |
+| `ledger_reconciliation_breaks_opened_total` | counter | `kind` |
+| `ledger_reconciliation_breaks_resolved_total` | counter | `kind`, `resolution` |
+| `ledger_reconciliation_cash_postings_total` | counter | `kind`, `currency` |
+| `ledger_reconciliation_job_executions_total` | counter | `status` |
 
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
 only transaction posting; their names are kept for continuity.
@@ -1471,9 +1591,8 @@ Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
 documented in detail when its phase is implemented.
 
-- **Payouts** (P6B): merchant payouts from settled funds, payout files and payout webhooks.
-- **Reconciliation** (P7): ingestion of processor reports and camt.053-subset statements,
-  deterministic matching, an exception queue and maker-checker resolution.
+- **Reconciliation follow-ups**: maker-checker approval of break resolutions and write-offs, and
+  real bank formats (camt.053, BAI2) beyond the synthetic ones.
 - **Operations and cloud** (P11 to P15): merchant platform and treasury, an operations console,
   observability, an Azure deployment with Terraform and CI/CD, and an optional read-only assistant.
 
@@ -1487,7 +1606,9 @@ at a caller-supplied rate, payment orchestration over simulated processors, bala
 schemas in a Schema Registry, idempotent consumers with dead-letter replay, and the merchant
 activity projection), signed merchant webhooks with encrypted secrets, retries and SSRF
 protection, settlement batches with a business calendar and processor fees on Spring Batch,
-merchant payouts with deterministic instruction files and payout webhooks, the `/v1`
+merchant payouts with deterministic instruction files and payout webhooks, file ingestion and
+reconciliation of settlement reports, payout status files and bank statements with bank cash
+recognition and a break register, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

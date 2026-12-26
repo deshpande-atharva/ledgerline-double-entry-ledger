@@ -608,7 +608,7 @@ a reference to the original date.
 ## Reconciliation and breaks
 
 Reconciliation compares what the ledger expects to have happened with what an external party
-reports. A **break** is any item that does not match. Ledgerline classifies breaks as:
+reports. A **break** is any item that does not match. The general break types are:
 
 | Break type | Meaning | Typical cause |
 |---|---|---|
@@ -619,28 +619,77 @@ reports. A **break** is any item that does not match. Ledgerline classifies brea
 | Timing | Item appears in a different settlement window than expected. | Cutoff differences between systems. |
 | Currency mismatch | Items match by reference but currencies differ. | Conversion applied externally, or data error. |
 
-Every expected item and every external line ends up either matched or in exactly one break
-(INV-11). Breaks are resolved by a late match, a write-off, or an adjusting transaction; manual
-adjustments require approval by a second person (maker-checker).
+Ledgerline's concrete classes per file kind are listed in
+[RECONCILIATION.md](api/RECONCILIATION.md). Every expected item and every external line ends up
+either matched or in exactly one break (INV-11).
+
+### Three-way reconciliation
+
+A card payment's money passes three parties, and each pair is reconciled separately:
+
+1. **Ledger against processor.** The processor's settlement report lists what it settled per
+   item, with fees. It is matched against Ledgerline's settlement batch items by the processor
+   key, which proves the processor agrees on which captures and refunds were settled, on which
+   date, and at what fee.
+2. **Processor against bank.** The processor pays the batch net in one deposit. The bank statement
+   shows whether that amount arrived, which is the only evidence that the processor's obligation
+   became cash.
+3. **Ledger against bank for money paid out.** Payouts sent to merchants show up as bank debits
+   and in the bank's payout status file; both confirm that money recorded as in transit left the
+   account.
+
+Each leg can be right while another is wrong: a processor can report every item correctly and
+still deposit short. Matching all three closes the chain from capture to cash.
+
+### Timing differences and real breaks
+
+Many differences resolve themselves. An item captured just before a cutoff may be settled by the
+processor a day later than the ledger expected; a deposit may land the business day after the
+statement the ledger expected it on. Treating these as errors would flood the break register, so
+Ledgerline separates them: an item reported on another date is a `TIMING` break that resolves
+automatically when the other date's report matches it, and an expected item or deposit becomes
+missing only after a grace period (one business day by default). A real break is one that
+persists past that grace or that no later evidence can explain: a wrong amount, an item the
+processor never saw, a deposit that never arrives.
+
+### Why cash moves only on bank evidence
+
+Bank cash in the ledger should equal what the bank says the account holds. Ledgerline therefore
+posts bank cash only for a statement line that matches something it expected: a settlement
+deposit of exactly the batch net, a debit of exactly a paid payout, or a fee line that a
+configured rule recognizes. A line that matches nothing, or matches with a different amount,
+opens a break and posts nothing. The cash check after each statement then compares the bank cash
+balance (plus the opening balance and the open line breaks) with the statement's closing balance,
+so a difference cannot hide inside an automatic posting.
+
+### Write-off controls
+
+Some breaks are real and final: a bank charge without a rule, a deposit short by an amount the
+processor will not pay. Closing them requires an explicit correcting entry: an `ADJUSTMENT` that
+moves bank cash, with a reason, linked to the break when it is resolved as `WRITTEN_OFF`. The
+database rejects a write-off that names anything other than a posted adjustment moving bank cash
+in the break's currency. Industry practice requires a second person to approve such adjustments
+(maker-checker); Ledgerline records who resolved the break but does not enforce a second approver
+yet.
 
 ## External file roles
 
-- **Processor payout report (CSV)**: lists the items the processor included in a payout, with
-  gross amounts, fees and the net amount paid. It is reconciled against expected-settlement items
-  from the ledger.
-- **Bank statement (ISO 20022 camt.053)**: the bank's end-of-day account statement, with opening
-  and closing balances and booked entries. Ledgerline parses only a documented subset of camt.053
-  (statement identification, account, balances, and entry amount, currency, credit/debit
-  indicator, booking and value dates, and references). It makes no claim of ISO 20022
-  conformance. The statement confirms that the net payout actually reached the bank account.
-
+- **Processor settlement report (synthetic, pipe-delimited)**: lists the items the processor
+  settled on a date, with gross amounts, fees and the net. It is reconciled against the ledger's
+  settlement batch items.
+- **Bank statement (synthetic, pipe-delimited)**: the bank's end-of-day account statement, with
+  opening and closing balances and booked lines carrying a counterparty reference. It plays the
+  role of an ISO 20022 camt.053 statement, but Ledgerline does not parse camt.053; a mapping note
+  in [RECONCILIATION.md](api/RECONCILIATION.md) shows where each field would come from. The
+  statement confirms that the net settlement actually reached the bank account and that payouts
+  left it.
 - **Payout instruction file (synthetic)**: what the platform asks its bank to pay merchants, one
   line per payout with a destination token, never account numbers ([PAYOUTS.md](api/PAYOUTS.md)).
-  The bank answers with a status file of paid and returned payouts; the simulator produces one
-  with seeded outcomes.
+  The bank answers with a status file of paid and returned payouts, which Ledgerline applies to
+  the payouts; an amount or state that does not fit is a break, never an applied transition.
 
-Reconciling both closes the chain: ledger expectation, processor payout, bank receipt. Payout
-status files and the statement's debit lines close the same chain for money paid out.
+Reconciling all three closes the chain: ledger expectation, processor settlement, bank receipt,
+and for money paid out, payout instruction, bank status, bank debit.
 
 ## Sources
 

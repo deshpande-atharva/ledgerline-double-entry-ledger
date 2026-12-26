@@ -16,9 +16,9 @@ Ledgerline is designed to address this by:
 - deriving every balance from an immutable, append-only double-entry journal;
 - making every mutating operation idempotent;
 - running end-of-day settlement with explicit cutoffs;
-- ingesting processor payout reports (CSV) and bank statements (a documented subset of ISO 20022
-  camt.053), and reconciling them against the ledger deterministically, with every difference
-  recorded as a classified, auditable break.
+- ingesting processor settlement reports, bank payout status files and bank statements, and
+  reconciling them against the ledger deterministically, with every difference recorded as a
+  classified, auditable break.
 
 See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) for the full scope and
 [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for the design.
@@ -90,12 +90,20 @@ The ledger core and its posting API are implemented and tested. Implemented:
   jobs that create at most one active payout per source transaction and write deterministic
   instruction files, returns and cancellations that release items for a later payout, payout
   events and webhooks ([docs/api/PAYOUTS.md](docs/api/PAYOUTS.md)); the simulator's bank answers
-  instruction files with labelled outcomes.
+  instruction files with labelled outcomes;
+- file ingestion and reconciliation: processor settlement reports, bank payout status files and
+  bank statements (synthetic formats of this project; camt.053, BAI2 and NACHA are only mapped in
+  a note) are registered once by content hash, validated whole and staged immutably; settlement
+  reports are matched to settlement batch items, status files drive payout outcomes, and bank
+  statement lines that match a settlement deposit, a paid payout or a bank fee rule post bank cash,
+  while every other difference opens a break in a break register with resolutions and write-offs
+  through adjustments ([docs/api/RECONCILIATION.md](docs/api/RECONCILIATION.md)). Classification
+  is measured against the simulators' labelled discrepancies.
 
 Not built yet: rate feeds and
 FX revaluation; maker-checker approval of adjustments; merchant-managed webhook endpoints (they are
-managed with admin keys for now); bank cash postings, ingestion of processor reports, bank
-statements and payout status files, and reconciliation; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
+managed with admin keys for now); maker-checker approval of break write-offs; real bank file
+formats; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology

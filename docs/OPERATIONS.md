@@ -431,3 +431,80 @@ the item count and the eligible amount in minor units.
    needs a new destination (see above).
 2. Check that the scheduler is enabled and look for failed payout job executions.
 3. Launch the missed dates with `POST /v1/payout-jobs` (dates after today are refused).
+
+## Reconciliation
+
+Inbound files (processor settlement reports, bank payout status files, bank statements) are
+uploaded with `POST /v1/ledgers/{ledgerId}/inbound-files` or dropped into the poller directory,
+validated whole, staged and reconciled by a job
+([RECONCILIATION](api/RECONCILIATION.md), [ADR-0037](adr/0037-inbound-file-ingestion.md),
+[ADR-0038](adr/0038-matching-and-break-model.md)). Bank cash moves only for statement lines that
+match a settlement batch, a paid payout or a configured bank fee rule
+([ADR-0039](adr/0039-bank-cash-recognition.md)). Every other difference is a break in the break
+register: `GET /v1/ledgers/{ledgerId}/reconciliation-breaks`, and the day's counts in
+`GET /v1/ledgers/{ledgerId}/reconciliation-summary`.
+
+### Reconciliation metrics
+
+| Metric | Meaning |
+|---|---|
+| `ledger_reconciliation_files{kind,status}` | Inbound files by kind and status, refreshed by the verifier |
+| `ledger_reconciliation_files_finished_total{kind,status}` | Files that reached `RECONCILED` or `REJECTED` |
+| `ledger_reconciliation_lines_matched_total{kind}` | Staged lines matched |
+| `ledger_reconciliation_breaks_opened_total{kind}` / `ledger_reconciliation_breaks_resolved_total{kind,resolution}` | Break transitions |
+| `ledger_reconciliation_breaks_open{kind,age}` | Open breaks by kind and age bucket |
+| `ledger_reconciliation_unmatched_cash_minor` | Absolute sum of bank statement lines in open breaks (minor units, all currencies) |
+| `ledger_reconciliation_cash_postings_total{kind,currency}` | `BANK_DEPOSIT`, `PAYOUT_CLEARED` and `BANK_FEE` postings |
+| `ledger_reconciliation_job_executions_total{status}` | Finished reconciliation job executions |
+
+### Reconciliation alerts
+
+| Alert | Condition | Severity | First response |
+|---|---|---|---|
+| Rejected file | `increase(ledger_reconciliation_files_finished_total{status="REJECTED"}[1h]) > 0` | Ticket, same day | See "Rejected file". |
+| Cash difference | HIGH review item `cash_balance_difference`, or a new `CASH_BALANCE_DIFFERENCE` break | Ticket, same day | See "Cash difference". |
+| Undeposited settlement or uncleared payout | HIGH review items `deposit_not_reconciled` (batch closed more than `deposit-overdue-threshold`, 3 days, without a matched deposit) or `payout_debit_not_reconciled` (payout `PAID` more than 3 days without a matched debit) | Ticket, same day | Check that the bank statements for those days were ingested and reconciled; then look for the line among open breaks (`DEPOSIT_AMOUNT_MISMATCH`, `DEPOSIT_SPLIT`, `UNEXPECTED_CREDIT`). |
+| Old breaks | HIGH review item `reconciliation_break_overdue` (open longer than `break-age-threshold`, 7 days) | Ticket | Work the break register oldest first. |
+| Failed job | `increase(ledger_reconciliation_job_executions_total{status="FAILED"}[1h]) > 0` | Ticket, same day | Read the file (`GET .../inbound-files/{fileId}`) and the application log; fix the cause and call `POST .../inbound-files/{fileId}/reconcile`. A failed step rolled back whole; the retry stages and posts each line once. |
+
+### Rejected file
+
+1. Read the file record: `GET /v1/ledgers/{ledgerId}/inbound-files/{fileId}` gives `rejectReason`
+   (for example `TRAILER_TOTAL_MISMATCH`, `STATEMENT_UNBALANCED`, `NOT_TEXT`, `CHECKSUM_MISMATCH`).
+   A rejected file staged nothing and changed nothing.
+2. Ask the sender for a corrected file. The same bytes are accepted once only (SHA-256): uploading
+   them again returns the existing rejected record, so a corrected file is always a new file.
+3. Never edit the bytes by hand to make them pass; a manual correction is not evidence.
+
+### Timing break
+
+A `TIMING` break means the processor reported an item on another settlement date than Ledgerline
+assigned. It resolves itself (`AUTO_TIMING`) when the report for the other date matches the item.
+If it stays open past the grace period, the item becomes `MISSING_IN_REPORT`: ask the processor
+for the item by its key, and resolve the break `EXTERNAL_FIX` or `FALSE_POSITIVE` with a note once
+explained.
+
+### Cash difference
+
+A `CASH_BALANCE_DIFFERENCE` break means bank cash plus the opening balance plus open line breaks
+does not equal the statement's closing balance. Ledgerline never adjusts cash by itself.
+
+1. Check for a missing statement (a gap in business dates) or a statement of another account.
+2. Compare the file's lines and their classifications with the bank's line list, and list the
+   bank cash account's entries (`GET /v1/accounts/{accountId}/entries`).
+3. If the bank moved money Ledgerline has no record of (interest, charges without a fee rule),
+   decide whether it is real; then use "Write-off".
+
+### Write-off
+
+A write-off settles a bank statement break with a correcting entry:
+
+1. Post a transaction of kind `ADJUSTMENT` (`POST /v1/ledgers/{ledgerId}/transactions`, with an
+   idempotency key and a reason) that moves bank cash in the break's currency against the appropriate expense, income or
+   suspense account.
+2. Resolve the break: `POST .../reconciliation-breaks/{breakId}/resolve` with
+   `{"resolution":"WRITTEN_OFF","adjustmentTransactionId":"...","note":"..."}`. The database
+   rejects a write-off that names a transaction that is not a POSTED adjustment of the ledger
+   moving bank cash in that currency.
+3. Any `ledger:admin` key can do this today; there is no second approver yet, so record the
+   reason in both the adjustment and the note.

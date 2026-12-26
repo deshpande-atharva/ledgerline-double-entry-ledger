@@ -348,6 +348,41 @@ test instead of the build.
   module that names another module's tables; its allowlist is empty, and a test fails on any
   entry that is no longer needed.
 
+## Reconciliation tests
+
+- **Unit.** `FileTextTest` (whole-file text rules), `BankStatementParserTest`,
+  `SettlementReportParserTest` and `PayoutStatusParserTest` (headers, trailers, totals, checksums,
+  spreadsheet formula prefixes refused), `SettlementMatchingTest` and `StatementReferencesTest`;
+  the simulator's `BankStatementGeneratorTest` (same seed gives identical statements, every planted
+  discrepancy labelled, a zero rate gives only matching lines, statements balance).
+- **Properties.** `ReconciliationProperties` (jqwik): a generated statement balances (opening plus
+  lines equals closing) and a wrong closing balance is `STATEMENT_UNBALANCED`; a report of exactly
+  the expected items is fully matched; shifted items are `TIMING` and repeated ones `DUPLICATE`;
+  quotes and carriage returns are refused as `NOT_TEXT`.
+- **Flows.** `InboundFileIngestionIT` (duplicate bytes return the existing file, altered and
+  truncated files are rejected whole, concurrent uploads of the same bytes register one file),
+  `SettlementReportReconciliationIT` (matched, timing with automatic resolution, missing after the
+  grace period, duplicate, amount and fee mismatches, unexpected rows), `PayoutStatusReconciliationIT`
+  (status lines drive payout outcomes; amount mismatches and unknown payouts are breaks, never
+  transitions), `BankStatementReconciliationIT` (matched deposits, payout debits and fees post bank
+  cash; split, mismatched, duplicate and unexpected lines open breaks and post nothing; late
+  deposits resolve their missing break; the cash check; write-offs), `InboundFilePollerIT`.
+- **Restart.** `ReconciliationRestartIT` crashes the job while staging and after some postings and
+  expects each line to be staged and posted once on retry.
+- **Database and verifier.** `ReconciliationDatabaseIT` checks staging immutability, file sha
+  uniqueness, the one-match indexes, forged bank transactions, event completeness, the write-off
+  check and the runtime role's privileges as the owner role with raw SQL;
+  `ReconciliationVerificationIT` tampers with one fact per check (INV-44 to INV-48) and covers the
+  reconciliation review items.
+- **Events.** `ReconciliationEventsIT` (real Kafka and Schema Registry) finds one
+  `InboundFileIngested` per reconciled or rejected file, none for a resubmission, and one event per
+  break transition in order with aggregate versions 1 and 2 on `ledgerline.reconciliation`.
+- **Accuracy.** `ReconciliationAccuracyIT` generates simulator settlement reports, bank payout
+  status files and bank statements with planted discrepancies for seeds 11, 23 and 47, reconciles
+  them through the API, maps the resulting classes and breaks to the simulator's label vocabulary
+  and requires every subject to be classified exactly as labelled. It writes the confusion matrices
+  to `build/reports/reconciliation-accuracy.md`.
+
 ## Mutation checks
 
 Tests that guard an invariant are checked by deliberately breaking the guarded mechanism and
@@ -365,7 +400,7 @@ publish, or writing outbox rows after the domain commit, sending webhooks inside
 transaction, dropping the unique delivery key, following redirects, skipping the send-time address
 check, or marking a delivery succeeded before sending it, sending a webhook again after its attempt cap,
 dropping the unique settlement source, ignoring holidays in settlement dates, posting the
-settlement in the item-writing step, or closing a batch without locking its row. Mutations are applied temporarily and
+settlement in the item-writing step, or closing a batch without locking its row, dropping the unique deposit match on statement lines, posting bank cash for an unmatched deposit, skipping trailer validation, keeping a shifted item pending so it becomes missing instead of timing, applying a payout transition from an amount-mismatched status line, or opening a second missing break for a line already in a break. Mutations are applied temporarily and
 never committed.
 
 ## OpenAPI drift

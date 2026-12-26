@@ -29,7 +29,8 @@
 - An authorization of which the processor has no record after the settle window (default 30s) is
   failed, never re-sent, and fenced with a cancel under its key. This relies on the processor
   treating a cancel of an unknown key as a tombstone; a processor that cannot would leave a late
-  authorization without a payment, for reconciliation (not built) to find.
+  authorization without a payment. Reconciliation would not find it: settlement reports list
+  captures and refunds, not authorizations.
 - A capture posting needs an open accounting period at capture time. Without one, the capture's
   outcome cannot be recorded, the attempt stays pending and crash recovery resolves it once a
   period is open.
@@ -152,11 +153,9 @@
 - Settlement jobs run synchronously in the thread that launches them: an administrator's launch
   holds its HTTP request open until the batch is closed, and the scheduler runs batches one after
   another.
-- The settlement job's reader queries the payments module's `payment_intents` and
-  `payment_refunds` tables directly, in one query with an anti-join against `settlement_items`.
-  This departs from the rule that modules read only their own tables
-  ([ADR-0031](adr/0031-spring-batch-settlement-jobs.md)); the alternative is a payments-owned query
-  interface that returns settleable items given an exclusion set.
+- The settlement job's reader reads payments data through the payments module's views
+  (`payment_intents_view`, `payment_refunds_view`), in one query with an anti-join against
+  `settlement_items`; a change to those views must be made together with the reader.
 - The cutoff guard lives in `SettlementJobService.launchAfterCutoff`, which the API uses: a
   settlement date whose last cutoff has not passed is refused with 422 `INVALID_SETTLEMENT_JOB`.
   The scheduler calls the unguarded `launch`, but only for dates it has computed as due, so it
@@ -166,9 +165,9 @@
 - Saturdays and Sundays are the only weekend days, and each processor has one cutoff per day.
 - No fee is returned when a refunded capture is settled; refund fees are either charged with the
   capture formula or not at all.
-- Bank cash is not posted at settlement: settlement clearing holds expected payouts until
-  reconciliation is built. Settlement transactions cannot be reversed; corrections will be
-  adjustments made from reconciliation.
+- Bank cash is not posted at settlement: settlement clearing holds each closed batch's net until a
+  bank statement line deposits it. Settlement transactions cannot be reversed; corrections are
+  adjustments, for example a write-off of a reconciliation break.
 - Spring Batch job history is never deleted.
 - The simulator records an operation's time when it applies it, not the time Ledgerline records
   it, so items near a cutoff can fall on different trade days in the two systems; the simulator's
@@ -183,11 +182,12 @@
   there is no vault of real bank details, and no bank connectivity. The instruction file
   (`LLPAYOUT-1`) and the simulator's status file (`LLPAYOUTSTATUS-1`) are formats of this project,
   not any bank's.
-- Status files are not ingested: an administrator records `PAID` and `RETURNED` through the API.
-  `PAID` posts nothing, so payouts in transit holds every paid payout until bank statement
-  reconciliation moves it to bank cash.
-- Card items are paid once their settlement batch is closed, before the processor's deposit is
-  reconciled: the platform advances money it has not yet seen in the bank.
+- `PAID` posts nothing, so payouts in transit holds every paid payout until a bank statement line
+  debiting it is matched (`PAYOUT_CLEARED`). Outcomes come from reconciled status files or from an
+  administrator through the API.
+- By default card items are paid once their settlement batch is closed, before the processor's
+  deposit is reconciled: the platform advances money it has not yet seen in the bank. A ledger can
+  require the matched deposit first (`requireReconciledSettlement`); wallet items are unaffected.
 - A merchant whose payable is lower than its eligible items (for example after an adjustment
   posted outside payments) is carried forward with reason `INSUFFICIENT_BALANCE` rather than paid
   partially. Negative items stay with the positive ones; there is no netting across currencies
@@ -203,6 +203,37 @@
   what a person did; nothing repairs the payout automatically.
 - The payout file directory is local to the instance; nothing copies files to a bank or a shared
   store.
+
+## Reconciliation
+
+- The three file formats are synthetic formats of this project. camt.053, BAI2 and NACHA are only
+  mapped in a note ([RECONCILIATION.md](api/RECONCILIATION.md)); nothing parses them.
+- Matching uses exact shared keys only (the processor idempotency key, `STL:<integration>:<date>`,
+  `PAYOUT:<id>`). A deposit covering several settlement dates or integrations, or a statement line
+  without a counterparty reference, is a break, never a fuzzy match.
+- One bank account per ledger and currency; statement opening balances are not posted, only used
+  as the anchor of the cash check. Interest and other bank-originated movements are unexpected
+  lines until an operator writes them off with an adjustment.
+- A settlement report for a date whose batch is not closed yet (or that has no batch) is
+  reconciled against no items: its rows are `UNEXPECTED_IN_REPORT`. Reports are expected after
+  settlement closes.
+- A deposit booked with a wrong amount is a `DEPOSIT_AMOUNT_MISMATCH` break; bank cash then moves
+  only through a write-off adjustment, and the settlement batch stays undeposited (a review item
+  after the threshold).
+- A whole file is reconciled in one database transaction; files are capped at 10 MiB. File bytes
+  are kept in the database without a retention policy.
+- Break resolutions and write-offs are made by any `ledger:admin` key; there is no maker-checker
+  approval yet.
+- The simulator's bank statement route takes the paid payouts in the request; it does not read
+  the simulator bank's own payout records.
+- Wallet top-ups and other postings that move bank cash outside reconciliation are not matched to
+  bank lines. Once a ledger reconciles bank statements, they appear as a MEDIUM review item
+  (`bank_cash_other_movements`) and the bank's own lines for them are `UNEXPECTED_CREDIT` breaks.
+- Classification rules are not versioned in the data: a staged line records its class but not the
+  rule version that produced it. Determinism holds within one release; a rule change applies only
+  to files processed after the upgrade.
+- Accuracy against the simulators' labels is measured on generated data only; its subjects change
+  between runs because payment ids are random.
 
 ## Build and tooling
 

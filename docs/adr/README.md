@@ -42,3 +42,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0034](0034-payout-eligibility-and-accounting.md) | Payout eligibility and accounting through payouts in transit | Accepted |
 | [0035](0035-payout-files.md) | Deterministic payout instruction files | Accepted |
 | [0036](0036-read-only-views-across-modules.md) | Read-only views for reads across modules | Accepted |
+| [0037](0037-inbound-file-ingestion.md) | Inbound files registered once, validated whole and staged before reconciliation | Accepted |
+| [0038](0038-matching-and-break-model.md) | Exact shared matching keys, expectations and a single break per finding | Accepted |
+| [0039](0039-bank-cash-recognition.md) | Bank cash recognized only from matched statement lines | Accepted |
