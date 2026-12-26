@@ -20,6 +20,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.springframework.context.SmartLifecycle;
@@ -45,7 +46,12 @@ import tools.jackson.databind.node.ObjectNode;
  * /admin/authorization-validity} (body {@code {"millis": n}}), {@code PUT /admin/settlement-terms},
  * {@code GET /admin/settled-operations}, {@code POST /admin/settlement-reports} and {@code POST
  * /admin/payout-files} (body {@code {"file": "<payout instruction file>", "seed": n, "rates":
- * {...}}}), which answers with the simulated bank's payout status file and its labels.
+ * {...}}}), which answers with the simulated bank's payout status file and its labels, and {@code
+ * POST /admin/bank-statements} (body {@code {"account", "currency", "date", "openingMinor",
+ * "integrationCode", "paidPayouts": [{"payoutId", "amountMinor"}], "fee": {"descriptionPrefix",
+ * "amountMinor"}, "seed", "rates"}}), which answers with the bank statement of that date, crediting
+ * this simulator's deposits under its settlement terms and debiting the given paid payouts, and its
+ * labels.
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
@@ -242,6 +248,9 @@ public class SimulatorHttpServer implements SmartLifecycle {
       case "POST /admin/payout-files" -> {
         return payoutStatus(json.readTree(body));
       }
+      case "POST /admin/bank-statements" -> {
+        return bankStatement(json.readTree(body));
+      }
       case "POST /admin/refuse" -> {
         refuseConnections(json.readTree(body).path("refusing").asBoolean(false));
         return "{\"refusing\":" + refusingConnections() + "}";
@@ -316,6 +325,54 @@ public class SimulatorHttpServer implements SmartLifecycle {
         throw new UncheckedIOException("cannot write the payout status file", e);
       }
     }
+    return json.writeValueAsString(answer);
+  }
+
+  private String bankStatement(JsonNode request) {
+    String currency = request.path("currency").asString("");
+    LocalDate date = LocalDate.parse(request.path("date").asString(""));
+    SettlementTermsConfig terms =
+        engine
+            .settlementTerms(currency)
+            .orElseThrow(() -> new IllegalArgumentException("no settlement terms for " + currency));
+    List<BankStatementGenerator.PaidPayout> paid = new ArrayList<>();
+    request
+        .path("paidPayouts")
+        .forEach(p ->
+            paid.add(
+                new BankStatementGenerator.PaidPayout(
+                    UUID.fromString(p.path("payoutId").asString("")),
+                    p.path("amountMinor").asLong())));
+    JsonNode fee = request.path("fee");
+    Map<BankDiscrepancy, Double> rates = new EnumMap<>(BankDiscrepancy.class);
+    request
+        .path("rates")
+        .properties()
+        .forEach(e -> rates.put(BankDiscrepancy.valueOf(e.getKey()), e.getValue().asDouble()));
+    BankStatementGenerator.Statement statement =
+        new BankStatementGenerator()
+            .generate(
+                request.path("account").asString("SIMBANK-001"),
+                currency,
+                date,
+                request.path("openingMinor").asLong(0),
+                BankStatementGenerator.deposits(
+                    request.path("integrationCode").asString(""),
+                    engine.settledOperations(),
+                    terms),
+                paid,
+                new BankStatementGenerator.AgreedFee(
+                    fee.path("descriptionPrefix").asString(""), fee.path("amountMinor").asLong(0)),
+                terms,
+                request.path("seed").asLong(0),
+                rates);
+    ObjectNode answer = json.createObjectNode();
+    answer.put("lines", statement.lines());
+    answer.put("closingMinor", statement.closingMinor());
+    answer.put("statementFileName", statement.fileName() + ".csv");
+    answer.put("labelsFileName", statement.fileName() + ".labels.jsonl");
+    answer.put("statement", statement.csv());
+    answer.put("labels", statement.labels());
     return json.writeValueAsString(answer);
   }
 
