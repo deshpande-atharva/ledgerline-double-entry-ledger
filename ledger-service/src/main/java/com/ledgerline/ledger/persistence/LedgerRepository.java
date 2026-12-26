@@ -34,6 +34,15 @@ public class LedgerRepository {
         .list();
   }
 
+  public List<LedgerId> idsCreatedAfter(LedgerId last) {
+    return jdbc.sql(
+            "SELECT l.id FROM ledger.ledgers l, ledger.ledgers c WHERE c.id = :last"
+                + " AND (l.created_at, l.id) > (c.created_at, c.id) ORDER BY l.created_at, l.id")
+        .param("last", last.value())
+        .query((rs, n) -> LedgerId.of(rs.getObject("id", UUID.class)))
+        .list();
+  }
+
   public Optional<Ledger> find(LedgerId id) {
     return jdbc.sql("SELECT id, name, default_currency FROM ledger.ledgers WHERE id = :id")
         .param("id", id.value())
