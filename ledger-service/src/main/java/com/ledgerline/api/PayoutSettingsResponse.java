@@ -17,4 +17,10 @@ record PayoutSettingsResponse(
     MoneyJson minimumPayout,
     String destinationLast4,
     boolean payoutsEnabled,
-    int walletHoldBusinessDays) {}
+    int walletHoldBusinessDays,
+    @Schema(
+            description =
+                "INVALID after a payout to this destination was returned as closed, invalid or"
+                    + " frozen; payouts resume once a new destination token is set",
+            allowableValues = {"VALID", "INVALID"})
+        String destinationStatus) {}

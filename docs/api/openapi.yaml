@@ -7110,6 +7110,14 @@ components:
           type: string
         destinationLast4:
           type: string
+        destinationStatus:
+          type: string
+          description: "INVALID after a payout to this destination was returned as\
+            \ closed, invalid or frozen; payouts resume once a new destination token\
+            \ is set"
+          enum:
+          - VALID
+          - INVALID
         ledgerId:
           type: string
           format: uuid

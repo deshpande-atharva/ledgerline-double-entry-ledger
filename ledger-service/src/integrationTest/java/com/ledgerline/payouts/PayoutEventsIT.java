@@ -136,8 +136,7 @@ class PayoutEventsIT extends EventsIntegrationTest {
     LocalDate first = businessDayOnOrAfter(LocalDate.now(ZoneOffset.UTC));
     fundAndPay(f, "30.00");
     UUID returned = assemble(ledgerId, f.merchantId(), first);
-    Response r =
-        post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}");
+    Response r = post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"OTHER\"}");
     assertThat(r.status()).as(r.text()).isEqualTo(200);
 
     LocalDate second = businessDayOnOrAfter(first.plusDays(1));

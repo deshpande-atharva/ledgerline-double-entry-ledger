@@ -334,7 +334,7 @@ payouts, for today (after `assemble-after`, 18:00 UTC by default) and the `catch
 |---|---|
 | `ledger_payouts_created_total{currency}` | Payouts created |
 | `ledger_payouts_created_amount_minor_total{currency}` | Their amount in minor units |
-| `ledger_payouts_carried_forward_total{currency,reason}` | Merchants due on a payout date that received no payout: `DISABLED`, `NO_ITEMS`, `NOT_POSITIVE`, `BELOW_MINIMUM`, `INSUFFICIENT_BALANCE` |
+| `ledger_payouts_carried_forward_total{currency,reason}` | Merchants due on a payout date that received no payout: `DISABLED`, `DESTINATION_INVALID`, `NO_ITEMS`, `NOT_POSITIVE`, `BELOW_MINIMUM`, `INSUFFICIENT_BALANCE` |
 | `ledger_payouts_returned_total{currency,reason}` | Payouts returned by the bank, by return reason |
 | `ledger_payouts_transitions_total{status}` | Payout status changes |
 | `ledger_payouts_files_total{currency}` | Instruction files written |
@@ -390,12 +390,22 @@ payout (carried forward with reason `DISABLED`) and the merchant leaves the over
 already created are not affected: cancel a `CREATED` one if needed. Enabling payouts again pays
 every eligible item on the next payout date.
 
+### Invalid payout destination
+
+A payout returned with `ACCOUNT_CLOSED`, `INVALID_DESTINATION` or `DESTINATION_FROZEN` marks the
+merchant's destination `INVALID`; assembly carries the merchant forward with reason
+`DESTINATION_INVALID` instead of sending money to the same destination again. Obtain a new
+destination from the merchant and save it with `PUT /v1/merchants/{merchantId}/payout-settings`.
+Saving a different `destinationToken` resets the status to `VALID`, and the next payout date pays
+every released item once. Saving the same token keeps it `INVALID`.
+
 ### Unpaid eligible items
 
 The review item names the merchant, the payout date that should have paid the items (`dueOn`),
 the item count and the eligible amount in minor units.
 
 1. Check `ledger_payouts_carried_forward_total` for that merchant's currency: `BELOW_MINIMUM`,
-   `NOT_POSITIVE` and `INSUFFICIENT_BALANCE` are expected outcomes, not faults.
+   `NOT_POSITIVE` and `INSUFFICIENT_BALANCE` are expected outcomes, not faults; `DESTINATION_INVALID`
+   needs a new destination (see above).
 2. Check that the scheduler is enabled and look for failed payout job executions.
 3. Launch the missed dates with `POST /v1/payout-jobs` (dates after today are refused).

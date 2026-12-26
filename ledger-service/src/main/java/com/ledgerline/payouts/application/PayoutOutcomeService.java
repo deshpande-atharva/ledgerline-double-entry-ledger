@@ -12,6 +12,7 @@ import com.ledgerline.payouts.domain.PayoutStatus;
 import com.ledgerline.payouts.domain.ReturnReason;
 import com.ledgerline.payouts.persistence.PayableItemRepository;
 import com.ledgerline.payouts.persistence.PayoutRepository;
+import com.ledgerline.payouts.persistence.PayoutSettingsRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -32,6 +33,7 @@ public class PayoutOutcomeService {
 
   private final PayoutRepository payouts;
   private final PayableItemRepository merchants;
+  private final PayoutSettingsRepository settings;
   private final PayoutPostings postings;
   private final PayoutEvents events;
   private final PayoutMetrics metrics;
@@ -40,12 +42,14 @@ public class PayoutOutcomeService {
   PayoutOutcomeService(
       PayoutRepository payouts,
       PayableItemRepository merchants,
+      PayoutSettingsRepository settings,
       PayoutPostings postings,
       PayoutEvents events,
       PayoutMetrics metrics,
       Clock clock) {
     this.payouts = payouts;
     this.merchants = merchants;
+    this.settings = settings;
     this.postings = postings;
     this.events = events;
     this.metrics = metrics;
@@ -71,7 +75,10 @@ public class PayoutOutcomeService {
 
   /**
    * Records that the bank returned a SUBMITTED payout: posts its PAYOUT_REVERSAL and releases its
-   * items for a later payout.
+   * items for a later payout. A return for a closed, invalid or frozen destination also marks the
+   * merchant's destination INVALID, if it is still the one the payout was made to, so that the
+   * released items are not paid to it again. Locks: payout row, then the posting engine's, then the
+   * settings row, which no other operation locks together with ledger rows.
    */
   @Transactional
   public Outcome markReturned(
@@ -86,6 +93,10 @@ public class PayoutOutcomeService {
     payouts.markReturned(
         p.id(), reason, reversal.transactionId().value(), principal, reversal.effectiveAt());
     payouts.releaseItems(p.id(), reversal.effectiveAt());
+    if (reason.invalidatesDestination()) {
+      settings.invalidateDestination(
+          p.merchantId(), p.id(), p.destinationToken(), reversal.effectiveAt());
+    }
     metrics.returned(p.currency().value(), reason.name());
     return reached(p.id());
   }

@@ -59,7 +59,11 @@ CREATED -> CANCELED
   (`ACCOUNT_CLOSED`, `INVALID_DESTINATION`, `DESTINATION_FROZEN`, `OTHER`). `PAID` posts nothing: the
   cash leaving the bank account is confirmed by bank statement reconciliation, which is not built
   yet, so the amount stays in transit. `RETURNED` posts a `PAYOUT_REVERSAL` and releases the items,
-  which a later payout pays again.
+  which a later payout pays again. A return with `ACCOUNT_CLOSED`, `INVALID_DESTINATION` or
+  `DESTINATION_FROZEN` also marks the merchant's destination `INVALID` in the same transaction
+  (`destinationStatus` in the payout settings). Assembly then carries the merchant forward with
+  reason `DESTINATION_INVALID` until the settings are saved with a different destination token; the
+  database refuses any other way back to `VALID`. A return with `OTHER` leaves the destination valid.
 - **Cancel**: `POST /v1/payouts/{id}/cancel` before submission posts a `PAYOUT_REVERSAL` and releases
   the items. A submitted payout cannot be canceled (409 `INVALID_PAYOUT_TRANSITION`).
 

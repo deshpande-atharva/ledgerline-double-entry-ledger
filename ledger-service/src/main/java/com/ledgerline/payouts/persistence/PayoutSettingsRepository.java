@@ -2,6 +2,7 @@ package com.ledgerline.payouts.persistence;
 
 import com.ledgerline.ledger.domain.PrincipalId;
 import com.ledgerline.payouts.domain.Destination;
+import com.ledgerline.payouts.domain.DestinationStatus;
 import com.ledgerline.payouts.domain.PayoutSchedule;
 import com.ledgerline.payouts.domain.PayoutSettings;
 import com.ledgerline.shared.money.CurrencyCode;
@@ -24,7 +25,7 @@ public class PayoutSettingsRepository {
   private static final String COLUMNS =
       "merchant_id, ledger_id, currency, schedule, weekly_day, calendar_code,"
           + " payout_lag_business_days, minimum_payout_minor, destination_token,"
-          + " destination_last4, payouts_enabled, wallet_hold_business_days";
+          + " destination_last4, payouts_enabled, wallet_hold_business_days, destination_status";
 
   private final JdbcClient jdbc;
 
@@ -32,7 +33,10 @@ public class PayoutSettingsRepository {
     this.jdbc = jdbc;
   }
 
-  /** Inserts the settings, or updates them when the merchant already has settings. */
+  /**
+   * Inserts the settings, or updates them when the merchant already has settings. A new destination
+   * token makes the destination VALID; the same token keeps its status.
+   */
   public void save(PayoutSettings s, PrincipalId principal, Instant now) {
     jdbc.sql(
             "INSERT INTO ledger.merchant_payout_settings (merchant_id, ledger_id, currency,"
@@ -47,6 +51,15 @@ public class PayoutSettingsRepository {
                 + " weekly_day = EXCLUDED.weekly_day, calendar_code = EXCLUDED.calendar_code,"
                 + " payout_lag_business_days = EXCLUDED.payout_lag_business_days,"
                 + " minimum_payout_minor = EXCLUDED.minimum_payout_minor,"
+                + " destination_status = CASE WHEN EXCLUDED.destination_token"
+                + "   <> ledger.merchant_payout_settings.destination_token THEN 'VALID'"
+                + "   ELSE ledger.merchant_payout_settings.destination_status END,"
+                + " destination_invalidated_by_payout_id = CASE WHEN EXCLUDED.destination_token"
+                + "   <> ledger.merchant_payout_settings.destination_token THEN NULL"
+                + "   ELSE ledger.merchant_payout_settings.destination_invalidated_by_payout_id END,"
+                + " destination_invalidated_at = CASE WHEN EXCLUDED.destination_token"
+                + "   <> ledger.merchant_payout_settings.destination_token THEN NULL"
+                + "   ELSE ledger.merchant_payout_settings.destination_invalidated_at END,"
                 + " destination_token = EXCLUDED.destination_token,"
                 + " destination_last4 = EXCLUDED.destination_last4,"
                 + " payouts_enabled = EXCLUDED.payouts_enabled,"
@@ -68,6 +81,26 @@ public class PayoutSettingsRepository {
         .param("principal", principal.value())
         .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
         .update();
+  }
+
+  /**
+   * Marks the merchant's destination INVALID because {@code payoutId}, made to {@code token}, was
+   * returned as unusable. Nothing changes when the merchant has since given another token or the
+   * destination is already invalid. Returns whether the destination was invalidated.
+   */
+  public boolean invalidateDestination(UUID merchantId, UUID payoutId, String token, Instant now) {
+    return jdbc.sql(
+                "UPDATE ledger.merchant_payout_settings SET destination_status = 'INVALID',"
+                    + " destination_invalidated_by_payout_id = :payout,"
+                    + " destination_invalidated_at = :now"
+                    + " WHERE merchant_id = :merchant AND destination_token = :token"
+                    + "   AND destination_status = 'VALID'")
+            .param("payout", payoutId)
+            .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
+            .param("merchant", merchantId)
+            .param("token", token)
+            .update()
+        == 1;
   }
 
   public Optional<PayoutSettings> find(UUID merchantId) {
@@ -119,6 +152,7 @@ public class PayoutSettingsRepository {
         rs.getLong("minimum_payout_minor"),
         new Destination(rs.getString("destination_token"), rs.getString("destination_last4")),
         rs.getBoolean("payouts_enabled"),
-        rs.getInt("wallet_hold_business_days"));
+        rs.getInt("wallet_hold_business_days"),
+        DestinationStatus.valueOf(rs.getString("destination_status")));
   }
 }

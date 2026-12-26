@@ -3,6 +3,7 @@ package com.ledgerline.payouts.application;
 import com.ledgerline.ledger.application.PayoutPostings;
 import com.ledgerline.ledger.application.PayoutPostings.PostedPayout;
 import com.ledgerline.ledger.domain.AccountId;
+import com.ledgerline.payouts.domain.DestinationStatus;
 import com.ledgerline.payouts.domain.PayableItem;
 import com.ledgerline.payouts.domain.Payout;
 import com.ledgerline.payouts.domain.PayoutDates;
@@ -44,6 +45,7 @@ public class PayoutAssemblyService {
     CREATED,
     NOT_A_PAYOUT_DATE,
     DISABLED,
+    DESTINATION_INVALID,
     ALREADY_ASSEMBLED,
     NO_ITEMS,
     NOT_POSITIVE,
@@ -53,6 +55,7 @@ public class PayoutAssemblyService {
     /** Whether the merchant was due a payout on the date but received none. */
     public boolean carriesForward() {
       return this == DISABLED
+          || this == DESTINATION_INVALID
           || this == NO_ITEMS
           || this == NOT_POSITIVE
           || this == BELOW_MINIMUM
@@ -122,6 +125,9 @@ public class PayoutAssemblyService {
     }
     if (!s.payoutsEnabled()) {
       return carried(run, Outcome.DISABLED);
+    }
+    if (s.destinationStatus() == DestinationStatus.INVALID) {
+      return carried(run, Outcome.DESTINATION_INVALID);
     }
     List<PayableItem> eligible =
         items.unassigned(merchantId).stream()

@@ -9,6 +9,7 @@ import java.util.UUID;
  * A merchant's payout settings. A WEEKLY schedule names a day of the week; a DAILY one does not.
  * The lag is the number of business days from the payout date to the expected arrival; the wallet
  * hold is the number of business days a wallet capture, fee or refund waits before it is payable.
+ * The destination status is kept by the database: requested settings carry VALID.
  */
 public record PayoutSettings(
     UUID merchantId,
@@ -21,7 +22,8 @@ public record PayoutSettings(
     long minimumPayoutMinor,
     Destination destination,
     boolean payoutsEnabled,
-    int walletHoldBusinessDays) {
+    int walletHoldBusinessDays,
+    DestinationStatus destinationStatus) {
 
   public static final int MAX_LAG_BUSINESS_DAYS = 10;
   public static final int MAX_WALLET_HOLD_BUSINESS_DAYS = 30;
@@ -33,6 +35,7 @@ public record PayoutSettings(
     Objects.requireNonNull(schedule, "schedule");
     Objects.requireNonNull(calendarCode, "calendarCode");
     Objects.requireNonNull(destination, "destination");
+    Objects.requireNonNull(destinationStatus, "destinationStatus");
     if ((schedule == PayoutSchedule.WEEKLY) != (weeklyDay != null)) {
       throw invalid("weeklyDay is required for a WEEKLY schedule and not allowed for DAILY");
     }

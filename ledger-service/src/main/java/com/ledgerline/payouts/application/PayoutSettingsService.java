@@ -4,6 +4,7 @@ import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.PrincipalId;
 import com.ledgerline.payouts.domain.Destination;
+import com.ledgerline.payouts.domain.DestinationStatus;
 import com.ledgerline.payouts.domain.PayoutDates;
 import com.ledgerline.payouts.domain.PayoutErrorCode;
 import com.ledgerline.payouts.domain.PayoutException;
@@ -107,9 +108,10 @@ public class PayoutSettingsService {
             minimum,
             destination,
             command.payoutsEnabled(),
-            command.walletHoldBusinessDays());
+            command.walletHoldBusinessDays(),
+            DestinationStatus.VALID);
     settings.save(saved, principal, clock.instant());
-    return saved;
+    return settings.find(merchantId).orElseThrow();
   }
 
   @Transactional(readOnly = true)

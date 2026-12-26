@@ -181,6 +181,33 @@ class PayoutDatabaseIT extends PayoutTestSupport {
   }
 
   @Test
+  void aPayoutWithoutAMerchantBalanceIsRejected() {
+    rejected(
+        "LL155",
+        "ALTER TABLE ledger.account_balances DISABLE TRIGGER USER",
+        "DELETE FROM ledger.account_balances WHERE account_id = '" + merchantPayable(setup) + "'",
+        "SET CONSTRAINTS ledger.payouts_funded IMMEDIATE",
+        copyOfPayout(UUID.randomUUID(), date.plusDays(1), capture.toString()));
+  }
+
+  @Test
+  void aDestinationIsInvalidatedOnlyByAReturnToThatDestination() {
+    String invalidate =
+        "UPDATE ledger.merchant_payout_settings SET destination_status = 'INVALID',"
+            + " destination_invalidated_by_payout_id = '%s', destination_invalidated_at = now()"
+            + " WHERE merchant_id = '"
+            + setup.merchantId()
+            + "'";
+    rejected("LL150", invalidate.formatted(payoutId));
+    rejected(
+        "LL150",
+        "UPDATE ledger.merchant_payout_settings SET destination_status = 'INVALID'"
+            + " WHERE merchant_id = '"
+            + setup.merchantId()
+            + "'");
+  }
+
+  @Test
   void aFileMustAgreeWithItsPayoutsAndIsImmutable() throws SQLException {
     UUID file = UUID.randomUUID();
     String insertFile =

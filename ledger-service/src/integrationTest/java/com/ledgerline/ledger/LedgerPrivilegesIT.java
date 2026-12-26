@@ -195,7 +195,10 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                     "merchant_payout_settings",
                     List.of(
                         "calendar_code",
+                        "destination_invalidated_at",
+                        "destination_invalidated_by_payout_id",
                         "destination_last4",
+                        "destination_status",
                         "destination_token",
                         "minimum_payout_minor",
                         "payout_lag_business_days",

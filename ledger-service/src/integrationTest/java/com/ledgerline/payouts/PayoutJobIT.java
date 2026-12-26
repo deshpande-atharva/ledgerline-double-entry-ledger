@@ -15,6 +15,9 @@ import com.ledgerline.payouts.domain.PayoutFileFormat;
 import io.ledgerline.simulator.PayoutBank;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -234,21 +240,20 @@ class PayoutJobIT extends PayoutTestSupport {
     launchFile(s.ledgerId(), "USD", date);
     UUID returned = payoutId(payouts(s.ledgerId(), "").get(0));
 
-    Response r =
-        post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}");
+    Response r = post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"OTHER\"}");
     assertThat(r.status()).as(r.text()).isEqualTo(200);
     assertThat(r.json().path("status").asString()).isEqualTo("RETURNED");
-    assertThat(r.json().path("returnReason").asString()).isEqualTo("ACCOUNT_CLOSED");
+    assertThat(r.json().path("returnReason").asString()).isEqualTo("OTHER");
     assertThat(transactions(s.ledgerId(), "PAYOUT_REVERSAL")).isEqualTo(1);
     assertThat(payout(returned).path("items").get(0).path("active").asBoolean()).isFalse();
     assertThat(postedBalance(merchantPayable(s))).isEqualTo(2000);
     assertThat(postedBalance(inTransit(s))).isZero();
     assertThat(
-            post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}")
-                .status())
+            post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"OTHER\"}").status())
         .isEqualTo(200);
     assertThat(
-            post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"OTHER\"}").code())
+            post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}")
+                .code())
         .isEqualTo("INVALID_PAYOUT_TRANSITION");
     assertThat(transactions(s.ledgerId(), "PAYOUT_REVERSAL")).isEqualTo(1);
     assertVerifiesClean(s.ledgerId());
@@ -263,6 +268,83 @@ class PayoutJobIT extends PayoutTestSupport {
     assertThat(repaid.path("amount").path("amount").asString()).isEqualTo("20.00");
     assertThat(repaid.path("items").get(0).path("sourceTransactionId").asString())
         .isEqualTo(captureTransaction(a).toString());
+    assertThat(
+            count(
+                "SELECT count(*) FROM ledger.payout_items WHERE active AND source_transaction_id = ?",
+                captureTransaction(a)))
+        .isEqualTo(1);
+    assertThat(postedBalance(merchantPayable(s))).isZero();
+    assertVerifiesClean(s.ledgerId());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ACCOUNT_CLOSED", "INVALID_DESTINATION", "DESTINATION_FROZEN"})
+  void aReturnToAnInvalidDestinationStopsPayoutsUntilTheTokenChanges(String reason)
+      throws SQLException {
+    Setup s = setUp(PO_A, SIM_A, "USD", 0, "0");
+    dailySettings(s.merchantId(), 2, "1.00", "USD");
+    UUID a = capturedCard(s.merchantId(), "20.00", "USD");
+    settle(PO_A, s.ledgerId(), "USD", List.of(captureTransaction(a)));
+    LocalDate date = lastBusinessDay();
+    launchAssembly(s.ledgerId(), "USD", date);
+    launchFile(s.ledgerId(), "USD", date);
+    UUID returned = payoutId(payouts(s.ledgerId(), "").get(0));
+
+    Response r =
+        post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"" + reason + "\"}");
+    assertThat(r.status()).as(r.text()).isEqualTo(200);
+    assertThat(
+            text(
+                "SELECT destination_status || ':' || destination_invalidated_by_payout_id"
+                    + " FROM ledger.merchant_payout_settings WHERE merchant_id = ?",
+                s.merchantId()))
+        .isEqualTo("INVALID:" + returned);
+    Response settings = get("/v1/merchants/" + s.merchantId() + "/payout-settings", admin);
+    assertThat(settings.json().path("destinationStatus").asString()).isEqualTo("INVALID");
+
+    assertThat(assemble(s.ledgerId(), "USD", date))
+        .containsEntry(s.merchantId(), Outcome.DESTINATION_INVALID);
+    assertThat(payouts(s.ledgerId(), "?status=CREATED")).isEmpty();
+    assertThat(postedBalance(merchantPayable(s))).isEqualTo(2000);
+    assertVerifiesClean(s.ledgerId());
+
+    try (Connection owner = connectAsOwner();
+        Statement statement = owner.createStatement()) {
+      assertThatThrownBy(() ->
+              statement.execute(
+                  "UPDATE ledger.merchant_payout_settings SET destination_status = 'VALID',"
+                      + " destination_invalidated_by_payout_id = NULL,"
+                      + " destination_invalidated_at = NULL WHERE merchant_id = '"
+                      + s.merchantId()
+                      + "'"))
+          .isInstanceOfSatisfying(
+              PSQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("LL150"));
+    }
+
+    dailySettings(s.merchantId(), 2, "1.00", "USD");
+    assertThat(assemble(s.ledgerId(), "USD", date))
+        .containsEntry(s.merchantId(), Outcome.DESTINATION_INVALID);
+
+    Response changed =
+        putSettings(
+            s.merchantId(),
+            """
+            {"schedule":"DAILY","calendarCode":"%s","payoutLagBusinessDays":0,\
+            "minimumPayout":{"amount":"1.00","currency":"USD"},"destinationToken":"%s",\
+            "destinationLast4":"4321","payoutsEnabled":true,"walletHoldBusinessDays":2}\
+            """
+                .formatted(CALENDAR, OTHER_TOKEN));
+    assertThat(changed.status()).as(changed.text()).isEqualTo(200);
+    assertThat(changed.json().path("destinationStatus").asString()).isEqualTo("VALID");
+
+    assertThat(assemble(s.ledgerId(), "USD", date)).containsEntry(s.merchantId(), Outcome.CREATED);
+    assertThat(assemble(s.ledgerId(), "USD", date))
+        .containsEntry(s.merchantId(), Outcome.ALREADY_ASSEMBLED);
+    JsonNode created = payouts(s.ledgerId(), "?status=CREATED");
+    assertThat(created).hasSize(1);
+    JsonNode repaid = payout(payoutId(created.get(0)));
+    assertThat(repaid.path("amount").path("amount").asString()).isEqualTo("20.00");
+    assertThat(repaid.path("destinationLast4").asString()).isEqualTo("4321");
     assertThat(
             count(
                 "SELECT count(*) FROM ledger.payout_items WHERE active AND source_transaction_id = ?",

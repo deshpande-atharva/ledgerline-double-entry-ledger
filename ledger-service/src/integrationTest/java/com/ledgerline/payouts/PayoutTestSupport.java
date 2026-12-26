@@ -32,6 +32,7 @@ import tools.jackson.databind.JsonNode;
 public abstract class PayoutTestSupport extends SettlementTestSupport {
 
   protected static final String TOKEN = "dtok_" + "abcdefghijklmnopqrstuvwx";
+  protected static final String OTHER_TOKEN = "dtok_" + "zyxwvutsrqponmlkjihgfedc";
 
   @Autowired protected PayoutJobService payoutJobs;
   @Autowired protected PayoutAssemblyService assembly;

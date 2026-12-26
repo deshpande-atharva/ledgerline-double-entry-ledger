@@ -406,7 +406,8 @@ class PayoutController {
         money.format(s.minimumPayoutMinor(), s.currency()),
         s.destination().last4(),
         s.payoutsEnabled(),
-        s.walletHoldBusinessDays());
+        s.walletHoldBusinessDays(),
+        s.destinationStatus().name());
   }
 
   private PayoutResponse view(Payout p, List<PayoutItem> items, String nextItemsCursor) {
