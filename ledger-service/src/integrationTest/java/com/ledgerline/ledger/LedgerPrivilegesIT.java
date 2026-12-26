@@ -97,6 +97,14 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("merchant_payable_movements_view", List.of("SELECT")),
                 Map.entry("settled_items_view", List.of("SELECT")),
                 Map.entry("business_calendars_view", List.of("SELECT")),
+                Map.entry("ledger_transactions_view", List.of("SELECT")),
+                Map.entry("entries_view", List.of("SELECT")),
+                Map.entry("holds_view", List.of("SELECT")),
+                Map.entry("accounts_view", List.of("SELECT")),
+                Map.entry("payment_intents_view", List.of("SELECT")),
+                Map.entry("payment_refunds_view", List.of("SELECT")),
+                Map.entry("processors_view", List.of("SELECT")),
+                Map.entry("processor_integrations_view", List.of("SELECT")),
                 Map.entry("calendar_holidays_view", List.of("SELECT"))));
   }
 

@@ -85,25 +85,9 @@ class TableOwnershipTest {
           Map.entry("payout_integrity_incidents", "payouts"));
 
   /**
-   * Accepted exceptions, as file and table. The settlement reader (risk R-47) reads payment tables
-   * until reconciliation replaces it. The verifier queries of payments and settlement predate the
-   * rule and recompute their invariants from the raw ledger and payment tables.
+   * Accepted exceptions, as file and table. There are none: every cross-module read uses a view.
    */
-  private static final Set<String> ACCEPTED =
-      Set.of(
-          "settlement/persistence/SettlementBatchRepository.java ledger_transactions",
-          "settlement/persistence/SettlementBatchRepository.java payment_intents",
-          "settlement/persistence/SettlementBatchRepository.java payment_refunds",
-          "settlement/persistence/SettlementBatchRepository.java processor_integrations",
-          "settlement/persistence/SettlementConsistencyQueries.java accounts",
-          "settlement/persistence/SettlementConsistencyQueries.java entries",
-          "settlement/persistence/SettlementConsistencyQueries.java ledger_transactions",
-          "settlement/persistence/SettlementConsistencyQueries.java payment_intents",
-          "settlement/persistence/SettlementConsistencyQueries.java payment_refunds",
-          "settlement/persistence/SettlementConsistencyQueries.java processors",
-          "payments/persistence/PaymentConsistencyQueries.java entries",
-          "payments/persistence/PaymentConsistencyQueries.java holds",
-          "payments/persistence/PaymentConsistencyQueries.java ledger_transactions");
+  private static final Set<String> ACCEPTED = Set.of();
 
   @Test
   void everyTableHasAnOwningModule() {

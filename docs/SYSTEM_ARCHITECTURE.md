@@ -69,17 +69,25 @@ stay private to their module.
 
 `TableOwnershipTest` enforces the rule for Java code: it declares the owner of every table created
 by a migration (a new table without an owner fails the test) and scans the SQL in each module's
-sources for references to tables of other modules. Accepted exceptions are listed by file and
-table:
+sources for references to tables of other modules. It has no accepted exceptions: the settlement
+job's reader and the payments and settlement verifier queries, which read raw ledger and payment
+tables when the rule was introduced, read them through views since `V30`.
 
-- the settlement job's reader (`SettlementBatchRepository`), which reads payment tables until
-  reconciliation replaces it (risk R-47);
-- the verifier queries of payments (`PaymentConsistencyQueries`) and settlement
-  (`SettlementConsistencyQueries`), written before the rule, which recompute their invariants
-  from the raw ledger and payment tables.
+Published views:
 
-Each accepted exception is checked to still be needed, so a removed read also leaves the list. The
-scan sees SQL written as literal text; a table name assembled from string fragments would escape
+| View | Owner | Read by |
+|---|---|---|
+| `transaction_entries_view`, `account_balances_view` | ledger | payouts |
+| `ledger_transactions_view`, `entries_view`, `holds_view`, `accounts_view` | ledger | payments and settlement verifier queries, settlement reader |
+| `merchants_view`, `merchant_payable_movements_view` | payments | payouts |
+| `payment_intents_view`, `payment_refunds_view`, `processors_view`, `processor_integrations_view` | payments | settlement reader and verifier queries |
+| `settled_items_view`, `business_calendars_view`, `calendar_holidays_view` | settlement | payouts |
+
+The `V30` views project one table each, so the planner inlines them; `EXPLAIN` of the settlement
+reader and the verifier queries showed the same plan nodes as over the tables.
+
+An accepted exception would be checked to still be needed, so a removed read also leaves the list.
+The scan sees SQL written as literal text; a table name assembled from string fragments would escape
 it, and repositories therefore write SQL as literal text blocks. Database triggers and functions in
 migrations are not scanned; triggers added from now on read other modules' data through the same
 views.

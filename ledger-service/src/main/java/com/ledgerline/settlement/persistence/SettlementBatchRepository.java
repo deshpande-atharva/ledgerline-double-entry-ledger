@@ -33,7 +33,7 @@ public class SettlementBatchRepository {
 
   private static final String BATCHES =
       " FROM ledger.settlement_batches b"
-          + " JOIN ledger.processor_integrations i ON i.id = b.integration_id";
+          + " JOIN ledger.processor_integrations_view i ON i.id = b.integration_id";
 
   private static final String ITEM_COLUMNS =
       "id, batch_id, kind, coalesce(payment_id, refund_id) AS source_id, source_transaction_id,"
@@ -68,17 +68,17 @@ public class SettlementBatchRepository {
             "SELECT * FROM ("
                 + " SELECT 'CAPTURE' AS kind, p.id AS source_id, p.capture_transaction_id AS txn,"
                 + "   p.captured_amount_minor AS gross, t.effective_at"
-                + " FROM ledger.payment_intents p"
-                + " JOIN ledger.ledger_transactions t ON t.id = p.capture_transaction_id"
+                + " FROM ledger.payment_intents_view p"
+                + " JOIN ledger.ledger_transactions_view t ON t.id = p.capture_transaction_id"
                 + " WHERE p.processor_id = :processor AND p.method = 'CARD'"
                 + "   AND t.status = 'POSTED' AND t.effective_at < :before"
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.settlement_items s"
                 + "                   WHERE s.source_transaction_id = p.capture_transaction_id)"
                 + " UNION ALL"
                 + " SELECT 'REFUND', r.id, r.refund_transaction_id, -r.amount_minor, t.effective_at"
-                + " FROM ledger.payment_refunds r"
-                + " JOIN ledger.payment_intents p ON p.id = r.payment_id"
-                + " JOIN ledger.ledger_transactions t ON t.id = r.refund_transaction_id"
+                + " FROM ledger.payment_refunds_view r"
+                + " JOIN ledger.payment_intents_view p ON p.id = r.payment_id"
+                + " JOIN ledger.ledger_transactions_view t ON t.id = r.refund_transaction_id"
                 + " WHERE p.processor_id = :processor AND p.method = 'CARD'"
                 + "   AND r.status = 'SUCCEEDED' AND t.status = 'POSTED'"
                 + "   AND t.effective_at < :before"
@@ -107,15 +107,15 @@ public class SettlementBatchRepository {
   public long countSettleable(UUID processorId, Instant before) {
     return jdbc.sql(
             "SELECT"
-                + " (SELECT count(*) FROM ledger.payment_intents p"
-                + "  JOIN ledger.ledger_transactions t ON t.id = p.capture_transaction_id"
+                + " (SELECT count(*) FROM ledger.payment_intents_view p"
+                + "  JOIN ledger.ledger_transactions_view t ON t.id = p.capture_transaction_id"
                 + "  WHERE p.processor_id = :processor AND p.method = 'CARD'"
                 + "    AND t.effective_at < :before"
                 + "    AND NOT EXISTS (SELECT 1 FROM ledger.settlement_items s"
                 + "                    WHERE s.source_transaction_id = p.capture_transaction_id))"
-                + " + (SELECT count(*) FROM ledger.payment_refunds r"
-                + "  JOIN ledger.payment_intents p ON p.id = r.payment_id"
-                + "  JOIN ledger.ledger_transactions t ON t.id = r.refund_transaction_id"
+                + " + (SELECT count(*) FROM ledger.payment_refunds_view r"
+                + "  JOIN ledger.payment_intents_view p ON p.id = r.payment_id"
+                + "  JOIN ledger.ledger_transactions_view t ON t.id = r.refund_transaction_id"
                 + "  WHERE p.processor_id = :processor AND p.method = 'CARD'"
                 + "    AND r.status = 'SUCCEEDED' AND t.effective_at < :before"
                 + "    AND NOT EXISTS (SELECT 1 FROM ledger.settlement_items s"

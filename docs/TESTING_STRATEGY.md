@@ -345,7 +345,8 @@ test instead of the build.
   one event per transition in order on `ledgerline.payouts`, and validates every payout webhook
   against its JSON Schema without the destination token.
 - **Boundaries.** `TableOwnershipTest` assigns every table to a module and rejects SQL in one
-  module that names another module's tables, outside an explicit allowlist.
+  module that names another module's tables; its allowlist is empty, and a test fails on any
+  entry that is no longer needed.
 
 ## Mutation checks
 

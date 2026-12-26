@@ -23,9 +23,12 @@ that does not own it.
   `business_calendars_view` and `calendar_holidays_view` (settlement). The payouts module reads
   other modules only through them, in Java queries and in its triggers.
 - `TableOwnershipTest` assigns every table to one module and fails when a module's Java code
-  names another module's table. Its allowlist holds the settlement reader accepted as R-47 and
-  the verifier queries that predate the rule (`PaymentConsistencyQueries`,
-  `SettlementConsistencyQueries`), and nothing else.
+  names another module's table. Its allowlist first held the settlement reader accepted as R-47
+  and the verifier queries that predate the rule (`PaymentConsistencyQueries`,
+  `SettlementConsistencyQueries`). `V30` publishes the views they need
+  (`ledger_transactions_view`, `entries_view`, `holds_view`, `accounts_view` from the ledger;
+  `payment_intents_view`, `payment_refunds_view`, `processors_view`,
+  `processor_integrations_view` from payments) and the allowlist is empty.
 
 ## Consequences
 
@@ -35,4 +38,5 @@ that does not own it.
 
 ## Revisit when
 
-- R-47 is resolved: the settlement reader then moves to views and leaves the allowlist.
+- A query cannot be expressed efficiently over the published views; publish a purpose view from
+  the owning module rather than adding an allowlist entry.
