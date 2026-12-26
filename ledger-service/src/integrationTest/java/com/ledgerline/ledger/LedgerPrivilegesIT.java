@@ -105,7 +105,23 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("payment_refunds_view", List.of("SELECT")),
                 Map.entry("processors_view", List.of("SELECT")),
                 Map.entry("processor_integrations_view", List.of("SELECT")),
-                Map.entry("calendar_holidays_view", List.of("SELECT"))));
+                Map.entry("calendar_holidays_view", List.of("SELECT")),
+                Map.entry("reconciliation_settings", List.of("INSERT", "SELECT")),
+                Map.entry("inbound_files", List.of("INSERT", "SELECT")),
+                Map.entry("settlement_report_lines", List.of("INSERT", "SELECT")),
+                Map.entry("payout_status_lines", List.of("INSERT", "SELECT")),
+                Map.entry("bank_statement_lines", List.of("INSERT", "SELECT")),
+                Map.entry("reconciliation_breaks", List.of("INSERT", "SELECT")),
+                Map.entry("reconciliation_expectations", List.of("INSERT", "SELECT")),
+                Map.entry("reconciliation_events", List.of("INSERT", "SELECT")),
+                Map.entry("settlement_batches_view", List.of("SELECT")),
+                Map.entry("settlement_items_view", List.of("SELECT")),
+                Map.entry("processor_operation_keys_view", List.of("SELECT")),
+                Map.entry("payouts_view", List.of("SELECT")),
+                Map.entry("payout_files_view", List.of("SELECT")),
+                Map.entry("settlement_deposits_view", List.of("SELECT")),
+                Map.entry("cleared_payouts_view", List.of("SELECT")),
+                Map.entry("reconciliation_settings_view", List.of("SELECT"))));
   }
 
   @Test
@@ -233,6 +249,52 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "status",
                         "submitted_at")),
                 Map.entry("payout_items", List.of("active", "deactivated_at")),
+                Map.entry(
+                    "reconciliation_settings",
+                    List.of(
+                        "require_reconciled_settlement", "updated_at", "updated_by_api_key_id")),
+                Map.entry(
+                    "inbound_files",
+                    List.of(
+                        "business_date",
+                        "closing_balance_minor",
+                        "currency",
+                        "format_version",
+                        "line_count",
+                        "opening_balance_minor",
+                        "parsed_at",
+                        "payout_file_id",
+                        "reconciled_at",
+                        "reference",
+                        "reject_detail",
+                        "reject_reason",
+                        "rejected_at",
+                        "status",
+                        "total_minor")),
+                Map.entry(
+                    "settlement_report_lines",
+                    List.of("classification", "classified_at", "matched_item_id")),
+                Map.entry("payout_status_lines", List.of("classification", "classified_at")),
+                Map.entry(
+                    "bank_statement_lines",
+                    List.of(
+                        "classification",
+                        "classified_at",
+                        "late",
+                        "matched_batch_id",
+                        "matched_payout_id",
+                        "transaction_id")),
+                Map.entry(
+                    "reconciliation_breaks",
+                    List.of(
+                        "adjustment_transaction_id",
+                        "resolution",
+                        "resolution_note",
+                        "resolved_at",
+                        "resolved_by_api_key_id",
+                        "status")),
+                Map.entry(
+                    "reconciliation_expectations", List.of("break_id", "status", "updated_at")),
                 Map.entry(
                     "settlement_terms",
                     List.of(
@@ -365,6 +427,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             "check_payout(uuid)",
             "check_payout_transaction(uuid)",
             "check_payout_file(uuid)",
+            "check_bank_transaction(uuid)",
             "is_business_day(text,date)",
             "next_business_day_on_or_after(text,date)",
             "add_business_days(text,date,integer)",

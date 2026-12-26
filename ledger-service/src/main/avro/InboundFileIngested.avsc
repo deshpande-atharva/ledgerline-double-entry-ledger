@@ -1,0 +1,22 @@
+{
+  "type": "record",
+  "name": "InboundFileIngested",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "An inbound file reached a final state: RECONCILED after every staged line was classified, or REJECTED by whole-file validation with nothing staged.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "file_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "kind", "type": "string", "doc": "SETTLEMENT_REPORT, PAYOUT_STATUS or BANK_STATEMENT."},
+    {"name": "source", "type": "string", "doc": "The processor integration code or bank code."},
+    {"name": "sha256", "type": "string"},
+    {"name": "status", "type": "string", "doc": "RECONCILED or REJECTED."},
+    {"name": "currency", "type": ["null", "string"], "default": null},
+    {"name": "business_date", "type": ["null", {"type": "int", "logicalType": "date"}], "default": null},
+    {"name": "line_count", "type": ["null", "int"], "default": null},
+    {"name": "matched_line_count", "type": ["null", "int"], "default": null},
+    {"name": "breaks_opened", "type": ["null", "int"], "default": null},
+    {"name": "reject_reason", "type": ["null", "string"], "default": null},
+    {"name": "occurred_at", "type": {"type": "long", "logicalType": "timestamp-micros"}}
+  ]
+}

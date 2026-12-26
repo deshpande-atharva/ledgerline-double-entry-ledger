@@ -32,6 +32,14 @@ public final class ReversalRules {
               + " belongs to a payout; payouts are corrected by canceling or returning them,"
               + " not reversed");
     }
+    if (target.kind().bankReconciliation()) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,
+          "transaction "
+              + target.id()
+              + " recognizes a matched bank statement line; bank cash is corrected through the"
+              + " reconciliation break register, not reversed");
+    }
     if (target.kind() == TransactionKind.SETTLEMENT) {
       throw new LedgerException(
           LedgerErrorCode.TRANSACTION_NOT_REVERSIBLE,

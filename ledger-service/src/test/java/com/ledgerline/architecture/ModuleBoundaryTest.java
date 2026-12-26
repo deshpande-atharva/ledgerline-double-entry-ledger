@@ -278,7 +278,7 @@ class ModuleBoundaryTest {
   }
 
   @Test
-  void onlyLedgerPaymentSettlementAndPayoutServicesWriteTheOutbox() {
+  void onlyLedgerPaymentSettlementPayoutAndReconciliationServicesWriteTheOutbox() {
     classes()
         .that()
         .haveFullyQualifiedName("com.ledgerline.outbox.OutboxWriter")
@@ -289,7 +289,8 @@ class ModuleBoundaryTest {
             "com.ledgerline.ledger.application..",
             "com.ledgerline.payments.application..",
             "com.ledgerline.settlement.application..",
-            "com.ledgerline.payouts.application..")
+            "com.ledgerline.payouts.application..",
+            "com.ledgerline.reconciliation.application..")
         .check(CLASSES);
   }
 
@@ -509,11 +510,13 @@ class ModuleBoundaryTest {
   }
 
   @Test
-  void onlyTheSettlementAndPayoutApplicationLayersUseSpringBatch() {
+  void onlyTheSettlementPayoutAndReconciliationApplicationLayersUseSpringBatch() {
     noClasses()
         .that()
         .resideOutsideOfPackages(
-            "com.ledgerline.settlement.application..", "com.ledgerline.payouts.application..")
+            "com.ledgerline.settlement.application..",
+            "com.ledgerline.payouts.application..",
+            "com.ledgerline.reconciliation.application..")
         .should()
         .dependOnClassesThat()
         .resideInAPackage("org.springframework.batch..")
@@ -606,5 +609,81 @@ class ModuleBoundaryTest {
   @Test
   void ledgerLayersAreFreeOfCycles() {
     slices().matching("com.ledgerline.ledger.(*)..").should().beFreeOfCycles().check(CLASSES);
+  }
+
+  @Test
+  void reconciliationUsesOtherModulesOnlyThroughTheirApplicationLayerAndDomain() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.reconciliation..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.payments.persistence..",
+            "com.ledgerline.payments.adapter..",
+            "com.ledgerline.settlement.persistence..",
+            "com.ledgerline.payouts.persistence..",
+            "com.ledgerline.webhooks..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.consumer..",
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyTheApiAndTheVerifierDependOnReconciliation() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.reconciliation..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.reconciliation..",
+            "com.ledgerline.api..",
+            "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void reconciliationDomainIsFreeOfSpringJdbcAndBatch() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.reconciliation.domain..")
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.reconciliation.domain..",
+            "java.lang..",
+            "java.util..",
+            "java.time..",
+            "java.math..",
+            "java.nio.charset..",
+            "java.security..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void reconciliationPersistenceIsUsedOnlyByTheReconciliationApplicationLayer() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.reconciliation.persistence..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.reconciliation.persistence..",
+            "com.ledgerline.reconciliation.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void reconciliationLayersAreFreeOfCycles() {
+    slices()
+        .matching("com.ledgerline.reconciliation.(*)..")
+        .should()
+        .beFreeOfCycles()
+        .check(CLASSES);
   }
 }

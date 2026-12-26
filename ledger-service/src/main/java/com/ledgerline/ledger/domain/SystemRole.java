@@ -15,5 +15,9 @@ public enum SystemRole {
    * The credit-normal liability that merchant payouts wait in from creation until the bank
    * statement confirms the cash left; never negative.
    */
-  PAYOUTS_IN_TRANSIT
+  PAYOUTS_IN_TRANSIT,
+  /** The debit-normal asset holding cash at the settlement bank, moved only by matched lines. */
+  BANK_CASH,
+  /** The debit-normal expense account that matched bank fee lines are posted to. */
+  BANK_FEE_EXPENSE
 }

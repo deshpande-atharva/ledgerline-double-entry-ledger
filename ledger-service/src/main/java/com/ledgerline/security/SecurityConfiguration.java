@@ -127,6 +127,14 @@ class SecurityConfiguration {
                     "/v1/payouts/*/returned",
                     "/v1/payouts/*/cancel")
                 .hasAuthority(ADMIN)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/ledgers/*/inbound-files",
+                    "/v1/ledgers/*/inbound-files/*/reconcile",
+                    "/v1/ledgers/*/reconciliation-breaks/*/resolve")
+                .hasAuthority(ADMIN)
+                .requestMatchers(HttpMethod.PUT, "/v1/ledgers/*/reconciliation-settings")
+                .hasAuthority(ADMIN)
                 .requestMatchers("/v1/admin/**")
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.GET, "/v1/**")

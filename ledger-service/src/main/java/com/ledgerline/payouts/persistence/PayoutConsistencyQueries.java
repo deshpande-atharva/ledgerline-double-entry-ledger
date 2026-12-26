@@ -204,8 +204,8 @@ public class PayoutConsistencyQueries {
 
   /**
    * Payouts-in-transit accounts whose balance differs from the sum of the CREATED, SUBMITTED and
-   * PAID payouts in their ledger and currency. PAID payouts stay in transit until the bank
-   * statement that shows the cash is reconciled.
+   * PAID payouts in their ledger and currency that no matched bank statement line has cleared yet.
+   * PAID payouts stay in transit until the bank statement that shows the cash is reconciled.
    */
   public List<ConsistencyIssue> inTransitEquation(LedgerId ledgerId, int limit) {
     return jdbc
@@ -215,6 +215,8 @@ public class PayoutConsistencyQueries {
                 + "           WHERE p.ledger_id = t.ledger_id AND p.currency = t.currency"
                 + "             AND p.status IN "
                 + LIVE
+                + "             AND NOT EXISTS (SELECT 1 FROM ledger.cleared_payouts_view c"
+                + "                             WHERE c.payout_id = p.id)"
                 + "), 0) AS payouts"
                 + " FROM ledger.account_balances_view t"
                 + " WHERE t.ledger_id = :ledger AND t.system_role = 'PAYOUTS_IN_TRANSIT'"

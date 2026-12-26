@@ -5,3 +5,8 @@ ledgerline:
   holds:
     expiry:
       enabled: false
+  reconciliation:
+    bank-fee-rules:
+      - source: SIMBANK
+        description-prefix: SERVICE
+        max-amount-minor: 5000

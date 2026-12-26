@@ -1,0 +1,68 @@
+package com.ledgerline.reconciliation.application;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/**
+ * File ingestion and reconciliation.
+ *
+ * @param maxFileBytes the largest inbound file accepted, at most 10 MiB (the database's bound)
+ * @param missingGraceDays how many calendar days an expected settlement item, batch deposit or
+ *     payout debit missing from a reconciled file stays pending before it becomes a break; it is
+ *     checked when a later file of the same kind is reconciled, so a counterpart that arrives on
+ *     the next file clears it first
+ * @param depositOverdueThreshold how long a closed settlement batch may wait for its matched bank
+ *     deposit before it becomes a HIGH review item
+ * @param payoutDebitOverdueThreshold how long a PAID payout may wait for its matched bank debit
+ *     before it becomes a HIGH review item
+ * @param breakAgeThreshold how long a break may stay open before it becomes a HIGH review item
+ * @param bankFeeRules the bank fee lines that are expected and posted to bank fee expense
+ * @param poller the inbound directory poller
+ */
+@ConfigurationProperties("ledgerline.reconciliation")
+public record ReconciliationProperties(
+    @DefaultValue("10485760") int maxFileBytes,
+    @DefaultValue("1") int missingGraceDays,
+    @DefaultValue("3d") Duration depositOverdueThreshold,
+    @DefaultValue("3d") Duration payoutDebitOverdueThreshold,
+    @DefaultValue("7d") Duration breakAgeThreshold,
+    @DefaultValue List<FeeRule> bankFeeRules,
+    @DefaultValue Poller poller) {
+
+  public ReconciliationProperties {
+    if (maxFileBytes < 1 || maxFileBytes > 10_485_760) {
+      throw new IllegalArgumentException("max-file-bytes must be between 1 and 10485760");
+    }
+    if (missingGraceDays < 0 || missingGraceDays > 30) {
+      throw new IllegalArgumentException("missing-grace-days must be between 0 and 30");
+    }
+    bankFeeRules = List.copyOf(bankFeeRules);
+  }
+
+  /**
+   * A bank fee line Ledgerline expects: a debit from {@code source} whose description starts with
+   * {@code descriptionPrefix} and whose amount is at most {@code maxAmountMinor}.
+   */
+  public record FeeRule(String source, String descriptionPrefix, long maxAmountMinor) {
+
+    public boolean matches(String fileSource, String description, long amountMinor) {
+      return source.equals(fileSource)
+          && description.startsWith(descriptionPrefix)
+          && amountMinor < 0
+          && -amountMinor <= maxAmountMinor;
+    }
+  }
+
+  /**
+   * Polls {@code directory/inbox/<ledgerId>/<KIND>/<source>/} for files, registers each through the
+   * same service as the upload API, and moves it to {@code processed/} or {@code rejected/} under
+   * the same relative path.
+   */
+  public record Poller(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("inbound-files") Path directory,
+      @DefaultValue("PT1M") Duration interval) {}
+}

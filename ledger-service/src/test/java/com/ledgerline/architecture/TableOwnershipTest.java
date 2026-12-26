@@ -82,7 +82,15 @@ class TableOwnershipTest {
           Map.entry("payout_items", "payouts"),
           Map.entry("payout_files", "payouts"),
           Map.entry("payout_events", "payouts"),
-          Map.entry("payout_integrity_incidents", "payouts"));
+          Map.entry("payout_integrity_incidents", "payouts"),
+          Map.entry("reconciliation_settings", "reconciliation"),
+          Map.entry("inbound_files", "reconciliation"),
+          Map.entry("settlement_report_lines", "reconciliation"),
+          Map.entry("payout_status_lines", "reconciliation"),
+          Map.entry("bank_statement_lines", "reconciliation"),
+          Map.entry("reconciliation_breaks", "reconciliation"),
+          Map.entry("reconciliation_expectations", "reconciliation"),
+          Map.entry("reconciliation_events", "reconciliation"));
 
   /**
    * Accepted exceptions, as file and table. There are none: every cross-module read uses a view.

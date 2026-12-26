@@ -16,6 +16,7 @@ public final class ChartOfAccountsTemplate {
   public static final String WRITE_OFF_EXPENSE = "WRITE_OFF_EXPENSE";
   public static final String PROCESSOR_FEE_EXPENSE = "PROCESSOR_FEE_EXPENSE";
   public static final String PAYOUTS_IN_TRANSIT = "PAYOUTS_IN_TRANSIT";
+  public static final String BANK_FEE_EXPENSE = "BANK_FEE_EXPENSE";
   public static final String FX_POSITION_PREFIX = "FX_POSITION_";
 
   private ChartOfAccountsTemplate() {}
@@ -32,7 +33,8 @@ public final class ChartOfAccountsTemplate {
             AccountType.ASSET,
             NormalBalance.DEBIT,
             currency,
-            true),
+            true,
+            SystemRole.BANK_CASH),
         new AccountSpec(
             PROCESSOR_RECEIVABLE,
             "Receivable from card processor",
@@ -107,6 +109,14 @@ public final class ChartOfAccountsTemplate {
             NormalBalance.CREDIT,
             currency,
             false,
-            SystemRole.PAYOUTS_IN_TRANSIT));
+            SystemRole.PAYOUTS_IN_TRANSIT),
+        new AccountSpec(
+            BANK_FEE_EXPENSE,
+            "Bank fee expense",
+            AccountType.EXPENSE,
+            NormalBalance.DEBIT,
+            currency,
+            true,
+            SystemRole.BANK_FEE_EXPENSE));
   }
 }

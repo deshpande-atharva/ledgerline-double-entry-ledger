@@ -214,6 +214,12 @@ class PayoutVerificationIT extends PayoutTestSupport {
     VerificationRun run = verify();
     assertThat(run.violations()).isEmpty();
     assertThat(run.warnings())
+        .filteredOn(w -> w.check().equals(ReviewSeverity.DEPOSIT_NOT_RECONCILED))
+        .singleElement()
+        .satisfies(w ->
+            assertThat(w.detail()).containsEntry("reason", "NO_MATCHED_DEPOSIT_PAST_THRESHOLD"));
+    assertThat(run.warnings())
+        .filteredOn(w -> !w.check().equals(ReviewSeverity.DEPOSIT_NOT_RECONCILED))
         .singleElement()
         .satisfies(w -> {
           assertThat(w.check()).isEqualTo(ReviewSeverity.PAYOUT_ITEMS_OVERDUE);
@@ -226,6 +232,8 @@ class PayoutVerificationIT extends PayoutTestSupport {
         });
 
     dailySettings(setup.merchantId(), 2, "8.00", "USD");
-    assertThat(verify().warnings()).isEmpty();
+    assertThat(verify().warnings())
+        .extracting(w -> w.check())
+        .containsExactly(ReviewSeverity.DEPOSIT_NOT_RECONCILED);
   }
 }

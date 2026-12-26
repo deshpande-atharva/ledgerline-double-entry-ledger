@@ -1,0 +1,18 @@
+{
+  "type": "record",
+  "name": "ReconciliationBreakResolved",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "A reconciliation break was resolved, automatically (AUTO_TIMING, MATCHED_LATER) or by an operator.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "break_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "currency", "type": "string"},
+    {"name": "file_kind", "type": "string"},
+    {"name": "kind", "type": "string"},
+    {"name": "resolution", "type": "string"},
+    {"name": "adjustment_transaction_id", "type": ["null", "string"], "default": null, "doc": "The ADJUSTMENT a WRITTEN_OFF break is linked to."},
+    {"name": "resolved_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "resolved_by", "type": "string"}
+  ]
+}

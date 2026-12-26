@@ -2,6 +2,7 @@ package com.ledgerline.outbox;
 
 import com.ledgerline.events.v1.AccountingPeriodClosed;
 import com.ledgerline.events.v1.FxConversionExecuted;
+import com.ledgerline.events.v1.InboundFileIngested;
 import com.ledgerline.events.v1.PaymentStatusChanged;
 import com.ledgerline.events.v1.PayoutCanceled;
 import com.ledgerline.events.v1.PayoutCreated;
@@ -9,6 +10,8 @@ import com.ledgerline.events.v1.PayoutPaid;
 import com.ledgerline.events.v1.PayoutReturned;
 import com.ledgerline.events.v1.PayoutSubmitted;
 import com.ledgerline.events.v1.PeriodClosingBalance;
+import com.ledgerline.events.v1.ReconciliationBreakOpened;
+import com.ledgerline.events.v1.ReconciliationBreakResolved;
 import com.ledgerline.events.v1.RefundStatusChanged;
 import com.ledgerline.events.v1.RefundsSummary;
 import com.ledgerline.events.v1.SettlementBatchClosed;
@@ -34,7 +37,10 @@ final class SampleEvents {
         payoutSubmitted(),
         payoutPaid(),
         payoutReturned(),
-        payoutCanceled());
+        payoutCanceled(),
+        inboundFileIngested(),
+        breakOpened(),
+        breakResolved());
   }
 
   private static final String PAYOUT = "cccccccc-cccc-cccc-cccc-cccccccccccc";
@@ -258,6 +264,60 @@ final class SampleEvents {
         .setSettlementTransactionId("11111111-1111-1111-1111-111111111111")
         .setClosedAt(Instant.parse("2027-01-04T01:00:00.000001Z"))
         .setClosedBy("33333333-3333-3333-3333-333333333333")
+        .build();
+  }
+
+  private static final String BREAK = "56565656-5656-5656-5656-565656565656";
+
+  static InboundFileIngested inboundFileIngested() {
+    return InboundFileIngested.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("InboundFileIngested"))
+        .setFileId(FILE)
+        .setLedgerId(LEDGER)
+        .setKind("BANK_STATEMENT")
+        .setSource("SIMBANK")
+        .setSha256("0".repeat(64))
+        .setStatus("RECONCILED")
+        .setCurrency("KWD")
+        .setBusinessDate(LocalDate.of(2026, 12, 31))
+        .setLineCount(Integer.MAX_VALUE)
+        .setMatchedLineCount(0)
+        .setBreaksOpened(1)
+        .setRejectReason(null)
+        .setOccurredAt(Instant.parse("2027-01-04T01:00:00.000001Z"))
+        .build();
+  }
+
+  static ReconciliationBreakOpened breakOpened() {
+    return ReconciliationBreakOpened.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("ReconciliationBreakOpened"))
+        .setBreakId(BREAK)
+        .setLedgerId(LEDGER)
+        .setCurrency("USD")
+        .setFileKind("BANK_STATEMENT")
+        .setKind("DEPOSIT_AMOUNT_MISMATCH")
+        .setFileId(FILE)
+        .setLineId("57575757-5757-5757-5757-575757575757")
+        .setSubjectType("SETTLEMENT_BATCH")
+        .setSubjectId("12121212-1212-1212-1212-121212121212")
+        .setExpectedMinor(Long.MAX_VALUE)
+        .setActualMinor(Long.MIN_VALUE + 1)
+        .setOpenedAt(Instant.parse("2027-01-04T01:00:00.000001Z"))
+        .build();
+  }
+
+  static ReconciliationBreakResolved breakResolved() {
+    return ReconciliationBreakResolved.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("ReconciliationBreakResolved"))
+        .setBreakId(BREAK)
+        .setLedgerId(LEDGER)
+        .setCurrency("USD")
+        .setFileKind("BANK_STATEMENT")
+        .setKind("UNEXPECTED_STATEMENT_LINE")
+        .setResolution("WRITTEN_OFF")
+        .setAdjustmentTransactionId(PAYOUT_TXN)
+        .setResolvedAt(Instant.parse("2027-01-05T01:00:00.000001Z"))
+        .setResolvedBy("33333333-3333-3333-3333-333333333333")
         .build();
   }
 }

@@ -7,7 +7,9 @@ public enum AggregateType {
   FX_CONVERSION(EventTopics.FX, "fx_conversions"),
   ACCOUNTING_PERIOD(EventTopics.PERIODS, "accounting_periods"),
   SETTLEMENT_BATCH(EventTopics.SETTLEMENT, "settlement_batches"),
-  PAYOUT(EventTopics.PAYOUTS, "payout_events");
+  PAYOUT(EventTopics.PAYOUTS, "payout_events"),
+  INBOUND_FILE(EventTopics.RECONCILIATION, "reconciliation_events"),
+  RECONCILIATION_BREAK(EventTopics.RECONCILIATION, "reconciliation_events");
 
   private final String topic;
   private final String sourceTable;

@@ -6,6 +6,7 @@ import com.ledgerline.ledger.domain.LedgerException;
 import com.ledgerline.payments.domain.PaymentErrorCode;
 import com.ledgerline.payments.domain.PaymentException;
 import com.ledgerline.payouts.domain.PayoutException;
+import com.ledgerline.reconciliation.domain.ReconciliationException;
 import com.ledgerline.settlement.domain.SettlementException;
 import com.ledgerline.webhooks.domain.WebhookException;
 import java.util.EnumSet;
@@ -129,6 +130,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   ResponseEntity<Object> payoutRule(PayoutException e, WebRequest request) {
     return problem(
         PayoutController.statusOf(e.code()),
+        e.code().name(),
+        e.getMessage(),
+        request,
+        new HttpHeaders());
+  }
+
+  @ExceptionHandler(ReconciliationException.class)
+  ResponseEntity<Object> reconciliationRule(ReconciliationException e, WebRequest request) {
+    return problem(
+        ReconciliationController.statusOf(e.code()),
         e.code().name(),
         e.getMessage(),
         request,

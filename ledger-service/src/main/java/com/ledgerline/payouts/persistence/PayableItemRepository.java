@@ -15,7 +15,8 @@ import org.springframework.stereotype.Repository;
 /**
  * What the payouts module reads of other modules, all through their published read-only views:
  * merchants (payments), the payment transactions that moved a merchant's payable (payments), the
- * card items in closed settlement batches (settlement), and payable balances (ledger).
+ * card items in closed settlement batches (settlement), payable balances (ledger), and the matched
+ * settlement deposits and per-ledger settings (reconciliation).
  */
 @Repository
 public class PayableItemRepository {
@@ -54,14 +55,21 @@ public class PayableItemRepository {
 
   /**
    * The merchant's payable source transactions that are in no active payout, in (effective,
-   * transaction) order, each with whether its card settlement batch is closed.
+   * transaction) order, each with whether its card settlement batch is closed. When the ledger
+   * requires reconciled settlement, a card item counts as settled only once its batch's bank
+   * deposit is matched.
    */
   public List<Unassigned> unassigned(UUID merchantId) {
     return jdbc.sql(
             "SELECT v.transaction_id, v.movement, v.method, v.merchant_amount_minor,"
                 + " v.effective_at,"
                 + " (SELECT s.closed_at FROM ledger.settled_items_view s"
-                + "  WHERE s.source_transaction_id = v.transaction_id) AS settled_at"
+                + "  WHERE s.source_transaction_id = v.transaction_id"
+                + "  AND (NOT EXISTS (SELECT 1 FROM ledger.reconciliation_settings_view r"
+                + "                   WHERE r.ledger_id = v.ledger_id"
+                + "                   AND r.require_reconciled_settlement)"
+                + "       OR EXISTS (SELECT 1 FROM ledger.settlement_deposits_view d"
+                + "                  WHERE d.batch_id = s.batch_id))) AS settled_at"
                 + " FROM ledger.merchant_payable_movements_view v"
                 + " WHERE v.merchant_id = :m AND v.merchant_amount_minor <> 0"
                 + " AND NOT EXISTS (SELECT 1 FROM ledger.payout_items i"

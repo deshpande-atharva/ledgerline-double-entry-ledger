@@ -28,7 +28,8 @@ class ChartOfAccountsTemplateTest {
             tuple("SUSPENSE", AccountType.LIABILITY, NormalBalance.CREDIT),
             tuple("WRITE_OFF_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT),
             tuple("PROCESSOR_FEE_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT),
-            tuple("PAYOUTS_IN_TRANSIT", AccountType.LIABILITY, NormalBalance.CREDIT));
+            tuple("PAYOUTS_IN_TRANSIT", AccountType.LIABILITY, NormalBalance.CREDIT),
+            tuple("BANK_FEE_EXPENSE", AccountType.EXPENSE, NormalBalance.DEBIT));
   }
 
   @Test
@@ -44,7 +45,9 @@ class ChartOfAccountsTemplateTest {
             org.assertj.core.groups.Tuple.tuple(
                 "PROCESSOR_FEE_EXPENSE", SystemRole.PROCESSOR_FEE_EXPENSE),
             org.assertj.core.groups.Tuple.tuple(
-                "PAYOUTS_IN_TRANSIT", SystemRole.PAYOUTS_IN_TRANSIT));
+                "PAYOUTS_IN_TRANSIT", SystemRole.PAYOUTS_IN_TRANSIT),
+            org.assertj.core.groups.Tuple.tuple("BANK_CASH", SystemRole.BANK_CASH),
+            org.assertj.core.groups.Tuple.tuple("BANK_FEE_EXPENSE", SystemRole.BANK_FEE_EXPENSE));
   }
 
   @Test

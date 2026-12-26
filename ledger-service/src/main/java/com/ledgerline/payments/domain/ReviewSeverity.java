@@ -16,12 +16,16 @@ package com.ledgerline.payments.domain;
  *       threshold, or a captured or refunded card item is unassigned to a settlement batch past its
  *       settlement date by more than the overdue threshold, or a payout is SUBMITTED past its
  *       threshold without an outcome, or an enabled merchant's payable items wait past the payout
- *       date that should have paid them by more than the threshold; a processor may hold funds or
- *       know of an operation the ledger does not, recovery has not run for far longer than it
- *       should, or settlement or payouts are not running.
+ *       date that should have paid them by more than the threshold, or a closed settlement batch
+ *       has no matched bank deposit or a PAID payout no matched bank debit past its threshold, or a
+ *       reconciliation break is open past its threshold, or a bank statement's closing balance
+ *       differs from the ledger's bank cash; a processor may hold funds or know of an operation the
+ *       ledger does not, recovery has not run for far longer than it should, settlement or payouts
+ *       are not running, or cash is unexplained.
  *   <li>{@code MEDIUM}: a callback is still unprocessed past its threshold, or a payment is still
  *       in flight past the recovery threshold but not yet past the escalation threshold; automatic
- *       handling is late.
+ *       handling is late. Also bank cash moved by transactions other than bank reconciliation and
+ *       adjustments, which the bank statement cannot confirm.
  * </ul>
  */
 public enum ReviewSeverity {
@@ -37,6 +41,11 @@ public enum ReviewSeverity {
   public static final String PAYOUT_SUBMITTED_OVERDUE = "payout_submitted_overdue";
   public static final String PAYOUT_ITEMS_OVERDUE = "payout_items_overdue";
   public static final String PAYOUT_INTEGRITY_INCIDENT = "payout_integrity_incident";
+  public static final String DEPOSIT_NOT_RECONCILED = "deposit_not_reconciled";
+  public static final String PAYOUT_DEBIT_NOT_RECONCILED = "payout_debit_not_reconciled";
+  public static final String RECONCILIATION_BREAK_OVERDUE = "reconciliation_break_overdue";
+  public static final String CASH_BALANCE_DIFFERENCE = "cash_balance_difference";
+  public static final String BANK_CASH_OTHER_MOVEMENTS = "bank_cash_other_movements";
 
   /** Reason of an in-flight payment past the recovery threshold. */
   public static final String OVERDUE = "OVERDUE";
@@ -56,6 +65,11 @@ public enum ReviewSeverity {
       case FENCE_NOT_CONFIRMED -> HIGH;
       case WEBHOOK_DELIVERY_UNRECORDED, PAYOUT_INTEGRITY_INCIDENT -> CRITICAL;
       case SETTLEMENT_ITEMS_OVERDUE, PAYOUT_SUBMITTED_OVERDUE, PAYOUT_ITEMS_OVERDUE -> HIGH;
+      case DEPOSIT_NOT_RECONCILED,
+          PAYOUT_DEBIT_NOT_RECONCILED,
+          RECONCILIATION_BREAK_OVERDUE,
+          CASH_BALANCE_DIFFERENCE ->
+          HIGH;
       case PAYMENT_IN_FLIGHT_OVERDUE -> ESCALATED.equals(reason) ? HIGH : MEDIUM;
       default -> MEDIUM;
     };

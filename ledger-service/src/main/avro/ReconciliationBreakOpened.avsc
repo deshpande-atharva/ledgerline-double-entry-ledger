@@ -1,0 +1,21 @@
+{
+  "type": "record",
+  "name": "ReconciliationBreakOpened",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "A reconciliation break was opened: a staged line or an expected item that did not reconcile.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "break_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "currency", "type": "string"},
+    {"name": "file_kind", "type": "string"},
+    {"name": "kind", "type": "string"},
+    {"name": "file_id", "type": ["null", "string"], "default": null},
+    {"name": "line_id", "type": ["null", "string"], "default": null},
+    {"name": "subject_type", "type": "string"},
+    {"name": "subject_id", "type": ["null", "string"], "default": null},
+    {"name": "expected_minor", "type": ["null", "long"], "default": null},
+    {"name": "actual_minor", "type": ["null", "long"], "default": null},
+    {"name": "opened_at", "type": {"type": "long", "logicalType": "timestamp-micros"}}
+  ]
+}

@@ -1,0 +1,22 @@
+package com.ledgerline.reconciliation.domain;
+
+/** Why whole-file validation rejected an inbound file. Nothing of a rejected file is staged. */
+public enum RejectReason {
+  EMPTY_FILE,
+  NOT_TEXT,
+  LINE_TOO_LONG,
+  TOO_MANY_LINES,
+  MALFORMED_HEADER,
+  UNSUPPORTED_FORMAT_VERSION,
+  UNKNOWN_CURRENCY,
+  MALFORMED_COLUMNS,
+  LINE_PARSE_ERROR,
+  MALFORMED_TRAILER,
+  TRAILER_COUNT_MISMATCH,
+  TRAILER_TOTAL_MISMATCH,
+  CHECKSUM_MISMATCH,
+  STATEMENT_UNBALANCED,
+  UNKNOWN_SOURCE,
+  UNKNOWN_PAYOUT_FILE,
+  PAYOUT_FILE_MISMATCH
+}

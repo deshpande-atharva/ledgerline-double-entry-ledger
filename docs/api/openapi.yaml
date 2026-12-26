@@ -1771,6 +1771,335 @@ paths:
       summary: Authorize a hold
       tags:
       - Holds
+  /v1/ledgers/{ledgerId}/inbound-files:
+    get:
+      description: Requires scope ledger:read. Oldest first; keyset pagination.
+      operationId: listInboundFiles
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: kind
+        required: false
+        schema:
+          type: string
+          enum:
+          - SETTLEMENT_REPORT
+          - PAYOUT_STATUS
+          - BANK_STATEMENT
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - RECEIVED
+          - PARSED
+          - RECONCILED
+          - REJECTED
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 100
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboundFilePage"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's inbound files
+      tags:
+      - Reconciliation
+    post:
+      description: "Requires scope ledger:admin. Registers a settlement report, payout\
+        \ status file or bank statement and runs its job synchronously: whole-file\
+        \ validation, staging of every line, then reconciliation. The same bytes are\
+        \ registered once: uploading them again returns the existing file with 200\
+        \ (201 when new). A file failing validation is REJECTED with a reason and\
+        \ stages nothing. A settlement report whose batch is not closed stays PARSED\
+        \ with a failed job; retry it later. The file is untrusted input: printable\
+        \ US-ASCII, LF line endings, no quotes, bounded size, line length and line\
+        \ count. See RECONCILIATION.md."
+      operationId: uploadInboundFile
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: kind
+        required: true
+        schema:
+          type: string
+          enum:
+          - SETTLEMENT_REPORT
+          - PAYOUT_STATUS
+          - BANK_STATEMENT
+      - description: Processor integration code or bank code
+        in: query
+        name: source
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboundFile"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Upload an inbound file
+      tags:
+      - Reconciliation
+  /v1/ledgers/{ledgerId}/inbound-files/{fileId}:
+    get:
+      description: Requires scope ledger:read. Includes the file's last job run.
+      operationId: getInboundFile
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: fileId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboundFile"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get an inbound file
+      tags:
+      - Reconciliation
+  /v1/ledgers/{ledgerId}/inbound-files/{fileId}/reconcile:
+    post:
+      description: Requires scope ledger:admin. Resumes the job of a RECEIVED or PARSED
+        file at the step that failed; does nothing for a RECONCILED or REJECTED file.
+      operationId: reconcileInboundFile
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: fileId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboundFile"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Run an unfinished file's job again
+      tags:
+      - Reconciliation
   /v1/ledgers/{ledgerId}/merchants:
     post:
       description: "Requires scope ledger:admin. Opens the merchant's payable account\
@@ -2228,6 +2557,493 @@ paths:
       summary: Register a processor
       tags:
       - Merchants and processors
+  /v1/ledgers/{ledgerId}/reconciliation-breaks:
+    get:
+      description: Requires scope ledger:read. Oldest first; keyset pagination.
+      operationId: listReconciliationBreaks
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: open
+        required: false
+        schema:
+          type: boolean
+      - in: query
+        name: fileKind
+        required: false
+        schema:
+          type: string
+          enum:
+          - SETTLEMENT_REPORT
+          - PAYOUT_STATUS
+          - BANK_STATEMENT
+      - in: query
+        name: kind
+        required: false
+        schema:
+          type: string
+          enum:
+          - MISSING_IN_REPORT
+          - UNEXPECTED_IN_REPORT
+          - DUPLICATE_IN_REPORT
+          - AMOUNT_MISMATCH
+          - FEE_MISMATCH
+          - CURRENCY_MISMATCH
+          - TIMING
+          - MISSING_IN_STATUS
+          - UNEXPECTED_IN_STATUS
+          - DUPLICATE_IN_STATUS
+          - OUTCOME_CONFLICT
+          - MISSING_DEPOSIT
+          - DEPOSIT_AMOUNT_MISMATCH
+          - DEPOSIT_SPLIT
+          - MISSING_PAYOUT_DEBIT
+          - PAYOUT_AMOUNT_MISMATCH
+          - PAYOUT_NOT_PAID
+          - UNEXPECTED_CREDIT
+          - UNEXPECTED_DEBIT
+          - UNEXPLAINED_FEE
+          - DUPLICATE_LINE
+          - CASH_BALANCE_DIFFERENCE
+      - in: query
+        name: currency
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: fileId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 100
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationBreakPage"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's reconciliation breaks
+      tags:
+      - Reconciliation
+  /v1/ledgers/{ledgerId}/reconciliation-breaks/{breakId}:
+    get:
+      description: Requires scope ledger:read.
+      operationId: getReconciliationBreak
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: breakId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationBreak"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a reconciliation break
+      tags:
+      - Reconciliation
+  /v1/ledgers/{ledgerId}/reconciliation-breaks/{breakId}/resolve:
+    post:
+      description: "Requires scope ledger:admin. WRITTEN_OFF applies to bank statement\
+        \ breaks and names the posted ADJUSTMENT of bank cash, made through the transactions\
+        \ API, that corrects the ledger; EXTERNAL_FIX and FALSE_POSITIVE move no money.\
+        \ A resolved break is final: resolving it again the same way returns it unchanged,\
+        \ any other way is 409 BREAK_ALREADY_RESOLVED."
+      operationId: resolveReconciliationBreak
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: breakId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveBreakRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationBreak"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Resolve a reconciliation break
+      tags:
+      - Reconciliation
+  /v1/ledgers/{ledgerId}/reconciliation-settings:
+    get:
+      description: Requires scope ledger:read.
+      operationId: getReconciliationSettings
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationSettingsView"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a ledger's reconciliation settings
+      tags:
+      - Reconciliation
+    put:
+      description: "Requires scope ledger:admin. With requireReconciledSettlement,\
+        \ card items become payable to merchants only once the bank deposit of their\
+        \ settlement batch is matched; the database enforces it when payout items\
+        \ are recorded."
+      operationId: putReconciliationSettings
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReconciliationSettings"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationSettingsView"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Set a ledger's reconciliation settings
+      tags:
+      - Reconciliation
+  /v1/ledgers/{ledgerId}/reconciliation-summary:
+    get:
+      description: "Requires scope ledger:read. Files of the business date by kind\
+        \ and status, breaks opened and resolved that day (UTC) and still open by\
+        \ kind, the bank cash balance, the statement lines in open breaks, and cash\
+        \ moved outside reconciliation."
+      operationId: getReconciliationSummary
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: currency
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: date
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationSummary"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get a day's reconciliation summary
+      tags:
+      - Reconciliation
   /v1/ledgers/{ledgerId}/settlement-batches:
     get:
       description: Requires scope ledger:read. Latest settlement date first; keyset
@@ -5935,6 +6751,8 @@ components:
           - SETTLEMENT_CLEARING
           - PROCESSOR_FEE_EXPENSE
           - PAYOUTS_IN_TRANSIT
+          - BANK_CASH
+          - BANK_FEE_EXPENSE
         type:
           type: string
           enum:
@@ -6224,6 +7042,8 @@ components:
           - SETTLEMENT_CLEARING
           - PROCESSOR_FEE_EXPENSE
           - PAYOUTS_IN_TRANSIT
+          - BANK_CASH
+          - BANK_FEE_EXPENSE
         type:
           type: string
           enum:
@@ -6738,6 +7558,100 @@ components:
           type: string
           format: date
         name:
+          type: string
+    InboundFile:
+      type: object
+      properties:
+        businessDate:
+          type: string
+        closingBalanceMinor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        fileName:
+          type: string
+        formatVersion:
+          type: string
+        id:
+          type: string
+          format: uuid
+        job:
+          $ref: "#/components/schemas/InboundFileJob"
+          description: "The file's last job run, when it has one"
+        kind:
+          type: string
+          enum:
+          - SETTLEMENT_REPORT
+          - PAYOUT_STATUS
+          - BANK_STATEMENT
+        ledgerId:
+          type: string
+          format: uuid
+        lineCount:
+          type: integer
+          format: int32
+        openingBalanceMinor:
+          type: integer
+          format: int64
+        parsedAt:
+          type: string
+        payoutFileId:
+          type: string
+          format: uuid
+        receivedAt:
+          type: string
+        receivedBy:
+          type: string
+          format: uuid
+        reconciledAt:
+          type: string
+        reference:
+          type: string
+        rejectDetail:
+          type: string
+        rejectReason:
+          type: string
+        rejectedAt:
+          type: string
+        sha256:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int32
+        source:
+          type: string
+        status:
+          type: string
+          enum:
+          - RECEIVED
+          - PARSED
+          - RECONCILED
+          - REJECTED
+        totalMinor:
+          type: integer
+          format: int64
+          description: "The file's total in minor units: net for a settlement report,\
+            \ paid plus returned for a status file, credits less debits for a statement"
+    InboundFileJob:
+      type: object
+      properties:
+        executionId:
+          type: integer
+          format: int64
+        failure:
+          type: string
+          description: "Why the job failed, when it did"
+        status:
+          type: string
+    InboundFilePage:
+      type: object
+      properties:
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/InboundFile"
+        nextCursor:
           type: string
     IntegrationReviewItemsResponse:
       type: object
@@ -7425,6 +8339,9 @@ components:
           - SETTLEMENT
           - PAYOUT
           - PAYOUT_REVERSAL
+          - BANK_DEPOSIT
+          - PAYOUT_CLEARED
+          - BANK_FEE
         metadata:
           type: object
           description: "Free-form JSON object, at most 4096 bytes when serialized\
@@ -7573,6 +8490,145 @@ components:
           minLength: 1
       required:
       - name
+    ReconciliationBreak:
+      type: object
+      properties:
+        actualMinor:
+          type: integer
+          format: int64
+        adjustmentTransactionId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        detail:
+          type: string
+        expectedMinor:
+          type: integer
+          format: int64
+        fileId:
+          type: string
+          format: uuid
+        fileKind:
+          type: string
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+        ledgerId:
+          type: string
+          format: uuid
+        lineId:
+          type: string
+          format: uuid
+        openedAt:
+          type: string
+        resolution:
+          type: string
+          enum:
+          - AUTO_TIMING
+          - MATCHED_LATER
+          - WRITTEN_OFF
+          - EXTERNAL_FIX
+          - FALSE_POSITIVE
+        resolutionNote:
+          type: string
+        resolvedAt:
+          type: string
+        resolvedBy:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - OPEN
+          - RESOLVED
+        subjectId:
+          type: string
+          format: uuid
+        subjectType:
+          type: string
+    ReconciliationBreakCount:
+      type: object
+      properties:
+        fileKind:
+          type: string
+        kind:
+          type: string
+        open:
+          type: integer
+          format: int64
+        opened:
+          type: integer
+          format: int64
+        resolved:
+          type: integer
+          format: int64
+    ReconciliationBreakPage:
+      type: object
+      properties:
+        breaks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationBreak"
+        nextCursor:
+          type: string
+    ReconciliationFileCount:
+      type: object
+      properties:
+        count:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        status:
+          type: string
+    ReconciliationSettings:
+      type: object
+      properties:
+        requireReconciledSettlement:
+          type: boolean
+      required:
+      - requireReconciledSettlement
+    ReconciliationSettingsView:
+      type: object
+      properties:
+        ledgerId:
+          type: string
+          format: uuid
+        requireReconciledSettlement:
+          type: boolean
+    ReconciliationSummary:
+      type: object
+      properties:
+        bankCashMinor:
+          type: integer
+          format: int64
+        breaks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationBreakCount"
+        currency:
+          type: string
+        day:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationFileCount"
+        ledgerId:
+          type: string
+          format: uuid
+        otherCashMovementsMinor:
+          type: integer
+          format: int64
+          description: "Bank cash moved by transactions other than bank reconciliation\
+            \ and adjustments, which no statement confirms"
+        unrecognizedStatementMinor:
+          type: integer
+          format: int64
+          description: Signed sum of the statement lines in open breaks
     RefundResponse:
       type: object
       properties:
@@ -7618,6 +8674,26 @@ components:
           - FAILED
           - UNKNOWN
     ReleaseHoldRequest: {}
+    ResolveBreakRequest:
+      type: object
+      properties:
+        adjustmentTransactionId:
+          type: string
+          format: uuid
+          description: "For WRITTEN_OFF: the posted ADJUSTMENT of bank cash"
+        note:
+          type: string
+          maxLength: 500
+          minLength: 1
+        resolution:
+          type: string
+          enum:
+          - WRITTEN_OFF
+          - EXTERNAL_FIX
+          - FALSE_POSITIVE
+      required:
+      - note
+      - resolution
     ResolvePayoutIncidentRequest:
       type: object
       properties:
@@ -7977,6 +9053,9 @@ components:
           - SETTLEMENT
           - PAYOUT
           - PAYOUT_REVERSAL
+          - BANK_DEPOSIT
+          - PAYOUT_CLEARED
+          - BANK_FEE
         ledgerId:
           type: string
           format: uuid

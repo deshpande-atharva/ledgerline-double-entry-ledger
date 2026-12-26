@@ -23,13 +23,24 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class RequestSizeLimitFilter extends OncePerRequestFilter {
 
+  private static final long MULTIPART_OVERHEAD_BYTES = 65536;
+
   private final long maxBytes;
+  private final long maxUploadBytes;
   private final JsonMapper json;
 
   RequestSizeLimitFilter(
-      @Value("${ledgerline.api.max-request-bytes:65536}") long maxBytes, JsonMapper json) {
+      @Value("${ledgerline.api.max-request-bytes:65536}") long maxBytes,
+      @Value("${ledgerline.reconciliation.max-file-bytes:10485760}") long maxFileBytes,
+      JsonMapper json) {
     this.maxBytes = maxBytes;
+    this.maxUploadBytes = maxFileBytes + MULTIPART_OVERHEAD_BYTES;
     this.json = json;
+  }
+
+  static boolean isFileUpload(HttpServletRequest request) {
+    return "POST".equals(request.getMethod())
+        && request.getRequestURI().matches("^/v1/ledgers/[^/]+/inbound-files$");
   }
 
   static boolean isTooLarge(Throwable e) {
@@ -50,17 +61,18 @@ class RequestSizeLimitFilter extends OncePerRequestFilter {
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain chain)
       throws ServletException, IOException {
-    if (request.getContentLengthLong() > maxBytes) {
+    long limit = isFileUpload(request) ? maxUploadBytes : maxBytes;
+    if (request.getContentLengthLong() > limit) {
       ProblemDetail problem =
           ProblemDetail.forStatusAndDetail(
-              HttpStatus.CONTENT_TOO_LARGE, "The request body exceeds " + maxBytes + " bytes");
+              HttpStatus.CONTENT_TOO_LARGE, "The request body exceeds " + limit + " bytes");
       problem.setProperty("code", "REQUEST_TOO_LARGE");
       response.setStatus(HttpStatus.CONTENT_TOO_LARGE.value());
       response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
       json.writeValue(response.getOutputStream(), problem);
       return;
     }
-    chain.doFilter(new LimitedRequest(request, maxBytes), response);
+    chain.doFilter(new LimitedRequest(request, limit), response);
   }
 
   static final class BodyTooLargeException extends IOException {

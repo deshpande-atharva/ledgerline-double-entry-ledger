@@ -32,6 +32,13 @@ spring:
     jdbc:
       initialize-schema: never
       table-prefix: batch.BATCH_
+  # Only inbound-file uploads are multipart. RequestSizeLimitFilter caps them at the reconciliation
+  # file limit plus 64 KiB of form overhead, and every other body at ledgerline.api.max-request-bytes;
+  # the multipart limits sit at that cap so an oversized file reaches the service and gets a 413.
+  servlet:
+    multipart:
+      max-file-size: 10551296
+      max-request-size: 10551296
 
 management:
   endpoints:
@@ -126,6 +133,16 @@ ledgerline:
       interval: PT15M
       catch-up-days: 3
       assemble-after: "18:00"
+  reconciliation:
+    max-file-bytes: 10485760
+    missing-grace-days: 1
+    deposit-overdue-threshold: 3d
+    payout-debit-overdue-threshold: 3d
+    break-age-threshold: 7d
+    poller:
+      enabled: false
+      directory: ${LEDGERLINE_INBOUND_FILE_DIRECTORY:inbound-files}
+      interval: PT1M
   verification:
     statement-timeout: 5m
     schedule:

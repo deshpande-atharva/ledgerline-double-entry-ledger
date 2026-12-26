@@ -12,6 +12,8 @@ import com.ledgerline.payments.application.PaymentConsistencyReader;
 import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.payouts.application.PayoutConsistencyReader;
 import com.ledgerline.payouts.application.PayoutIntegrityIncidents;
+import com.ledgerline.reconciliation.application.ReconciliationConsistencyReader;
+import com.ledgerline.reconciliation.domain.BreakKind;
 import com.ledgerline.settlement.application.SettlementConsistencyReader;
 import com.ledgerline.webhooks.application.WebhookReviewItems;
 import io.micrometer.core.instrument.Counter;
@@ -61,6 +63,7 @@ public class VerificationService {
   private final SettlementConsistencyReader settlement;
   private final PayoutConsistencyReader payouts;
   private final PayoutIntegrityIncidents payoutIncidents;
+  private final ReconciliationConsistencyReader reconciliation;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -77,6 +80,7 @@ public class VerificationService {
       SettlementConsistencyReader settlement,
       PayoutConsistencyReader payouts,
       PayoutIntegrityIncidents payoutIncidents,
+      ReconciliationConsistencyReader reconciliation,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -89,6 +93,7 @@ public class VerificationService {
     this.settlement = settlement;
     this.payouts = payouts;
     this.payoutIncidents = payoutIncidents;
+    this.reconciliation = reconciliation;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -319,7 +324,91 @@ public class VerificationService {
             "INV-43",
             "payout_file_matches_payouts",
             payouts.fileTotalIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-44",
+            "settlement_clearing_equation",
+            reconciliation.clearingIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-45",
+            "bank_cash_matches_statement_lines",
+            reconciliation.bankCashIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-46",
+            "bank_transaction_has_one_line",
+            reconciliation.bankTransactionIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-47",
+            "subject_matched_once",
+            reconciliation.multipleMatchIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-48",
+            "reconciled_file_fully_classified",
+            reconciliation.classificationIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     List<Warning> warnings = new ArrayList<>();
+    reconciliation
+        .undepositedBatches(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(o ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.DEPOSIT_NOT_RECONCILED,
+                    Map.of(
+                        "batchId", o.subjectId().toString(),
+                        "currency", o.currency(),
+                        "since", o.since().toString(),
+                        "reason", "NO_MATCHED_DEPOSIT_PAST_THRESHOLD"))));
+    reconciliation
+        .unclearedPayouts(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(o ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.PAYOUT_DEBIT_NOT_RECONCILED,
+                    Map.of(
+                        "payoutId", o.subjectId().toString(),
+                        "currency", o.currency(),
+                        "since", o.since().toString(),
+                        "reason", "NO_MATCHED_DEBIT_PAST_THRESHOLD"))));
+    reconciliation
+        .overdueBreaks(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(b ->
+            warnings.add(
+                Warning.of(
+                    b.kind() == BreakKind.CASH_BALANCE_DIFFERENCE
+                        ? ReviewSeverity.CASH_BALANCE_DIFFERENCE
+                        : ReviewSeverity.RECONCILIATION_BREAK_OVERDUE,
+                    Map.of(
+                        "breakId",
+                        b.id().toString(),
+                        "kind",
+                        b.kind().name(),
+                        "currency",
+                        b.currency(),
+                        "since",
+                        b.openedAt().toString(),
+                        "reason",
+                        b.kind() == BreakKind.CASH_BALANCE_DIFFERENCE
+                            ? "CLOSING_BALANCE_DIFFERS"
+                            : "OPEN_PAST_THRESHOLD"))));
+    reconciliation
+        .otherCashMovements(ledgerId)
+        .forEach(o ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.BANK_CASH_OTHER_MOVEMENTS,
+                    Map.of(
+                        "accountId", o.accountId().toString(),
+                        "currency", o.currency(),
+                        "otherMinor", Long.toString(o.otherMinor()),
+                        "reason", "BANK_CASH_MOVED_WITHOUT_STATEMENT"))));
     payouts
         .submittedOverdue(ledgerId, MAX_VIOLATIONS_PER_CHECK)
         .forEach(p ->
