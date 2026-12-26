@@ -19,6 +19,9 @@ regexes = [
   '''^pay_1b3b1d93-cc82-47de-9369-278389efdd78_refund_18717ea0-165c-4ded-b806-3a7fb0336c7c_1$''',
   '''^pay_6fac1496-9a4a-4241-9cb9-0ed99206b45e_refund_731c1b13-7a57-46a7-ace2-ae56593d2e07_1$''',
   '''^pay_5f46ccb2-bda8-4166-9403-1b70d04b58e9_cancel_1$''',
+  '''^pay_16839288-c683-4072-87d2-1f6dbdf714b8_refund_0b8db68b-75bc-4418-ba95-4948831d99cb_1$''',
+  '''^pay_fbf9c201-5650-4d78-be48-3333a983bf02_refund_c71a154e-24bc-4a9c-8e97-db3633110c46_1$''',
+  '''^pay_8779f5fa-ad6e-47af-aa34-bc5a42e31c41_cancel_1$''',
 ]
 
 [[allowlists]]
@@ -27,6 +30,7 @@ regexes = [
   '''^6f66424e-1d67-4532-92c1-a6adee65d3cf$''',
   '''^a49525a7-e47c-4f8f-9ae5-66abeb75a16e$''',
   '''^c34bf383-7088-452e-b5c6-2dae0f676bcb$''',
+  '''^ffabc6f6-ba0b-407c-9093-e25b5ae25d15$''',
 ]
 
 [[allowlists]]
