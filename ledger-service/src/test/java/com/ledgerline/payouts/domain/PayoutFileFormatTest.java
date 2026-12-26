@@ -8,6 +8,7 @@ import com.ledgerline.payouts.domain.PayoutFileFormat.Rendered;
 import com.ledgerline.shared.money.CurrencyCode;
 import com.ledgerline.shared.money.CurrencyUnit;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -72,10 +73,22 @@ class PayoutFileFormatTest {
     List<Line> shuffled = new ArrayList<>(LINES);
     Collections.reverse(shuffled);
     Rendered a = PayoutFileFormat.render(fileId, DATE, JPY, LINES);
+    awaitNextSecond();
     Rendered b = PayoutFileFormat.render(fileId, DATE, JPY, shuffled);
     assertThat(b.content()).isEqualTo(a.content());
     assertThat(b.sha256()).isEqualTo(a.sha256());
     assertThat(new String(a.content(), StandardCharsets.US_ASCII)).contains(",1500\n");
+  }
+
+  /**
+   * Lets the system clock pass a whole second, so that a clock reading in the file, at any
+   * precision down to seconds, differs between two renders.
+   */
+  private static void awaitNextSecond() {
+    Instant start = Instant.now();
+    while (Instant.now().getEpochSecond() == start.getEpochSecond()) {
+      Thread.onSpinWait();
+    }
   }
 
   @Test
