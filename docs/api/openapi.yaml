@@ -1843,6 +1843,81 @@ paths:
       summary: Create a merchant
       tags:
       - Merchants and processors
+  /v1/ledgers/{ledgerId}/payout-incidents:
+    get:
+      description: "Requires scope ledger:admin. Payout writes the database rejected\
+        \ at commit as inconsistent after they passed the application's checks (500\
+        \ PAYOUT_INTEGRITY_VIOLATION). Open incidents come first, newest first; at\
+        \ most 500 are returned."
+      operationId: listPayoutIncidents
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Only incidents not yet resolved
+        in: query
+        name: open
+        required: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PayoutIncidentResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's payout integrity incidents
+      tags:
+      - Payouts
   /v1/ledgers/{ledgerId}/payouts:
     get:
       description: "Requires scope ledger:read. Ordered by payout date then id, keyset\
@@ -3543,6 +3618,77 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: Transient lock failures persisted after retries
       summary: Download a payout file
+      tags:
+      - Payouts
+  /v1/payout-incidents/{incidentId}/resolve:
+    post:
+      description: Requires scope ledger:admin. Records who resolved the incident
+        and how; it then stops counting as a CRITICAL review item. Resolving a resolved
+        incident returns it unchanged.
+      operationId: resolvePayoutIncident
+      parameters:
+      - in: path
+        name: incidentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolvePayoutIncidentRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutIncidentResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Resolve a payout integrity incident
       tags:
       - Payouts
   /v1/payout-jobs:
@@ -6900,6 +7046,38 @@ components:
         pendingItems:
           type: integer
           format: int32
+    PayoutIncidentResponse:
+      type: object
+      properties:
+        detail:
+          type: string
+          description: The database's rejection message
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+        operation:
+          type: string
+          enum:
+          - ASSEMBLE
+          - MARK_PAID
+          - MARK_RETURNED
+          - CANCEL
+          - RECORD_FILE
+        payoutId:
+          type: string
+          format: uuid
+          description: "The payout written, when the write concerned one payout"
+        resolutionNote:
+          type: string
+        resolvedAt:
+          type: string
+        sqlState:
+          type: string
     PayoutJobRequest:
       type: object
       properties:
@@ -7440,6 +7618,17 @@ components:
           - FAILED
           - UNKNOWN
     ReleaseHoldRequest: {}
+    ResolvePayoutIncidentRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          description: What was found and done
+          example: Repaired by migration V31
+          maxLength: 500
+          minLength: 0
+      required:
+      - note
     ReturnPayoutRequest:
       type: object
       properties:

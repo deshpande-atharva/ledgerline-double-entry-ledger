@@ -198,9 +198,9 @@
   `assemble-after` (18:00 UTC by default) and catches up `catch-up-days` calendar days.
 - A weekly payout on a holiday moves to the next business day; the schedule has no monthly or
   custom cadence, no instant payouts and no reserves.
-- Some database rejections on the payout path are not mapped to domain errors and surface as 500
-  (`LL152` and `LL155`); the Java checks prevent them in normal operation, so reaching them means a
-  defect.
+- A payout write rejected at commit as inconsistent (`LL152`) is answered with 500
+  `PAYOUT_INTEGRITY_VIOLATION` and recorded as an integrity incident; resolving one only records
+  what a person did; nothing repairs the payout automatically.
 - The payout file directory is local to the instance; nothing copies files to a bank or a shared
   store.
 

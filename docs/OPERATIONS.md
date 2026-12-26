@@ -23,14 +23,15 @@ Ledgerline separates two kinds of findings:
 | Alert | Condition | Severity | First response |
 |---|---|---|---|
 | Invariant violation | `max(ledger_invariant_violations) > 0` | Page | Open the ledger's latest verification run (`GET /v1/verification-runs/{id}`), stop manual changes to that ledger, and investigate the listed subjects. A balance drift can be checked with a `VERIFY` balance rebuild; `REPAIR` only after the cause is understood. |
-| Contradicting callback or unrecorded webhook | `delta(ledger_review_items{severity="CRITICAL"}[15m]) > 0`, or `ledger_review_items{severity="CRITICAL"} > 0` while the backlog is being worked | Page | A processor reports an outcome that contradicts a recorded definite one. Compare the callback (`processor_callbacks.raw_body`) with the payment's attempts and the processor's own records; the ledger was not changed by the callback. Correct a confirmed discrepancy with a reversal or adjustment. For `webhook_delivery_unrecorded`: see "Unrecorded webhook attempts". |
+| Contradicting callback or unrecorded webhook | `delta(ledger_review_items{severity="CRITICAL"}[15m]) > 0`, or `ledger_review_items{severity="CRITICAL"} > 0` while the backlog is being worked | Page | A processor reports an outcome that contradicts a recorded definite one. Compare the callback (`processor_callbacks.raw_body`) with the payment's attempts and the processor's own records; the ledger was not changed by the callback. Correct a confirmed discrepancy with a reversal or adjustment. For `webhook_delivery_unrecorded`: see "Unrecorded webhook attempts". For `payout_integrity_incident`: see "Payout integrity incidents". |
 | Unconfirmed fence, unmatched callback or long-stuck payment | `ledger_review_items{severity="HIGH"} > 0` for 30 minutes | Ticket, same day | For a fence: the processor may still hold an authorization for a failed payment; ask the processor to void the authorization key. For an unmatched callback: find whether the processor key belongs to a payment of another integration or to a request Ledgerline never sent. For a payment in flight past the escalation threshold (`payment_in_flight_overdue`, `ESCALATED`): recovery has not run for hours; check the payment jobs as for late automatic handling, then the payment's attempts, and ask the processor for the operation's outcome by its key. |
 | Late automatic handling | `ledger_review_items{severity="MEDIUM"} > 0` for 30 minutes | Ticket | Callbacks stay `PENDING` or payments stay in flight when the payment jobs are not running or keep failing: check `ledgerline.payments.jobs.enabled`, the application log for job errors, and processor reachability (`ledger_payments_processor_calls_seconds` by outcome). |
 | Verifier not running | `sum(increase(ledger_verification_duration_seconds_count[30m])) == 0` | Ticket | The scheduled verification (`ledgerline.verification.schedule.*`) has stopped; check the scheduler log. |
 
 CRITICAL items do not clear by themselves: a `CONFLICT` callback stays recorded, an unrecorded
-webhook delivery stays `FAILED` until it is redelivered, and there is no review workflow yet, so
-alert on new ones (`delta`) once existing ones are known.
+webhook delivery stays `FAILED` until it is redelivered, a payout integrity incident stays open
+until it is resolved, and there is no general review workflow yet, so alert on new ones (`delta`)
+once existing ones are known.
 
 ## Event backbone
 
@@ -389,6 +390,27 @@ refunds keep accruing on the merchant payable and become eligible as usual, but 
 payout (carried forward with reason `DISABLED`) and the merchant leaves the overdue review. Payouts
 already created are not affected: cancel a `CREATED` one if needed. Enabling payouts again pays
 every eligible item on the next payout date.
+
+### Payout integrity incidents
+
+Every payout write (assembly, file recording, paid, returned, cancel) runs the payout checks the
+database defers to commit before it returns. A payout that would leave the merchant payable
+without enough balance (`LL155`) becomes 409 `INSUFFICIENT_MERCHANT_BALANCE`. A payout found
+inconsistent with its items, postings, file or events (`LL152`) becomes 500
+`PAYOUT_INTEGRITY_VIOLATION`: the write rolls back, an ERROR line names the operation, payout and
+incident, and the incident is recorded in its own transaction. Both count in
+`ledger_database_backstop_rejections_total` (`payouts_funded`, `payouts_consistent`), since the
+application's own checks should have stopped them. In a payout job the error fails the chunk and
+the execution can be restarted once the cause is fixed.
+
+1. List open incidents with `GET /v1/ledgers/{ledgerId}/payout-incidents?open=true`; each names
+   the operation, the payout and the database's message.
+2. Run verification on the ledger: the incident is a CRITICAL `payout_integrity_incident`
+   warning, and any data that disagrees is listed as a violation.
+3. Repair the cause (for data changed outside the application, a reviewed migration or an
+   adjustment), then retry the operation.
+4. Record what was done with `POST /v1/payout-incidents/{incidentId}/resolve` and a `note`; the
+   incident then stops counting as a review item. Incidents are never deleted.
 
 ### Invalid payout destination
 

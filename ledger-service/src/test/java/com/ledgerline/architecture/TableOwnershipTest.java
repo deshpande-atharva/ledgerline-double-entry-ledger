@@ -81,7 +81,8 @@ class TableOwnershipTest {
           Map.entry("payouts", "payouts"),
           Map.entry("payout_items", "payouts"),
           Map.entry("payout_files", "payouts"),
-          Map.entry("payout_events", "payouts"));
+          Map.entry("payout_events", "payouts"),
+          Map.entry("payout_integrity_incidents", "payouts"));
 
   /**
    * Accepted exceptions, as file and table. The settlement reader (risk R-47) reads payment tables

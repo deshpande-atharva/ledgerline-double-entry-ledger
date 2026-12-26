@@ -74,6 +74,7 @@ public class PayoutAssemblyService {
   private final PayoutCalendars calendars;
   private final PayoutEvents events;
   private final PayoutMetrics metrics;
+  private final PayoutBackstop backstop;
   private final ObjectProvider<PayoutJobObserver> observer;
 
   PayoutAssemblyService(
@@ -85,6 +86,7 @@ public class PayoutAssemblyService {
       PayoutCalendars calendars,
       PayoutEvents events,
       PayoutMetrics metrics,
+      PayoutBackstop backstop,
       ObjectProvider<PayoutJobObserver> observer) {
     this.jdbc = jdbc;
     this.settings = settings;
@@ -94,6 +96,7 @@ public class PayoutAssemblyService {
     this.calendars = calendars;
     this.events = events;
     this.metrics = metrics;
+    this.backstop = backstop;
     this.observer = observer;
   }
 
@@ -189,6 +192,7 @@ public class PayoutAssemblyService {
     payouts.insertItems(payoutId, eligible);
     Payout payout = payouts.find(payoutId).orElseThrow();
     events.reached(payout);
+    backstop.checkNow(run.ledgerId(), payoutId, PayoutBackstop.Operation.ASSEMBLE);
     observer.getIfAvailable(() -> PayoutJobObserver.NONE).payoutAssembled(payout);
     metrics.created(run.currency().code().value(), amount);
     metrics.transition(payout.status().name());

@@ -338,4 +338,12 @@ public class PayoutRepository {
   static OffsetDateTime utc(Instant instant) {
     return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
+
+  /** Runs the payout checks deferred to commit now, so that a rejection surfaces here. */
+  public void checkConstraints() {
+    jdbc.sql(
+            "SET CONSTRAINTS ledger.payouts_consistent, ledger.payout_items_consistent,"
+                + " ledger.payout_events_consistent, ledger.payouts_funded IMMEDIATE")
+        .update();
+  }
 }

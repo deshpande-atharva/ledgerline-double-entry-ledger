@@ -37,6 +37,7 @@ public class PayoutOutcomeService {
   private final PayoutPostings postings;
   private final PayoutEvents events;
   private final PayoutMetrics metrics;
+  private final PayoutBackstop backstop;
   private final Clock clock;
 
   PayoutOutcomeService(
@@ -46,6 +47,7 @@ public class PayoutOutcomeService {
       PayoutPostings postings,
       PayoutEvents events,
       PayoutMetrics metrics,
+      PayoutBackstop backstop,
       Clock clock) {
     this.payouts = payouts;
     this.merchants = merchants;
@@ -53,6 +55,7 @@ public class PayoutOutcomeService {
     this.postings = postings;
     this.events = events;
     this.metrics = metrics;
+    this.backstop = backstop;
     this.clock = clock;
   }
 
@@ -70,7 +73,7 @@ public class PayoutOutcomeService {
     }
     require(p, PayoutStatus.SUBMITTED, PayoutStatus.PAID);
     payouts.markPaid(p.id(), principal, now());
-    return reached(p.id());
+    return reached(ledgerId, p.id(), PayoutBackstop.Operation.MARK_PAID);
   }
 
   /**
@@ -97,8 +100,9 @@ public class PayoutOutcomeService {
       settings.invalidateDestination(
           p.merchantId(), p.id(), p.destinationToken(), reversal.effectiveAt());
     }
+    Outcome outcome = reached(ledgerId, p.id(), PayoutBackstop.Operation.MARK_RETURNED);
     metrics.returned(p.currency().value(), reason.name());
-    return reached(p.id());
+    return outcome;
   }
 
   /**
@@ -116,7 +120,7 @@ public class PayoutOutcomeService {
     payouts.markCanceled(
         p.id(), reversal.transactionId().value(), principal, reversal.effectiveAt());
     payouts.releaseItems(p.id(), reversal.effectiveAt());
-    return reached(p.id());
+    return reached(ledgerId, p.id(), PayoutBackstop.Operation.CANCEL);
   }
 
   private PostedPayout reverse(Payout p, PrincipalId principal, String why) {
@@ -135,9 +139,10 @@ public class PayoutOutcomeService {
         "payout:" + p.id());
   }
 
-  private Outcome reached(UUID payoutId) {
+  private Outcome reached(LedgerId ledgerId, UUID payoutId, PayoutBackstop.Operation operation) {
     Payout p = payouts.find(payoutId).orElseThrow();
     events.reached(p);
+    backstop.checkNow(ledgerId, payoutId, operation);
     metrics.transition(p.status().name());
     return new Outcome(p, true);
   }

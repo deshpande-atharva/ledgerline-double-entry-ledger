@@ -64,6 +64,10 @@ CREATED -> CANCELED
   (`destinationStatus` in the payout settings). Assembly then carries the merchant forward with
   reason `DESTINATION_INVALID` until the settings are saved with a different destination token; the
   database refuses any other way back to `VALID`. A return with `OTHER` leaves the destination valid.
+- **Database checks**: each payout write runs the payout checks the database defers to commit
+  before it returns. An unfunded payout is 409 `INSUFFICIENT_MERCHANT_BALANCE`; an inconsistent
+  one is 500 `PAYOUT_INTEGRITY_VIOLATION`, recorded as an integrity incident
+  (`GET /v1/ledgers/{ledgerId}/payout-incidents`, `POST /v1/payout-incidents/{id}/resolve`).
 - **Cancel**: `POST /v1/payouts/{id}/cancel` before submission posts a `PAYOUT_REVERSAL` and releases
   the items. A submitted payout cannot be canceled (409 `INVALID_PAYOUT_TRANSITION`).
 

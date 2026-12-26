@@ -117,7 +117,9 @@ class SecurityConfiguration {
                     "/v1/payout-jobs/**",
                     "/v1/payout-jobs",
                     "/v1/payout-files/**",
-                    "/v1/merchants/*/payout-settings")
+                    "/v1/merchants/*/payout-settings",
+                    "/v1/ledgers/*/payout-incidents",
+                    "/v1/payout-incidents/**")
                 .hasAuthority(ADMIN)
                 .requestMatchers(
                     HttpMethod.POST,

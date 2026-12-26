@@ -11,6 +11,7 @@ import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.application.PaymentConsistencyReader;
 import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.payouts.application.PayoutConsistencyReader;
+import com.ledgerline.payouts.application.PayoutIntegrityIncidents;
 import com.ledgerline.settlement.application.SettlementConsistencyReader;
 import com.ledgerline.webhooks.application.WebhookReviewItems;
 import io.micrometer.core.instrument.Counter;
@@ -59,6 +60,7 @@ public class VerificationService {
   private final WebhookReviewItems webhooks;
   private final SettlementConsistencyReader settlement;
   private final PayoutConsistencyReader payouts;
+  private final PayoutIntegrityIncidents payoutIncidents;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -74,6 +76,7 @@ public class VerificationService {
       WebhookReviewItems webhooks,
       SettlementConsistencyReader settlement,
       PayoutConsistencyReader payouts,
+      PayoutIntegrityIncidents payoutIncidents,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -85,6 +88,7 @@ public class VerificationService {
     this.webhooks = webhooks;
     this.settlement = settlement;
     this.payouts = payouts;
+    this.payoutIncidents = payoutIncidents;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -327,6 +331,17 @@ public class VerificationService {
                         "merchantId", p.merchantId().toString(),
                         "since", p.submittedAt().orElseThrow().toString(),
                         "reason", "NO_OUTCOME_PAST_THRESHOLD"))));
+    payoutIncidents
+        .open(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(i -> {
+          Map<String, String> detail = new java.util.LinkedHashMap<>();
+          detail.put("incidentId", i.id().toString());
+          i.payoutId().ifPresent(p -> detail.put("payoutId", p.toString()));
+          detail.put("operation", i.operation());
+          detail.put("since", i.occurredAt().toString());
+          detail.put("reason", "REJECTED_AT_COMMIT");
+          warnings.add(Warning.of(ReviewSeverity.PAYOUT_INTEGRITY_INCIDENT, detail));
+        });
     payouts
         .eligibleOverdue(ledgerId)
         .forEach(o ->

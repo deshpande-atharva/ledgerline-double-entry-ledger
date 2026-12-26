@@ -41,6 +41,7 @@ public class PayoutFileService {
   private final PayoutMetrics metrics;
   private final PayoutProperties properties;
   private final ObjectProvider<PayoutJobObserver> observer;
+  private final PayoutBackstop backstop;
   private final Clock clock;
 
   PayoutFileService(
@@ -50,6 +51,7 @@ public class PayoutFileService {
       PayoutMetrics metrics,
       PayoutProperties properties,
       ObjectProvider<PayoutJobObserver> observer,
+      PayoutBackstop backstop,
       Clock clock) {
     this.payouts = payouts;
     this.files = files;
@@ -57,6 +59,7 @@ public class PayoutFileService {
     this.metrics = metrics;
     this.properties = properties;
     this.observer = observer;
+    this.backstop = backstop;
     this.clock = clock;
   }
 
@@ -105,6 +108,7 @@ public class PayoutFileService {
       events.reached(payout);
       metrics.transition(payout.status().name());
     }
+    backstop.checkNow(run.ledgerId(), null, PayoutBackstop.Operation.RECORD_FILE);
     observer.getIfAvailable(() -> PayoutJobObserver.NONE).fileRecorded(file);
     return file;
   }

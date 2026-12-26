@@ -90,6 +90,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("payout_items", List.of("INSERT", "SELECT")),
                 Map.entry("payout_files", List.of("INSERT", "SELECT")),
                 Map.entry("payout_events", List.of("INSERT", "SELECT")),
+                Map.entry("payout_integrity_incidents", List.of("INSERT", "SELECT")),
                 Map.entry("transaction_entries_view", List.of("SELECT")),
                 Map.entry("account_balances_view", List.of("SELECT")),
                 Map.entry("merchants_view", List.of("SELECT")),
@@ -208,6 +209,9 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "updated_by_api_key_id",
                         "wallet_hold_business_days",
                         "weekly_day")),
+                Map.entry(
+                    "payout_integrity_incidents",
+                    List.of("resolution_note", "resolved_at", "resolved_by_api_key_id")),
                 Map.entry(
                     "payouts",
                     List.of(
