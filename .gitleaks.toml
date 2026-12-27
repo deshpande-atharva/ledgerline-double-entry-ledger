@@ -22,6 +22,9 @@ regexes = [
   '''^pay_16839288-c683-4072-87d2-1f6dbdf714b8_refund_0b8db68b-75bc-4418-ba95-4948831d99cb_1$''',
   '''^pay_fbf9c201-5650-4d78-be48-3333a983bf02_refund_c71a154e-24bc-4a9c-8e97-db3633110c46_1$''',
   '''^pay_8779f5fa-ad6e-47af-aa34-bc5a42e31c41_cancel_1$''',
+  '''^pay_7856b520-eef7-43d0-a092-8bbf0e1f407d_refund_bd8dd24e-a5f3-4f0e-9bf7-e000a504eb17_1$''',
+  '''^pay_3f631382-48d8-4c2e-b323-232477e8467a_refund_c57c3e3e-c659-4dff-905c-d994ce046e17_1$''',
+  '''^pay_fd14ff27-69ac-4090-b96c-afaeceb22fbf_cancel_1$''',
 ]
 
 [[allowlists]]
@@ -31,10 +34,17 @@ regexes = [
   '''^a49525a7-e47c-4f8f-9ae5-66abeb75a16e$''',
   '''^c34bf383-7088-452e-b5c6-2dae0f676bcb$''',
   '''^ffabc6f6-ba0b-407c-9093-e25b5ae25d15$''',
+  '''^2bebd5c7-5656-4a75-813c-7629b8539741$''',
 ]
 
 [[allowlists]]
 description = "Test fixture signing secret in DocumentedVerifierTest; its base64 part decodes to 'secret-for-the-documented-verifier'"
 regexes = [
   '''^whsec_c2VjcmV0LWZvci10aGUtZG9jdW1lbnRlZC12ZXJpZmllcg$''',
+]
+
+[[allowlists]]
+description = "Bank statement line id (line_id and subject_id of a reconciliation break) recorded in an upgrade fixture: an identifier, not a secret"
+regexes = [
+  '''^cd202e49-4395-4299-b384-7ea8ca12ffbe$''',
 ]

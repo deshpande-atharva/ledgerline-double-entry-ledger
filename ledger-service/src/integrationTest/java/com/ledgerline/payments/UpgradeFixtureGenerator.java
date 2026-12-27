@@ -18,11 +18,18 @@ import com.ledgerline.webhooks.WebhookApi;
 import com.ledgerline.webhooks.WebhookReceiver;
 import com.ledgerline.webhooks.WebhookReceiver.Reply;
 import com.ledgerline.webhooks.application.WebhookDispatcher;
+import io.ledgerline.simulator.Discrepancy;
+import io.ledgerline.simulator.SettlementReportGenerator;
+import io.ledgerline.simulator.SettlementTermsConfig;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -32,16 +39,25 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.Container.ExecResult;
 
 /**
@@ -76,8 +92,9 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     walletFlows(f, wallet);
     awaitCallbacksSettled();
     webhookFlows(f);
-    settlementFlows(ledgerId);
-    payoutFlows(f, ledgerId);
+    LocalDate settlementDate = settlementFlows(ledgerId);
+    UUID paid = payoutFlows(f, ledgerId);
+    reconciliationFlows(ledgerId, settlementDate, paid);
 
     Response run = post("/v1/ledgers/" + ledgerId + "/verification-runs", admin, null);
     assertThat(run.status()).as(run.text()).isEqualTo(201);
@@ -222,7 +239,7 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     awaitStatus(canceled, "CANCELED", Duration.ofSeconds(10));
   }
 
-  private void settlementFlows(UUID ledgerId) {
+  private LocalDate settlementFlows(UUID ledgerId) {
     Response calendar =
         post("/v1/business-calendars", admin, "{\"code\":\"FIX-UTC\",\"timeZone\":\"UTC\"}");
     assertThat(calendar.status()).as(calendar.text()).isEqualTo(201);
@@ -266,9 +283,213 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
             settlementDate,
             TestPrincipals.SYSTEM);
     assertThat(job.status()).as(job.exitDescription()).isEqualTo("COMPLETED");
+    return settlementDate;
   }
 
-  private void payoutFlows(PaymentFixture f, UUID ledgerId) {
+  private UUID payoutFlows(PaymentFixture f, UUID ledgerId) {
+    payoutSettings(f, "fixturefixturefixture000");
+    BusinessCalendar calendar = new BusinessCalendar("FIX-UTC", ZoneOffset.UTC, Set.of());
+    LocalDate first = PayoutDates.onOrAfter(calendar, LocalDate.now(ZoneOffset.UTC));
+    UUID returned = assembledAndSubmitted(f, ledgerId, first);
+    Response r =
+        post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}");
+    assertThat(r.status()).as(r.text()).isEqualTo(200);
+    payoutSettings(f, "fixturefixturefixture001");
+    UUID paid = assembledAndSubmitted(f, ledgerId, calendar.nextBusinessDay(first));
+    r = post("/v1/payouts/" + paid + "/paid", admin, null);
+    assertThat(r.status()).as(r.text()).isEqualTo(200);
+    return paid;
+  }
+
+  private void reconciliationFlows(UUID ledgerId, LocalDate settlementDate, UUID paid)
+      throws SQLException {
+    SettlementTermsConfig terms =
+        new SettlementTermsConfig(
+            "USD", ZoneOffset.UTC, Set.of(), LocalTime.of(23, 59), 0, 150, 10, false);
+    String report =
+        new SettlementReportGenerator()
+            .generate(
+                SIM_A.engine().settledOperations(),
+                terms,
+                settlementDate,
+                "SIM-USD-" + DateTimeFormatter.BASIC_ISO_DATE.format(settlementDate),
+                7,
+                Map.of(Discrepancy.AMOUNT_MISMATCH, 0.5))
+            .csv();
+    reconciled(upload(ledgerId, "SETTLEMENT_REPORT", "SIM-A", report));
+
+    UUID payoutFile =
+        UUID.fromString(text("SELECT payout_file_id::text FROM ledger.payouts WHERE id = ?", paid));
+    long paidMinor = count("SELECT amount_minor FROM ledger.payouts WHERE id = ?", paid);
+    String paidAmount = BigDecimal.valueOf(paidMinor, 2).toPlainString();
+    String body =
+        "H,LLPAYOUTSTATUS-1,%s,%s,USD,BANKREF-FIXTURE\n"
+                .formatted(
+                    payoutFile,
+                    text("SELECT payout_date::text FROM ledger.payouts WHERE id = ?", paid))
+            + "record_type,payout_id,status,amount,return_reason\n"
+            + "D,%s,PAID,%s,\n".formatted(paid, paidAmount);
+    reconciled(
+        upload(
+            ledgerId,
+            "PAYOUT_STATUS",
+            "SIMBANK",
+            body + "T,1," + paidAmount + ",0.00," + sha256(body) + "\n"));
+
+    long net =
+        count("SELECT net_minor FROM ledger.settlement_batches WHERE ledger_id = ?", ledgerId);
+    LocalDate today = LocalDate.now(ZoneOffset.UTC);
+    List<String> lines =
+        List.of(
+            today
+                + ",FIX-1,SETTLEMENT,"
+                + net
+                + ",STL:SIM-A:"
+                + DateTimeFormatter.BASIC_ISO_DATE.format(settlementDate),
+            today + ",FIX-2,PAYOUT,-" + paidMinor + ",PAYOUT:" + paid,
+            today + ",FIX-3,SERVICE CHARGE,-700,FEE",
+            today + ",FIX-4,INTEREST,1,REF-FIXTURE");
+    reconciled(upload(ledgerId, "BANK_STATEMENT", "SIMBANK", statement(today, 100_000, lines)));
+
+    Response open = get("/v1/ledgers/" + ledgerId + "/reconciliation-breaks?open=true", admin);
+    assertThat(open.status()).as(open.text()).isEqualTo(200);
+    String creditBreak = null;
+    for (var b : open.json().path("breaks")) {
+      if (b.path("kind").asString().equals("UNEXPECTED_CREDIT")) {
+        creditBreak = b.path("id").asString();
+      }
+    }
+    assertThat(creditBreak).as(open.text()).isNotNull();
+    String deposit =
+        text(
+            "SELECT id::text FROM ledger.ledger_transactions WHERE ledger_id = ?"
+                + " AND kind = 'BANK_DEPOSIT'",
+            ledgerId);
+    UUID adjustment =
+        created(
+            postTransaction(
+                ledgerId,
+                admin,
+                key(),
+                """
+                {"kind":"ADJUSTMENT","reason":"unidentified bank credit","adjustsTransactionId":"%s",\
+                "entries":[\
+                {"accountId":"%s","direction":"DEBIT","amount":{"amount":"0.01","currency":"USD"}},\
+                {"accountId":"%s","direction":"CREDIT","amount":{"amount":"0.01","currency":"USD"}}]}\
+                """
+                    .formatted(
+                        deposit,
+                        systemAccount(ledgerId, "BANK_CASH"),
+                        text(
+                            "SELECT id::text FROM ledger.accounts WHERE ledger_id = ?"
+                                + " AND code = 'SUSPENSE'",
+                            ledgerId))));
+    Response resolved =
+        post(
+            "/v1/ledgers/" + ledgerId + "/reconciliation-breaks/" + creditBreak + "/resolve",
+            admin,
+            "{\"resolution\":\"WRITTEN_OFF\",\"note\":\"credit accepted\","
+                + "\"adjustmentTransactionId\":\"%s\"}".formatted(adjustment));
+    assertThat(resolved.status()).as(resolved.text()).isEqualTo(200);
+  }
+
+  private static void reconciled(Response response) {
+    assertThat(response.status()).as(response.text()).isIn(200, 201);
+    assertThat(response.json().path("status").asString())
+        .as(response.text())
+        .isEqualTo("RECONCILED");
+  }
+
+  private static String systemAccount(UUID ledgerId, String role) throws SQLException {
+    return text(
+        "SELECT id::text FROM ledger.accounts WHERE ledger_id = ? AND currency = 'USD'"
+            + " AND system_role = '"
+            + role
+            + "'",
+        ledgerId);
+  }
+
+  private static String statement(LocalDate date, long opening, List<String> lines) {
+    StringBuilder s = new StringBuilder();
+    s.append("H,LLBANKSTMT-1,ACC-1,").append(date).append(",USD,").append(opening).append('\n');
+    s.append(
+        "record_type,value_date,bank_reference,description,amount_minor,counterparty_reference\n");
+    long credits = 0;
+    long debits = 0;
+    for (String line : lines) {
+      s.append("D,").append(line).append('\n');
+      long amount = Long.parseLong(line.split(",", -1)[3]);
+      if (amount > 0) {
+        credits += amount;
+      } else {
+        debits -= amount;
+      }
+    }
+    s.append("T,")
+        .append(lines.size())
+        .append(',')
+        .append(credits)
+        .append(',')
+        .append(debits)
+        .append(',')
+        .append(opening + credits - debits)
+        .append('\n');
+    return s.toString();
+  }
+
+  private Response upload(UUID ledgerId, String kind, String source, String content) {
+    LinkedMultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+    form.add(
+        "file",
+        new ByteArrayResource(content.getBytes(StandardCharsets.US_ASCII)) {
+          @Override
+          public String getFilename() {
+            return kind.toLowerCase(java.util.Locale.ROOT) + ".csv";
+          }
+        });
+    JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory();
+    factory.setReadTimeout(Duration.ofSeconds(90));
+    return RestClient.builder()
+        .baseUrl("http://localhost:" + port)
+        .requestFactory(factory)
+        .build()
+        .post()
+        .uri(
+            "/v1/ledgers/{ledger}/inbound-files?kind={kind}&source={source}",
+            ledgerId,
+            kind,
+            source)
+        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+        .contentType(MediaType.MULTIPART_FORM_DATA)
+        .body(form)
+        .exchange((req, res) ->
+            new Response(
+                res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes(), json));
+  }
+
+  private static String sha256(String text) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256")
+                  .digest(text.getBytes(StandardCharsets.US_ASCII)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static String text(String sql, Object parameter) throws SQLException {
+    try (Connection connection = connectAsOwner();
+        PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setObject(1, parameter);
+      try (ResultSet rs = statement.executeQuery()) {
+        assertThat(rs.next()).as(sql).isTrue();
+        return rs.getString(1);
+      }
+    }
+  }
+
+  private void payoutSettings(PaymentFixture f, String token) {
     Response settings =
         call(
             HttpMethod.PUT,
@@ -278,18 +499,10 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
             "{\"schedule\":\"DAILY\",\"calendarCode\":\"FIX-UTC\",\"payoutLagBusinessDays\":1,"
                 + "\"minimumPayout\":{\"amount\":\"1.00\",\"currency\":\"USD\"},"
                 + "\"destinationToken\":\"dtok_"
-                + "fixturefixturefixture000\",\"destinationLast4\":\"4242\","
+                + token
+                + "\",\"destinationLast4\":\"4242\","
                 + "\"payoutsEnabled\":true,\"walletHoldBusinessDays\":0}");
     assertThat(settings.status()).as(settings.text()).isEqualTo(200);
-    BusinessCalendar calendar = new BusinessCalendar("FIX-UTC", ZoneOffset.UTC, Set.of());
-    LocalDate first = PayoutDates.onOrAfter(calendar, LocalDate.now(ZoneOffset.UTC));
-    UUID returned = assembledAndSubmitted(f, ledgerId, first);
-    Response r =
-        post("/v1/payouts/" + returned + "/returned", admin, "{\"reason\":\"ACCOUNT_CLOSED\"}");
-    assertThat(r.status()).as(r.text()).isEqualTo(200);
-    UUID paid = assembledAndSubmitted(f, ledgerId, calendar.nextBusinessDay(first));
-    r = post("/v1/payouts/" + paid + "/paid", admin, null);
-    assertThat(r.status()).as(r.text()).isEqualTo(200);
   }
 
   private UUID assembledAndSubmitted(PaymentFixture f, UUID ledgerId, LocalDate date) {
