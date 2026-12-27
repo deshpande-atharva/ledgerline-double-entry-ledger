@@ -110,11 +110,12 @@ testing {
                 implementation(libs.archunit)
                 implementation(libs.wiremock.standalone)
                 implementation(libs.json.schema.validator)
+                implementation(project(":processor-simulator"))
                 runtimeOnly(libs.junit.platform.launcher)
             }
             targets.all {
                 testTask.configure {
-                    useJUnitPlatform { excludeTags("timeout-probe") }
+                    useJUnitPlatform { excludeTags("timeout-probe", "official-camt-schema") }
                     timeout = testTaskTimeout
                     systemProperty("junit.jupiter.execution.timeout.default", testMethodTimeout)
                     systemProperty("ledgerline.postgres.image", postgresImage)
@@ -206,6 +207,39 @@ tasks.register<Test>("taskTimeoutProbe") {
     timeout = testTaskTimeout
     systemProperty("junit.jupiter.execution.timeout.default", "3h")
     outputs.upToDateWhen { false }
+}
+
+val officialCamtXsd =
+    providers.gradleProperty("officialCamtXsd")
+        .orElse(providers.environmentVariable("LEDGERLINE_OFFICIAL_CAMT_XSD"))
+        .getOrElse(".iso20022-official/camt.053.001.08.xsd")
+        .let { rootProject.file(it).absolutePath }
+
+tasks.register<Test>("officialCamtSchemaCheck") {
+    description = "Validates simulator-generated camt.053 statements against a local copy of the official schema."
+    group = "verification"
+    val unitTests = sourceSets.named("test").get()
+    testClassesDirs = unitTests.output.classesDirs
+    classpath = unitTests.runtimeClasspath
+    useJUnitPlatform { includeTags("official-camt-schema") }
+    timeout = testTaskTimeout
+    systemProperty("ledgerline.official-camt-xsd", officialCamtXsd)
+    outputs.upToDateWhen { false }
+    val xsdPath = officialCamtXsd
+    doFirst {
+        if (!File(xsdPath).isFile) {
+            throw GradleException(
+                """
+                Official camt.053.001.08 schema not found at $xsdPath.
+                Download camt.053.001.08.xsd from the ISO 20022 message catalogue
+                (https://www.iso20022.org/iso-20022-message-definitions, Bank-to-Customer Cash Management),
+                place it at .iso20022-official/camt.053.001.08.xsd in the repository root (git-ignored), or pass
+                -PofficialCamtXsd=<path> or LEDGERLINE_OFFICIAL_CAMT_XSD=<path> (relative to the repository root).
+                The official schema is licensed by SWIFT and must never be committed.
+                """.trimIndent(),
+            )
+        }
+    }
 }
 
 tasks.register<Test>("generateUpgradeFixture") {

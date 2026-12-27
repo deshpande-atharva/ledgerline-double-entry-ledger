@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Ledgerline camt.053 subset schema, derived from the public ISO 20022 message documentation;
+  not the official ISO 20022 schema.
+
+  It describes the subset of the bank-to-customer statement message camt.053.001.08 that Ledgerline
+  ingests (docs/RECONCILIATION.md lists it element by element). Element names, nesting, order and
+  the target namespace follow the published message definition, so that a document within the
+  subset is also a document of the message. Everything outside the subset is rejected, and some
+  optional elements of the message are required here. Conformance with the official schema is not
+  claimed; the optional officialCamtSchemaCheck build task validates generated statements against
+  a locally obtained official schema.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"
+           targetNamespace="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"
+           elementFormDefault="qualified">
+
+  <xs:element name="Document" type="Document"/>
+
+  <xs:complexType name="Document">
+    <xs:sequence>
+      <xs:element name="BkToCstmrStmt" type="BankToCustomerStatement"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="BankToCustomerStatement">
+    <xs:sequence>
+      <xs:element name="GrpHdr" type="GroupHeader"/>
+      <xs:element name="Stmt" type="AccountStatement"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="GroupHeader">
+    <xs:sequence>
+      <xs:element name="MsgId" type="Max35Text"/>
+      <xs:element name="CreDtTm" type="xs:dateTime"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="AccountStatement">
+    <xs:sequence>
+      <xs:element name="Id" type="Max35Text"/>
+      <xs:element name="CreDtTm" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="Acct" type="CashAccount"/>
+      <xs:element name="Bal" type="CashBalance" minOccurs="2" maxOccurs="2"/>
+      <xs:element name="Ntry" type="ReportEntry" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="CashAccount">
+    <xs:sequence>
+      <xs:element name="Id" type="AccountIdentification"/>
+      <xs:element name="Ccy" type="CurrencyCode"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="AccountIdentification">
+    <xs:choice>
+      <xs:element name="IBAN" type="IBANIdentifier"/>
+      <xs:element name="Othr" type="GenericAccountIdentification"/>
+    </xs:choice>
+  </xs:complexType>
+
+  <xs:complexType name="GenericAccountIdentification">
+    <xs:sequence>
+      <xs:element name="Id" type="Max34Text"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="CashBalance">
+    <xs:sequence>
+      <xs:element name="Tp" type="BalanceType"/>
+      <xs:element name="Amt" type="CurrencyAndAmount"/>
+      <xs:element name="CdtDbtInd" type="CreditDebitCode"/>
+      <xs:element name="Dt" type="DateChoice"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="BalanceType">
+    <xs:sequence>
+      <xs:element name="CdOrPrtry" type="BalanceTypeChoice"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="BalanceTypeChoice">
+    <xs:sequence>
+      <xs:element name="Cd" type="BalanceTypeCode"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:simpleType name="BalanceTypeCode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="OPBD"/>
+      <xs:enumeration value="CLBD"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="DateChoice">
+    <xs:sequence>
+      <xs:element name="Dt" type="xs:date"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ReportEntry">
+    <xs:sequence>
+      <xs:element name="Amt" type="CurrencyAndAmount"/>
+      <xs:element name="CdtDbtInd" type="CreditDebitCode"/>
+      <xs:element name="Sts" type="EntryStatus"/>
+      <xs:element name="BookgDt" type="DateChoice" minOccurs="0"/>
+      <xs:element name="ValDt" type="DateChoice" minOccurs="0"/>
+      <xs:element name="AcctSvcrRef" type="Max35Text" minOccurs="0"/>
+      <xs:element name="BkTxCd" type="BankTransactionCode"/>
+      <xs:element name="NtryDtls" type="EntryDetails" minOccurs="0"/>
+      <xs:element name="AddtlNtryInf" type="Max500Text" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="EntryStatus">
+    <xs:sequence>
+      <xs:element name="Cd" type="EntryStatusCode"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:simpleType name="EntryStatusCode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="BOOK"/>
+      <xs:enumeration value="PDNG"/>
+      <xs:enumeration value="INFO"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="BankTransactionCode">
+    <xs:sequence>
+      <xs:element name="Domn" type="BankTransactionCodeDomain" minOccurs="0"/>
+      <xs:element name="Prtry" type="ProprietaryBankTransactionCode" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="BankTransactionCodeDomain">
+    <xs:sequence>
+      <xs:element name="Cd" type="Code4"/>
+      <xs:element name="Fmly" type="BankTransactionCodeFamily"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="BankTransactionCodeFamily">
+    <xs:sequence>
+      <xs:element name="Cd" type="Code4"/>
+      <xs:element name="SubFmlyCd" type="Code4"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ProprietaryBankTransactionCode">
+    <xs:sequence>
+      <xs:element name="Cd" type="Max35Text"/>
+      <xs:element name="Issr" type="Max35Text" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="EntryDetails">
+    <xs:sequence>
+      <xs:element name="TxDtls" type="EntryTransaction" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="EntryTransaction">
+    <xs:sequence>
+      <xs:element name="Refs" type="TransactionReferences" minOccurs="0"/>
+      <xs:element name="RmtInf" type="RemittanceInformation" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="TransactionReferences">
+    <xs:sequence>
+      <xs:element name="AcctSvcrRef" type="Max35Text" minOccurs="0"/>
+      <xs:element name="EndToEndId" type="Max35Text" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="RemittanceInformation">
+    <xs:sequence>
+      <xs:element name="Ustrd" type="Max140Text" minOccurs="0" maxOccurs="10"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="CurrencyAndAmount">
+    <xs:simpleContent>
+      <xs:extension base="Amount">
+        <xs:attribute name="Ccy" type="CurrencyCode" use="required"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:simpleType name="Amount">
+    <xs:restriction base="xs:decimal">
+      <xs:fractionDigits value="5"/>
+      <xs:totalDigits value="18"/>
+      <xs:minInclusive value="0"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CreditDebitCode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="CRDT"/>
+      <xs:enumeration value="DBIT"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CurrencyCode">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{3,3}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="IBANIdentifier">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{2,2}[0-9]{2,2}[a-zA-Z0-9]{1,30}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Code4">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="4"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Max34Text">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="34"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Max35Text">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="35"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Max140Text">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="140"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Max500Text">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="500"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

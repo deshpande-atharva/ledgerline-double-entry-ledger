@@ -666,6 +666,36 @@ class ModuleBoundaryTest {
   }
 
   @Test
+  void theIso20022AdapterReadsXmlOnlyThroughTheJdkAndIsUsedByTheApplicationLayer() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.reconciliation.iso20022..")
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.reconciliation.iso20022..",
+            "com.ledgerline.reconciliation.domain..",
+            "java.lang..",
+            "java.util..",
+            "java.time..",
+            "java.math..",
+            "java.io..",
+            "java.net..",
+            "javax.xml..",
+            "org.xml.sax..")
+        .check(CLASSES);
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.reconciliation.iso20022..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.reconciliation.iso20022..",
+            "com.ledgerline.reconciliation.application..")
+        .check(CLASSES);
+  }
+
+  @Test
   void reconciliationPersistenceIsUsedOnlyByTheReconciliationApplicationLayer() {
     classes()
         .that()

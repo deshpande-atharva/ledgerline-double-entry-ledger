@@ -10,6 +10,7 @@ import com.ledgerline.reconciliation.domain.ParsedFile;
 import com.ledgerline.reconciliation.domain.PayoutStatusParser;
 import com.ledgerline.reconciliation.domain.RejectReason;
 import com.ledgerline.reconciliation.domain.SettlementReportParser;
+import com.ledgerline.reconciliation.iso20022.Camt053Parser;
 import com.ledgerline.reconciliation.persistence.InboundFileRepository;
 import com.ledgerline.reconciliation.persistence.ReferenceRepository;
 import com.ledgerline.reconciliation.persistence.ReferenceRepository.PayoutFileRef;
@@ -124,7 +125,10 @@ public class FileParsingService {
         }
         yield parsed;
       }
-      case BANK_STATEMENT -> BankStatementParser.parse(content, currencies);
+      case BANK_STATEMENT ->
+          Camt053Parser.looksLikeXml(content)
+              ? Camt053Parser.parse(content, currencies)
+              : BankStatementParser.parse(content, currencies);
     };
   }
 }

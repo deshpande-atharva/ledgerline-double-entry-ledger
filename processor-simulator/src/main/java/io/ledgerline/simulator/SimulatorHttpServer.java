@@ -49,9 +49,10 @@ import tools.jackson.databind.node.ObjectNode;
  * {...}}}), which answers with the simulated bank's payout status file and its labels, and {@code
  * POST /admin/bank-statements} (body {@code {"account", "currency", "date", "openingMinor",
  * "integrationCode", "paidPayouts": [{"payoutId", "amountMinor"}], "fee": {"descriptionPrefix",
- * "amountMinor"}, "seed", "rates"}}), which answers with the bank statement of that date, crediting
- * this simulator's deposits under its settlement terms and debiting the given paid payouts, and its
- * labels.
+ * "amountMinor"}, "seed", "rates", "format"}}), which answers with the bank statement of that date
+ * in the requested format ({@code LLBANKSTMT-1}, the default, or {@code camt.053.001.08}),
+ * crediting this simulator's deposits under its settlement terms and debiting the given paid
+ * payouts, and its labels.
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
@@ -369,9 +370,13 @@ public class SimulatorHttpServer implements SmartLifecycle {
     ObjectNode answer = json.createObjectNode();
     answer.put("lines", statement.lines());
     answer.put("closingMinor", statement.closingMinor());
-    answer.put("statementFileName", statement.fileName() + ".csv");
+    StatementFormat format = StatementFormat.parse(request.path("format").asString("LLBANKSTMT-1"));
+    answer.put("format", format == StatementFormat.CAMT_053 ? "camt.053.001.08" : "LLBANKSTMT-1");
+    answer.put(
+        "statementFileName",
+        statement.fileName() + (format == StatementFormat.CAMT_053 ? ".xml" : ".csv"));
     answer.put("labelsFileName", statement.fileName() + ".labels.jsonl");
-    answer.put("statement", statement.csv());
+    answer.put("statement", statement.content(format));
     answer.put("labels", statement.labels());
     return json.writeValueAsString(answer);
   }

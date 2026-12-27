@@ -31,7 +31,8 @@ import tools.jackson.databind.node.ObjectNode;
  * openingMinor}, a column line, {@code D,valueDate,bankReference,description,amountMinor,
  * counterpartyReference} lines (credits positive) and a trailer {@code T,count,creditsMinor,
  * debitsMinor,closingMinor}. Counterparty references are {@code STL:<integration>:<yyyyMMdd>} for a
- * deposit, {@code PAYOUT:<payoutId>} for a payout debit and {@code FEE} for a bank fee.
+ * deposit, {@code PAYOUT:<payoutId>} for a payout debit and {@code FEE} for a bank fee. The same
+ * statement is also written as camt.053.001.08 by {@link Camt053Writer}.
  */
 public final class BankStatementGenerator {
 
@@ -58,9 +59,20 @@ public final class BankStatementGenerator {
     public static final AgreedFee NONE = new AgreedFee("", 0);
   }
 
-  /** A generated statement: the file, the JSON Lines labels and the closing balance. */
+  /**
+   * A generated statement in both formats, the JSON Lines labels and the closing balance. The two
+   * formats carry the same lines.
+   */
   public record Statement(
-      String fileName, String csv, String labels, int lines, long closingMinor) {}
+      String fileName, String csv, String camt053, String labels, int lines, long closingMinor) {
+
+    public String content(StatementFormat format) {
+      return switch (format) {
+        case LLBANKSTMT -> csv;
+        case CAMT_053 -> camt053;
+      };
+    }
+  }
 
   private record Line(
       LocalDate valueDate, String bankReference, String description, long amount, String party) {}
@@ -270,9 +282,22 @@ public final class BankStatementGenerator {
         .append('\n');
     StringBuilder labelFile = new StringBuilder();
     labels.forEach(l -> labelFile.append(l).append('\n'));
+    String camt =
+        Camt053Writer.write(
+            account,
+            currency,
+            date,
+            openingMinor,
+            closing,
+            lines.stream()
+                .map(l ->
+                    new Camt053Writer.Entry(
+                        l.valueDate(), l.bankReference(), l.description(), l.amount(), l.party()))
+                .toList());
     return new Statement(
         "statement-" + account + "-" + currency + "-" + DAY.format(date),
         csv.toString(),
+        camt,
         labelFile.toString(),
         lines.size(),
         closing);

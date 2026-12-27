@@ -23,3 +23,6 @@ node_modules/
 
 # jqwik failure database
 .jqwik-database
+
+# Official ISO 20022 schemas (licensed; never committed)
+.iso20022-official/

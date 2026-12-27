@@ -11,6 +11,7 @@ import io.ledgerline.simulator.BankStatementGenerator;
 import io.ledgerline.simulator.BankStatementGenerator.AgreedFee;
 import io.ledgerline.simulator.BankStatementGenerator.PaidPayout;
 import io.ledgerline.simulator.SettlementTermsConfig;
+import io.ledgerline.simulator.StatementFormat;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,16 @@ class BankStatementReconciliationIT extends ReconciliationTestSupport {
   }
 
   private String simulated(Flow f, LocalDate date, long opening, AgreedFee fee) {
+    return simulated(f, date, opening, fee, StatementFormat.LLBANKSTMT, Map.of());
+  }
+
+  private String simulated(
+      Flow f,
+      LocalDate date,
+      long opening,
+      AgreedFee fee,
+      StatementFormat format,
+      Map<io.ledgerline.simulator.BankDiscrepancy, Double> rates) {
     return new BankStatementGenerator()
         .generate(
             "ACC-1",
@@ -70,8 +81,8 @@ class BankStatementReconciliationIT extends ReconciliationTestSupport {
             fee,
             TERMS,
             1,
-            Map.of())
-        .csv();
+            rates)
+        .content(format);
   }
 
   private UUID inTransitAccount(Setup s) {
@@ -359,6 +370,67 @@ class BankStatementReconciliationIT extends ReconciliationTestSupport {
       assertThat(stream(breaks(ledgerId, "")).map(x -> x.path("ruleSetVersion").asString()))
           .containsOnly(RuleSet.VERSION);
     }
+  }
+
+  @Test
+  void aCamt053StatementReconcilesExactlyAsTheSameStatementInCsv() {
+    Map<io.ledgerline.simulator.BankDiscrepancy, Double> rates =
+        Map.of(
+            io.ledgerline.simulator.BankDiscrepancy.UNKNOWN_CREDIT, 1.0,
+            io.ledgerline.simulator.BankDiscrepancy.UNEXPLAINED_FEE, 1.0);
+    Flow viaCsv = paidFlow();
+    Flow viaCamt = paidFlow();
+    AgreedFee fee = new AgreedFee("SERVICE", 2_500);
+
+    JsonNode csv =
+        uploaded(
+            viaCsv.s().ledgerId(),
+            "BANK_STATEMENT",
+            BANK,
+            simulated(viaCsv, viaCsv.date(), 1_000_000, fee, StatementFormat.LLBANKSTMT, rates));
+    JsonNode camt =
+        uploaded(
+            viaCamt.s().ledgerId(),
+            "BANK_STATEMENT",
+            BANK,
+            simulated(viaCamt, viaCamt.date(), 1_000_000, fee, StatementFormat.CAMT_053, rates));
+
+    assertThat(camt.path("status").asString()).as(camt.toString()).isEqualTo("RECONCILED");
+    assertThat(camt.path("formatVersion").asString()).isEqualTo("camt.053.001.08");
+    assertThat(csv.path("formatVersion").asString()).isEqualTo("LLBANKSTMT-1");
+    assertThat(versionedClassifications(fileId(camt)))
+        .isEqualTo(versionedClassifications(fileId(csv)))
+        .contains("DEPOSIT_MATCHED:" + RuleSet.VERSION, "UNEXPECTED_CREDIT:" + RuleSet.VERSION);
+    assertThat(openBreakKinds(viaCamt.s().ledgerId()))
+        .isEqualTo(openBreakKinds(viaCsv.s().ledgerId()))
+        .contains("UNEXPECTED_CREDIT", "UNEXPLAINED_FEE");
+    assertThat(bankTransactions(viaCamt.s().ledgerId()))
+        .isEqualTo(bankTransactions(viaCsv.s().ledgerId()))
+        .isEqualTo(3);
+    assertThat(postedBalance(viaCamt.s().bankCash()))
+        .isEqualTo(postedBalance(viaCsv.s().bankCash()));
+    assertVerifiesClean(viaCamt.s().ledgerId());
+  }
+
+  @Test
+  void aCamt053StatementOutsideTheSubsetIsRejectedWholeAndStagesNothing() {
+    Flow f = paidFlow();
+    String valid = simulated(f, f.date(), 0, AgreedFee.NONE, StatementFormat.CAMT_053, Map.of());
+    String invalid = valid.replaceFirst("<Sts>", "<RvslInd>true</RvslInd><Sts>");
+
+    JsonNode file = uploaded(f.s().ledgerId(), "BANK_STATEMENT", BANK, invalid);
+
+    assertThat(file.path("status").asString()).isEqualTo("REJECTED");
+    assertThat(file.path("rejectReason").asString()).isEqualTo("SCHEMA_INVALID");
+    assertThat(staged("bank_statement_lines", fileId(file))).isZero();
+    assertThat(bankTransactions(f.s().ledgerId())).isZero();
+
+    String doctype =
+        valid.replaceFirst(
+            "\\?>", "?>\n<!DOCTYPE Document [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>");
+    JsonNode hostile = uploaded(f.s().ledgerId(), "BANK_STATEMENT", BANK, doctype);
+    assertThat(hostile.path("rejectReason").asString()).isEqualTo("XML_DOCTYPE_FORBIDDEN");
+    assertThat(staged("bank_statement_lines", fileId(hostile))).isZero();
   }
 
   @Test
