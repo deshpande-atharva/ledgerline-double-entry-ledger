@@ -71,6 +71,12 @@ public class SettlementAdminService {
       throw new SettlementException(
           SettlementErrorCode.INVALID_CALENDAR, "unknown time zone " + timeZone);
     }
+    if (!references.knownTimeZone(zone.getId())) {
+      throw new SettlementException(
+          SettlementErrorCode.INVALID_CALENDAR,
+          "time zone %s is not in the database's zone list; use a region id such as Europe/Berlin or Etc/GMT-6"
+              .formatted(timeZone));
+    }
     if (!references.insertCalendar(code, zone, principal)) {
       throw new SettlementException(
           SettlementErrorCode.DUPLICATE_CALENDAR, "calendar " + code + " already exists");

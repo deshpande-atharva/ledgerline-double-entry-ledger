@@ -137,6 +137,18 @@ class SettlementJobIT extends SettlementTestSupport {
   }
 
   @Test
+  void aCalendarZoneThatTheDatabaseDoesNotListIsRejectedAsInvalidNotAsAnInternalError() {
+    Response offset =
+        post("/v1/business-calendars", admin, "{\"code\":\"OFFSET-ZONE\",\"timeZone\":\"+06:00\"}");
+    Response region =
+        post("/v1/business-calendars", admin, "{\"code\":\"GMT-ZONE\",\"timeZone\":\"Etc/GMT-6\"}");
+
+    assertThat(offset.status()).as(offset.text()).isEqualTo(422);
+    assertThat(offset.json().path("code").asString()).isEqualTo("INVALID_CALENDAR");
+    assertThat(region.status()).as(region.text()).isIn(201, 409);
+  }
+
+  @Test
   void capturesAndRefundsOfOneDaySettleInOneBatchAndThePostingClearsTheReceivable() {
     Setup s = setUp(STL_A, SIM_A, "USD", 250, "0.10");
     UUID first = capturedCard(s, "100.00", "USD");

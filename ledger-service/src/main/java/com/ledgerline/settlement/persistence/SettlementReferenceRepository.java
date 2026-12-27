@@ -31,6 +31,17 @@ public class SettlementReferenceRepository {
     this.jdbc = jdbc;
   }
 
+  /**
+   * Whether PostgreSQL knows the time zone by this name; the calendar table accepts only such
+   * zones, while Java also accepts ids such as fixed offsets that PostgreSQL does not list.
+   */
+  public boolean knownTimeZone(String zoneId) {
+    return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = :zone)")
+        .param("zone", zoneId)
+        .query(Boolean.class)
+        .single();
+  }
+
   /** Inserts a calendar unless one with the code exists; true if it was inserted. */
   public boolean insertCalendar(String code, ZoneId zone, PrincipalId createdBy) {
     return jdbc.sql(
