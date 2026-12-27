@@ -126,6 +126,8 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("approval_requests", List.of("INSERT", "SELECT")),
                 Map.entry("approval_events", List.of("INSERT", "SELECT")),
                 Map.entry("approval_policy", List.of("SELECT")),
+                Map.entry("adjustment_thresholds", List.of("SELECT")),
+                Map.entry("adjustment_thresholds_view", List.of("SELECT")),
                 Map.entry("approval_requests_view", List.of("SELECT")),
                 Map.entry("approval_policy_view", List.of("SELECT")),
                 Map.entry("approved_resolutions_view", List.of("SELECT"))));
@@ -454,6 +456,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
             "is_business_day(text,date)",
             "next_business_day_on_or_after(text,date)",
             "add_business_days(text,date,integer)",
+            "adjustment_threshold_at(uuid,character,timestamp with time zone)",
             "lock_period_administration(uuid)",
             "lock_period_gate(uuid,boolean)",
             "payment_transition_allowed(text,text,text)",

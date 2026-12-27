@@ -399,7 +399,8 @@ class LedgerLifecycleApiIT extends ApiIntegrationTest {
     }
 
     @Test
-    void adjustmentsArePostedWithAReasonAndOtherKindsAreRefused() {
+    void adjustmentsWithinTheThresholdArePostedWithAReasonAndOtherKindsAreRefused()
+        throws Exception {
       String target = postedTransaction();
       String adjustment =
           """
@@ -410,6 +411,12 @@ class LedgerLifecycleApiIT extends ApiIntegrationTest {
           """
               .formatted(target, usd.account("WRITE_OFF_EXPENSE"), usd.account("SUSPENSE"));
 
+      Response unapproved =
+          postTransaction(usd.ledgerId(), token, UUID.randomUUID().toString(), adjustment);
+      assertThat(unapproved.status()).as(unapproved.text()).isEqualTo(422);
+      assertThat(unapproved.code()).isEqualTo("ADJUSTMENT_REQUIRES_APPROVAL");
+
+      setAdjustmentThreshold(usd.ledgerId(), "USD", 10);
       Response posted =
           postTransaction(usd.ledgerId(), token, UUID.randomUUID().toString(), adjustment);
       assertThat(posted.status()).as(posted.text()).isEqualTo(201);

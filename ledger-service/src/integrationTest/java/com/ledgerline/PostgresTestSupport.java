@@ -8,6 +8,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -115,6 +116,26 @@ public abstract class PostgresTestSupport {
 
   protected static Connection connectAsOwner() throws SQLException {
     return ownerConnection(ledgerlineJdbcUrl());
+  }
+
+  /**
+   * Records, as the database owner, an adjustment approval threshold for a ledger and currency,
+   * effective now: adjustments of at most {@code thresholdMinor} that touch no protected account
+   * then post without an approval.
+   */
+  protected static void setAdjustmentThreshold(UUID ledgerId, String currency, long thresholdMinor)
+      throws SQLException {
+    try (Connection owner = connectAsOwner();
+        var insert =
+            owner.prepareStatement(
+                "INSERT INTO ledger.adjustment_thresholds"
+                    + " (ledger_id, currency, adjustment_threshold_minor, reason)"
+                    + " VALUES (?, ?, ?, 'test threshold')")) {
+      insert.setObject(1, ledgerId);
+      insert.setString(2, currency);
+      insert.setLong(3, thresholdMinor);
+      insert.executeUpdate();
+    }
   }
 
   /** A JDBC URL for another database in the test container, verified like the main one. */

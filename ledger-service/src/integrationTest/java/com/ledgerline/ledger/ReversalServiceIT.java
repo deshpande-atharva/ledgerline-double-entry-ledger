@@ -158,8 +158,12 @@ class ReversalServiceIT extends SpringIntegrationTest {
   }
 
   @Test
-  void adjustmentRequiresAReasonAndMayLinkToATransactionOfTheSameLedger() {
+  void adjustmentRequiresAReasonAndMayLinkToATransactionOfTheSameLedger() throws Exception {
     PostingResult funding = s.fundWallet(500);
+    assertRejected(
+        () -> adjustment(funding.transactionId(), "over the threshold"),
+        LedgerErrorCode.ADJUSTMENT_REQUIRES_APPROVAL);
+    setAdjustmentThreshold(s.ledgerId().value(), "USD", 5);
     PostingResult adjustment =
         posting.post(
             TestPrincipals.SYSTEM,

@@ -106,10 +106,12 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
   }
 
   private void ledgerFlows(
-      PaymentFixture f, UUID ledgerId, UUID cash, UUID wallet, UUID merchantPayable) {
+      PaymentFixture f, UUID ledgerId, UUID cash, UUID wallet, UUID merchantPayable)
+      throws SQLException {
     UUID transfer =
         created(postTransaction(ledgerId, admin, key(), transfer(cash, wallet, "40.00", "USD")));
     created(postWithKey("/v1/transactions/" + transfer + "/reversal", admin, key(), null));
+    setAdjustmentThreshold(ledgerId, "USD", 10);
     created(
         postTransaction(
             ledgerId,

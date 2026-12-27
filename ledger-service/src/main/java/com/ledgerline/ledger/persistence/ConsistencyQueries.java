@@ -411,9 +411,11 @@ public class ConsistencyQueries {
   }
 
   /**
-   * INV-49: posted adjustments that touch a protected account (bank cash, settlement clearing,
-   * payouts in transit, a merchant payable) and were recorded since the approval policy started, or
-   * that carry an approval id, without an executed ADJUSTMENT or WRITE_OFF approval naming them.
+   * INV-49: posted adjustments without an executed ADJUSTMENT or WRITE_OFF approval naming them
+   * that carry an approval id, touch a protected account (bank cash, settlement clearing, payouts
+   * in transit, a merchant payable) and were recorded since protection started, or were recorded
+   * since every adjustment came under approval with a per-currency debit total above the ledger's
+   * threshold then in effect.
    */
   public List<ConsistencyIssue> protectedAdjustmentIssues(LedgerId ledgerId, int limit) {
     return jdbc.sql(
@@ -427,7 +429,14 @@ public class ConsistencyQueries {
                 + "           AND (a.system_role IN"
                 + "                  ('BANK_CASH', 'SETTLEMENT_CLEARING', 'PAYOUTS_IN_TRANSIT')"
                 + "                OR EXISTS (SELECT 1 FROM ledger.merchants_view m"
-                + "                           WHERE m.payable_account_id = a.id)))))"
+                + "                           WHERE m.payable_account_id = a.id))))"
+                + "     OR (t.created_at >= (SELECT all_adjustments_from"
+                + "                          FROM ledger.approval_policy_view)"
+                + "       AND EXISTS (SELECT 1 FROM ledger.entries e"
+                + "         WHERE e.transaction_id = t.id AND e.direction = 'DEBIT'"
+                + "         GROUP BY e.currency"
+                + "         HAVING sum(e.amount_minor) > ledger.adjustment_threshold_at("
+                + "           t.ledger_id, e.currency, t.created_at))))"
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.approval_requests_view r"
                 + "     WHERE r.executed_transaction_id = t.id AND r.ledger_id = t.ledger_id"
                 + "       AND r.status = 'EXECUTED' AND r.action IN ('ADJUSTMENT', 'WRITE_OFF')"

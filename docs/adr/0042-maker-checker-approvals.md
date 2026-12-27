@@ -40,6 +40,29 @@ Option 2.
 - Protected adjustments and write-offs made before this change are grandfathered by a recorded
   policy start time, used by the verifier.
 
+## Amendment: every adjustment, with per-ledger thresholds
+
+Protection first covered only adjustments of protected accounts; any other manual adjustment
+(for example expense against suspense) could still be posted by one key. Now every manual
+`ADJUSTMENT` needs an executed approval unless it touches no protected account and, in each
+currency, its debit total is at most the ledger's adjustment threshold for that currency.
+
+- Thresholds are an append-only history in `ledger.adjustment_thresholds` (ledger, currency,
+  `adjustment_threshold_minor`, `effective_from`, reason, `set_by`); the latest row in effect
+  applies, and with none recorded the threshold is 0, so every adjustment needs an approval.
+- Raising a threshold relaxes a control, so it is admin-only and enforced by the database: only
+  the owner role can insert a threshold, the runtime role can only read one, and rows are never
+  updated or deleted. No API key, whatever its scopes, can change a threshold. An approval
+  workflow for thresholds was considered and rejected: two colluding keys could then disable
+  maker-checker for a ledger, which is what the control exists to prevent.
+- The posting engine refuses an unapproved adjustment above the threshold
+  (`422 ADJUSTMENT_REQUIRES_APPROVAL`); the same deferred trigger refuses it at commit (`LL170`),
+  using the threshold in effect when the transaction was recorded.
+- System postings (holds, captures, settlement, payouts, bank cash, FX, reversals) are other
+  transaction kinds and are unaffected.
+- Adjustments recorded before `approval_policy.all_adjustments_from` are grandfathered; the
+  verifier checks those recorded since against the threshold then in effect.
+
 ## Consequences
 
 - Principals are API keys, not people. Two keys held by one person defeat the control; real

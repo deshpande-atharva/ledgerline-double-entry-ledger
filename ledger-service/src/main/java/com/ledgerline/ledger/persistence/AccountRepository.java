@@ -93,6 +93,18 @@ public class AccountRepository {
         .list();
   }
 
+  /**
+   * The largest per-currency debit total of an adjustment that touches no protected account and may
+   * post without an approval, as now in effect for the ledger; 0 when none is recorded.
+   */
+  public long adjustmentThreshold(LedgerId ledgerId, CurrencyCode currency) {
+    return jdbc.sql("SELECT ledger.adjustment_threshold_at(:ledgerId, :currency, now())")
+        .param("ledgerId", ledgerId.value())
+        .param("currency", currency.value())
+        .query(Long.class)
+        .single();
+  }
+
   /** The account of a ledger that holds {@code role} for {@code currency}, if there is one. */
   public Optional<Account> findByRole(LedgerId ledgerId, CurrencyCode currency, SystemRole role) {
     return jdbc.sql(

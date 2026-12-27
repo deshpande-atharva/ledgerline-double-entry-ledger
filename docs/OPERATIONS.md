@@ -524,9 +524,25 @@ A write-off settles a bank statement break with a correcting entry, and needs tw
 2. A second key with `ledger:approve` approves it (`POST /v1/approval-requests/{id}/approve`). In
    one transaction the adjustment is posted and the break resolved `WRITTEN_OFF` with it; the
    database rejects a write-off without its executed approval.
-3. An `ADJUSTMENT` of bank cash, settlement clearing, payouts in transit or a merchant payable
-   posted directly is refused (`422 ADJUSTMENT_REQUIRES_APPROVAL`); propose it with action
+3. Any manual `ADJUSTMENT` posted directly is refused (`422 ADJUSTMENT_REQUIRES_APPROVAL`)
+   unless it touches no protected account (bank cash, settlement clearing, payouts in transit, a
+   merchant payable) and is within its ledger's adjustment threshold; propose it with action
    `ADJUSTMENT` instead.
+
+### Adjustment thresholds
+
+By default every manual adjustment needs an approval. A ledger may exempt small adjustments of
+unprotected accounts per currency. Only the database owner role can record a threshold; the
+application cannot, and recorded thresholds are never changed or deleted. A new row takes effect
+from its `effective_from` (default now) and supersedes earlier rows:
+
+```sql
+-- connected as ledgerline_owner
+INSERT INTO ledger.adjustment_thresholds (ledger_id, currency, adjustment_threshold_minor, reason)
+VALUES ('<ledger id>', 'USD', 500, 'small suspense clean-ups up to 5.00');
+```
+
+To withdraw an exemption, insert a threshold of 0. `set_by` records the database user.
 
 ### Approvals
 

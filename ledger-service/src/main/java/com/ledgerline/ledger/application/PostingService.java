@@ -5,6 +5,7 @@ import com.ledgerline.ledger.domain.AccountBalance;
 import com.ledgerline.ledger.domain.AccountId;
 import com.ledgerline.ledger.domain.AccountingPeriod;
 import com.ledgerline.ledger.domain.BalanceSnapshot;
+import com.ledgerline.ledger.domain.Direction;
 import com.ledgerline.ledger.domain.EntryLine;
 import com.ledgerline.ledger.domain.EntryStatus;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
@@ -24,6 +25,7 @@ import com.ledgerline.ledger.persistence.EntryRepository;
 import com.ledgerline.ledger.persistence.LedgerRepository;
 import com.ledgerline.ledger.persistence.PeriodRepository;
 import com.ledgerline.ledger.persistence.TransactionRepository;
+import com.ledgerline.shared.money.CurrencyCode;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
@@ -36,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
@@ -196,6 +199,7 @@ public class PostingService {
                 + protectedAccounts
                 + " needs an approved approval request; propose it through the approvals API");
       }
+      requireWithinThreshold(command);
     }
     command.adjustsTransaction().ifPresent(adjusted -> requireInLedger(adjusted, command));
 
@@ -273,6 +277,29 @@ public class PostingService {
       throw new LedgerException(
           LedgerErrorCode.PERIOD_CLOSED,
           "the accounting period covering " + effectiveAt + " is closed");
+    }
+  }
+
+  private void requireWithinThreshold(PostingCommand command) {
+    Map<CurrencyCode, Long> debits = new TreeMap<>();
+    for (EntryLine line : command.lines()) {
+      if (line.direction() == Direction.DEBIT) {
+        debits.merge(line.amount().currency(), line.amount().amountMinor(), Math::addExact);
+      }
+    }
+    for (Map.Entry<CurrencyCode, Long> debit : debits.entrySet()) {
+      long threshold = accounts.adjustmentThreshold(command.ledgerId(), debit.getKey());
+      if (debit.getValue() > threshold) {
+        throw new LedgerException(
+            LedgerErrorCode.ADJUSTMENT_REQUIRES_APPROVAL,
+            "an adjustment of "
+                + debit.getValue()
+                + " minor units of "
+                + debit.getKey().value()
+                + " exceeds the ledger's approval threshold of "
+                + threshold
+                + "; propose it through the approvals API");
+      }
     }
   }
 
