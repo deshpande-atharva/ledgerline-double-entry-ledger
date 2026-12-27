@@ -16,6 +16,7 @@
     {"name": "subject_id", "type": ["null", "string"], "default": null},
     {"name": "expected_minor", "type": ["null", "long"], "default": null},
     {"name": "actual_minor", "type": ["null", "long"], "default": null},
-    {"name": "opened_at", "type": {"type": "long", "logicalType": "timestamp-micros"}}
+    {"name": "opened_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "rule_set_version", "type": "string", "default": "recon-1", "doc": "The version of the reconciliation rule set that opened the break; events recorded before versioning carry the first rule set."}
   ]
 }

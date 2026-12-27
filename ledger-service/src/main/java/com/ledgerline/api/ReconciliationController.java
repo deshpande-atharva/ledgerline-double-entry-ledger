@@ -136,7 +136,9 @@ class ReconciliationController {
       UUID adjustmentTransactionId,
       String openedAt,
       String resolvedAt,
-      UUID resolvedBy) {}
+      UUID resolvedBy,
+      @Schema(description = "The version of the reconciliation rule set that opened the break.")
+          String ruleSetVersion) {}
 
   @Schema(name = "ReconciliationBreakPage")
   record BreakPage(List<BreakResponse> breaks, String nextCursor) {}
@@ -536,6 +538,7 @@ class ReconciliationController {
         b.adjustmentTransactionId().orElse(null),
         b.openedAt().toString(),
         b.resolvedAt().map(Instant::toString).orElse(null),
-        b.resolvedBy().orElse(null));
+        b.resolvedBy().orElse(null),
+        b.ruleSetVersion());
   }
 }

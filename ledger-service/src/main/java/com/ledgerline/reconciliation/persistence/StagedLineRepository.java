@@ -2,6 +2,7 @@ package com.ledgerline.reconciliation.persistence;
 
 import com.ledgerline.reconciliation.domain.ParsedFile;
 import com.ledgerline.reconciliation.domain.ReportLineClass;
+import com.ledgerline.reconciliation.domain.RuleSet;
 import com.ledgerline.reconciliation.domain.StatementLineClass;
 import com.ledgerline.reconciliation.domain.StatusLineClass;
 import java.time.Instant;
@@ -153,7 +154,9 @@ public class StagedLineRepository {
       UUID lineId, ReportLineClass classification, Optional<UUID> itemId, Instant at) {
     jdbc.sql(
             "UPDATE ledger.settlement_report_lines SET classification = :class,"
-                + " matched_item_id = :item, classified_at = :at WHERE id = :id")
+                + " matched_item_id = :item, classified_at = :at, rule_set_version = :rules"
+                + " WHERE id = :id")
+        .param("rules", RuleSet.VERSION)
         .param("id", lineId)
         .param("class", classification.name())
         .param("item", itemId.orElse(null))
@@ -163,8 +166,9 @@ public class StagedLineRepository {
 
   public void classifyStatusLine(UUID lineId, StatusLineClass classification, Instant at) {
     jdbc.sql(
-            "UPDATE ledger.payout_status_lines SET classification = :class, classified_at = :at"
-                + " WHERE id = :id")
+            "UPDATE ledger.payout_status_lines SET classification = :class, classified_at = :at,"
+                + " rule_set_version = :rules WHERE id = :id")
+        .param("rules", RuleSet.VERSION)
         .param("id", lineId)
         .param("class", classification.name())
         .param("at", Sql.ts(at))
@@ -182,7 +186,9 @@ public class StagedLineRepository {
     jdbc.sql(
             "UPDATE ledger.bank_statement_lines SET classification = :class,"
                 + " matched_batch_id = :batch, matched_payout_id = :payout,"
-                + " transaction_id = :txn, late = :late, classified_at = :at WHERE id = :id")
+                + " transaction_id = :txn, late = :late, classified_at = :at,"
+                + " rule_set_version = :rules WHERE id = :id")
+        .param("rules", RuleSet.VERSION)
         .param("id", lineId)
         .param("class", classification.name())
         .param("batch", batchId.orElse(null))

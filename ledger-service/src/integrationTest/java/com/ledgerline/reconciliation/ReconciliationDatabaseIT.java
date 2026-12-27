@@ -3,6 +3,7 @@ package com.ledgerline.reconciliation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.ledgerline.reconciliation.domain.RuleSet;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -111,6 +112,32 @@ class ReconciliationDatabaseIT extends ReconciliationTestSupport {
   }
 
   @Test
+  void ruleSetVersionsAreRecordedWithClassificationsAndNeverChange() {
+    String line = " WHERE id = '" + depositLine + "'";
+    assertThat(
+            text(
+                "SELECT rule_set_version FROM ledger.bank_statement_lines WHERE id = ?",
+                depositLine))
+        .isEqualTo(RuleSet.VERSION);
+    rejected("LL160", "UPDATE ledger.bank_statement_lines SET rule_set_version = 'other'" + line);
+    rejected(
+        "LL160",
+        "UPDATE ledger.reconciliation_breaks SET rule_set_version = 'other' WHERE id = '"
+            + openBreak
+            + "'");
+    rejected(
+        "23514",
+        "ALTER TABLE ledger.bank_statement_lines DISABLE TRIGGER bank_statement_lines_guarded",
+        "UPDATE ledger.bank_statement_lines SET rule_set_version = NULL" + line);
+    rejected(
+        "23514",
+        "ALTER TABLE ledger.reconciliation_breaks DISABLE TRIGGER reconciliation_breaks_guarded",
+        "UPDATE ledger.reconciliation_breaks SET rule_set_version = 'Not A Version' WHERE id = '"
+            + openBreak
+            + "'");
+  }
+
+  @Test
   void stagedLinesAreClassifiedOnceAndRetained() {
     String line = " WHERE id = '" + depositLine + "'";
     rejected("LL160", "UPDATE ledger.bank_statement_lines SET amount_minor = 1" + line);
@@ -150,10 +177,12 @@ class ReconciliationDatabaseIT extends ReconciliationTestSupport {
         "ALTER TABLE ledger.bank_statement_lines DISABLE TRIGGER bank_statement_lines_guarded",
         "INSERT INTO ledger.bank_statement_lines (id, file_id, line_no, value_date,"
             + " bank_reference, description, amount_minor, counterparty_reference,"
-            + " classification, matched_batch_id, transaction_id, classified_at)"
+            + " classification, matched_batch_id, transaction_id, classified_at,"
+            + " rule_set_version)"
             + " SELECT gen_random_uuid(), file_id, 99, value_date, bank_reference, description,"
             + " amount_minor, counterparty_reference, classification, matched_batch_id,"
-            + " gen_random_uuid(), classified_at FROM ledger.bank_statement_lines"
+            + " gen_random_uuid(), classified_at, rule_set_version"
+            + " FROM ledger.bank_statement_lines"
             + " WHERE id = '"
             + depositLine
             + "'");
@@ -187,8 +216,9 @@ class ReconciliationDatabaseIT extends ReconciliationTestSupport {
         "LL162",
         "SET CONSTRAINTS ledger.reconciliation_breaks_event_recorded IMMEDIATE",
         "INSERT INTO ledger.reconciliation_breaks (id, ledger_id, currency, file_kind, kind,"
-            + " subject_type, dedupe_key) SELECT gen_random_uuid(), ledger_id, currency,"
-            + " file_kind, kind, subject_type, 'forged' FROM ledger.reconciliation_breaks"
+            + " subject_type, dedupe_key, rule_set_version) SELECT gen_random_uuid(),"
+            + " ledger_id, currency, file_kind, kind, subject_type, 'forged', rule_set_version"
+            + " FROM ledger.reconciliation_breaks"
             + " WHERE id = '"
             + openBreak
             + "'");

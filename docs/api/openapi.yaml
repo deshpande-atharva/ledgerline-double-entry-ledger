@@ -8539,6 +8539,10 @@ components:
         resolvedBy:
           type: string
           format: uuid
+        ruleSetVersion:
+          type: string
+          description: The version of the reconciliation rule set that opened the
+            break.
         status:
           type: string
           enum:

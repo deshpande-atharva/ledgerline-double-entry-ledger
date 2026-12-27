@@ -157,11 +157,12 @@ class ReconciliationVerificationIT extends ReconciliationTestSupport {
           "DROP INDEX ledger.bank_statement_lines_one_deposit_per_batch",
           "INSERT INTO ledger.bank_statement_lines (id, file_id, line_no, value_date,"
               + " bank_reference, description, amount_minor, counterparty_reference,"
-              + " classification, matched_batch_id, transaction_id, classified_at)"
+              + " classification, matched_batch_id, transaction_id, classified_at,"
+              + " rule_set_version)"
               + " SELECT '%s', file_id, 99, value_date, bank_reference, description,"
                   .formatted(duplicate)
               + " amount_minor, counterparty_reference, classification, matched_batch_id,"
-              + " '%s', classified_at FROM ledger.bank_statement_lines WHERE id = '%s'"
+              + " '%s', classified_at, rule_set_version FROM ledger.bank_statement_lines WHERE id = '%s'"
                   .formatted(capture, line("DEPOSIT_MATCHED")));
 
       VerificationRun run = verify();
@@ -190,7 +191,8 @@ class ReconciliationVerificationIT extends ReconciliationTestSupport {
     reconcileOneStatement();
     tamper(
         List.of("bank_statement_lines bank_statement_lines_guarded"),
-        "UPDATE ledger.bank_statement_lines SET classification = NULL, classified_at = NULL"
+        "UPDATE ledger.bank_statement_lines SET classification = NULL, classified_at = NULL,"
+            + " rule_set_version = NULL"
             + " WHERE id = '"
             + line("UNEXPECTED_CREDIT")
             + "'");

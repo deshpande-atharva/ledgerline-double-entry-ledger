@@ -8,6 +8,7 @@ import com.ledgerline.events.v1.InboundFileIngested;
 import com.ledgerline.events.v1.ReconciliationBreakOpened;
 import com.ledgerline.events.v1.ReconciliationBreakResolved;
 import com.ledgerline.outbox.EventTopics;
+import com.ledgerline.reconciliation.domain.RuleSet;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -130,6 +131,10 @@ class ReconciliationEventsIT extends EventsIntegrationTest {
         .isEqualTo("UNEXPECTED_CREDIT");
     assertThat(((ReconciliationBreakResolved) ofBreak.get(1).event()).getResolution())
         .isEqualTo("FALSE_POSITIVE");
+    assertThat(ofBreak)
+        .extracting(
+            p -> p.event().get(p.event().getSchema().getField("rule_set_version").pos()).toString())
+        .containsExactly(RuleSet.VERSION, RuleSet.VERSION);
     assertThat(ofBreak)
         .extracting(p -> envelope(p.event()).getAggregateVersion())
         .containsExactly(1L, 2L);

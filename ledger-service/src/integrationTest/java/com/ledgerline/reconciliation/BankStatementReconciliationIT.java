@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.reconciliation.application.ReconciliationConsistencyReader;
+import com.ledgerline.reconciliation.domain.RuleSet;
 import com.ledgerline.verification.VerificationRun;
 import io.ledgerline.simulator.BankStatementGenerator;
 import io.ledgerline.simulator.BankStatementGenerator.AgreedFee;
@@ -295,6 +296,69 @@ class BankStatementReconciliationIT extends ReconciliationTestSupport {
     VerificationRun run =
         verification.run(LedgerId.of(s.ledgerId()), VerificationRun.Trigger.ON_DEMAND, null);
     assertThat(run.violations()).isEmpty();
+  }
+
+  /** The classifications of a file's lines, in order, with the rule set version of each. */
+  private static List<String> versionedClassifications(UUID fileId) {
+    return rows(
+        "SELECT classification || ':' || rule_set_version"
+            + " FROM ledger.bank_statement_lines WHERE file_id = ? ORDER BY line_no",
+        fileId);
+  }
+
+  private String mixedStatement(Flow f) {
+    LocalDate d = f.date();
+    return statement(
+        "USD",
+        d,
+        0,
+        List.of(
+            d + ",R-1,PROCESSOR SETTLEMENT," + f.net() + "," + depositReference(BS_A, d),
+            d + ",R-2,INCOMING TRANSFER,4200,REF-9",
+            d
+                + ",R-3,MERCHANT PAYOUT,"
+                + -(payoutAmount(f.payout()) - 5)
+                + ",PAYOUT:"
+                + payoutId(f.payout()),
+            d + ",R-4,UNEXPLAINED CHARGE,-700,FEE",
+            d + ",R-4,UNEXPLAINED CHARGE,-700,FEE"));
+  }
+
+  @Test
+  void theSameInputsUnderTheSameRuleSetVersionGiveTheSameClassifications() {
+    Flow first = paidFlow();
+    Flow second = paidFlow();
+
+    JsonNode a = uploaded(first.s().ledgerId(), "BANK_STATEMENT", BANK, mixedStatement(first));
+    JsonNode b = uploaded(second.s().ledgerId(), "BANK_STATEMENT", BANK, mixedStatement(second));
+
+    assertThat(versionedClassifications(fileId(a)))
+        .containsExactly(
+            "DEPOSIT_MATCHED:" + RuleSet.VERSION,
+            "UNEXPECTED_CREDIT:" + RuleSet.VERSION,
+            "PAYOUT_AMOUNT_MISMATCH:" + RuleSet.VERSION,
+            "UNEXPLAINED_FEE:" + RuleSet.VERSION,
+            "DUPLICATE_LINE:" + RuleSet.VERSION)
+        .isEqualTo(versionedClassifications(fileId(b)));
+    assertThat(openBreakKinds(first.s().ledgerId()))
+        .isEqualTo(openBreakKinds(second.s().ledgerId()));
+    for (Flow f : List.of(first, second)) {
+      UUID ledgerId = f.s().ledgerId();
+      assertThat(
+              rows(
+                  "SELECT DISTINCT rule_set_version FROM ledger.reconciliation_breaks"
+                      + " WHERE ledger_id = ?",
+                  ledgerId))
+          .containsExactly(RuleSet.VERSION);
+      assertThat(
+              rows(
+                  "SELECT DISTINCT rule_set_version FROM ledger.reconciliation_expectations"
+                      + " WHERE ledger_id = ?",
+                  ledgerId))
+          .containsExactly(RuleSet.VERSION);
+      assertThat(stream(breaks(ledgerId, "")).map(x -> x.path("ruleSetVersion").asString()))
+          .containsOnly(RuleSet.VERSION);
+    }
   }
 
   @Test

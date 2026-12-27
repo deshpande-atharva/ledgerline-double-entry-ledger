@@ -1,5 +1,6 @@
 package com.ledgerline.reconciliation.persistence;
 
+import com.ledgerline.reconciliation.domain.RuleSet;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -51,8 +52,9 @@ public class ExpectationRepository {
     jdbc.sql(
             "INSERT INTO ledger.reconciliation_expectations (subject_type, subject_id, ledger_id,"
                 + " currency, source, file_id, expected_on, expected_minor, created_at,"
-                + " updated_at) VALUES (:type, :subject, :ledger, :currency, :source, :file,"
-                + " :on, :minor, :at, :at) ON CONFLICT DO NOTHING")
+                + " updated_at, rule_set_version) VALUES (:type, :subject, :ledger, :currency,"
+                + " :source, :file, :on, :minor, :at, :at, :rules) ON CONFLICT DO NOTHING")
+        .param("rules", RuleSet.VERSION)
         .param("type", type.name())
         .param("subject", subjectId)
         .param("ledger", ledgerId)

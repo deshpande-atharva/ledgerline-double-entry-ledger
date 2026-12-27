@@ -87,6 +87,7 @@ class ReconciliationEvents {
                     b.expectedMinor().isPresent() ? b.expectedMinor().getAsLong() : null)
                 .setActualMinor(b.actualMinor().isPresent() ? b.actualMinor().getAsLong() : null)
                 .setOpenedAt(b.openedAt())
+                .setRuleSetVersion(b.ruleSetVersion())
                 .build());
   }
 
@@ -115,6 +116,7 @@ class ReconciliationEvents {
                     b.adjustmentTransactionId().map(UUID::toString).orElse(null))
                 .setResolvedAt(at)
                 .setResolvedBy(b.resolvedBy().orElseThrow().toString())
+                .setRuleSetVersion(b.ruleSetVersion())
                 .build());
   }
 }

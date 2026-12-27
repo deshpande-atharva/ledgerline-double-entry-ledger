@@ -5,7 +5,10 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 
-/** A recorded reconciliation break. A resolved break is final. */
+/**
+ * A recorded reconciliation break, with the version of the rule set that opened it. A resolved
+ * break is final.
+ */
 public record ReconciliationBreak(
     UUID id,
     UUID ledgerId,
@@ -25,4 +28,5 @@ public record ReconciliationBreak(
     Optional<UUID> adjustmentTransactionId,
     Instant openedAt,
     Optional<Instant> resolvedAt,
-    Optional<UUID> resolvedBy) {}
+    Optional<UUID> resolvedBy,
+    String ruleSetVersion) {}

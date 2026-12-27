@@ -5,6 +5,7 @@ import com.ledgerline.reconciliation.domain.BreakKind;
 import com.ledgerline.reconciliation.domain.FileKind;
 import com.ledgerline.reconciliation.domain.ReconciliationBreak;
 import com.ledgerline.reconciliation.domain.Resolution;
+import com.ledgerline.reconciliation.domain.RuleSet;
 import com.ledgerline.reconciliation.domain.SubjectType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -24,7 +25,8 @@ public class BreakRepository {
   private static final String COLUMNS =
       "id, ledger_id, currency, file_kind, kind, file_id, line_id, subject_type, subject_id,"
           + " expected_minor, actual_minor, detail, status, resolution, resolution_note,"
-          + " adjustment_transaction_id, opened_at, resolved_at, resolved_by_api_key_id";
+          + " adjustment_transaction_id, opened_at, resolved_at, resolved_by_api_key_id,"
+          + " rule_set_version";
 
   private final JdbcClient jdbc;
 
@@ -53,9 +55,9 @@ public class BreakRepository {
         jdbc.sql(
                 "INSERT INTO ledger.reconciliation_breaks (id, ledger_id, currency, file_kind,"
                     + " kind, file_id, line_id, subject_type, subject_id, expected_minor,"
-                    + " actual_minor, detail, dedupe_key, opened_at) VALUES (:id, :ledger,"
-                    + " :currency, :fileKind, :kind, :file, :line, :subjectType, :subject,"
-                    + " :expected, :actual, :detail, :dedupe, :at)"
+                    + " actual_minor, detail, dedupe_key, opened_at, rule_set_version) VALUES (:id,"
+                    + " :ledger, :currency, :fileKind, :kind, :file, :line, :subjectType,"
+                    + " :subject, :expected, :actual, :detail, :dedupe, :at, :rules)"
                     + " ON CONFLICT (dedupe_key) DO NOTHING")
             .param("id", id)
             .param("ledger", b.ledgerId())
@@ -70,6 +72,7 @@ public class BreakRepository {
             .param("actual", Sql.boxed(b.actualMinor()))
             .param("detail", b.detail().orElse(null))
             .param("dedupe", b.dedupeKey())
+            .param("rules", RuleSet.VERSION)
             .param("at", Sql.ts(at))
             .update();
     return rows == 1 ? Optional.of(id) : Optional.empty();
@@ -252,6 +255,7 @@ public class BreakRepository {
         Sql.uuid(rs, "adjustment_transaction_id"),
         Sql.instant(rs, "opened_at"),
         Sql.optionalInstant(rs, "resolved_at"),
-        Sql.uuid(rs, "resolved_by_api_key_id"));
+        Sql.uuid(rs, "resolved_by_api_key_id"),
+        rs.getString("rule_set_version"));
   }
 }

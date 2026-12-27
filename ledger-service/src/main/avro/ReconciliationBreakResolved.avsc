@@ -13,6 +13,7 @@
     {"name": "resolution", "type": "string"},
     {"name": "adjustment_transaction_id", "type": ["null", "string"], "default": null, "doc": "The ADJUSTMENT a WRITTEN_OFF break is linked to."},
     {"name": "resolved_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
-    {"name": "resolved_by", "type": "string"}
+    {"name": "resolved_by", "type": "string"},
+    {"name": "rule_set_version", "type": "string", "default": "recon-1", "doc": "The version of the reconciliation rule set that opened the break; events recorded before versioning carry the first rule set."}
   ]
 }
