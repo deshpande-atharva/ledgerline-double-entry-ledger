@@ -344,8 +344,10 @@ class PayoutController {
       operationId = "restartPayoutJob",
       summary = "Restart a failed payout job",
       description =
-          "Requires scope ledger:admin. Runs the job again from where it failed. A completed or"
-              + " running execution is rejected with 409 PAYOUT_JOB_NOT_RESTARTABLE.")
+          "Requires scope ledger:admin. Runs the job again from where it failed. An execution"
+              + " still marked running whose process ended is marked failed first. A completed"
+              + " execution is rejected with 409 PAYOUT_JOB_NOT_RESTARTABLE, and one that a"
+              + " process still runs with 409 PAYOUT_JOB_RUNNING.")
   @PostMapping(
       path = "/v1/payout-jobs/{executionId}/restart",
       produces = MediaType.APPLICATION_JSON_VALUE)

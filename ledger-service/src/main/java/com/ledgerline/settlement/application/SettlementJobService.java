@@ -136,6 +136,7 @@ public class SettlementJobService {
         throw running(integrationCode, ledgerId, currency, settlementDate);
       }
       try {
+        recoverAbandoned(parameters);
         JobExecution execution = operator.start(job, parameters);
         if (execution.getStatus() != BatchStatus.COMPLETED) {
           log.error(
@@ -190,14 +191,14 @@ public class SettlementJobService {
   }
 
   /**
-   * Runs the batch of a failed or stopped execution again, from its failed step.
+   * Runs the batch of a failed, stopped or abandoned execution again, from its failed step.
    *
-   * @throws SettlementException SETTLEMENT_JOB_NOT_FOUND, or SETTLEMENT_JOB_NOT_RESTARTABLE when
-   *     the execution completed or is still running
+   * @throws SettlementException SETTLEMENT_JOB_NOT_FOUND, SETTLEMENT_JOB_NOT_RESTARTABLE when the
+   *     execution completed, or SETTLEMENT_JOB_RUNNING when it is still running
    */
   public JobView restart(long executionId) {
     JobExecution execution = execution(executionId);
-    if (execution.getStatus() == BatchStatus.COMPLETED || execution.isRunning()) {
+    if (execution.getStatus() == BatchStatus.COMPLETED) {
       throw new SettlementException(
           SettlementErrorCode.SETTLEMENT_JOB_NOT_RESTARTABLE,
           "settlement job " + executionId + " is " + execution.getStatus());
@@ -277,6 +278,30 @@ public class SettlementJobService {
         Optional.ofNullable(e.getEndTime()),
         steps,
         alreadyComplete);
+  }
+
+  /**
+   * Marks executions of this batch's job that the repository still shows as running, but that no
+   * process runs, as failed, so that the next start resumes them from their failed step. Called
+   * while holding the batch's advisory lock: every run holds that lock until it ends, and the lock
+   * is released when the session of a process that died ends, so a running execution found here was
+   * abandoned.
+   */
+  private void recoverAbandoned(JobParameters parameters) {
+    JobInstance instance =
+        repository.getJobInstance(SettlementJobConfiguration.JOB_NAME, parameters);
+    if (instance == null) {
+      return;
+    }
+    for (JobExecution e : repository.getJobExecutions(instance)) {
+      if (e.isRunning()) {
+        log.warn(
+            "Settlement job {} was left {} by a process that ended; marking it failed to resume it",
+            e.getId(),
+            e.getStatus());
+        operator.recover(repository.getJobExecution(e.getId()));
+      }
+    }
   }
 
   private static SettlementException running(

@@ -16,6 +16,7 @@ import com.ledgerline.verification.VerificationRun;
 import io.ledgerline.simulator.SettlementReportGenerator;
 import io.ledgerline.simulator.SettlementTermsConfig;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
@@ -320,6 +321,80 @@ class SettlementJobIT extends SettlementTestSupport {
         .isEqualTo(5);
     assertThat(settlementTransactions(s.ledgerId())).isEqualTo(1);
     assertVerifiesClean(s.ledgerId());
+  }
+
+  @Test
+  void aJobLeftRunningByAProcessThatDiedIsResumedByTheNextLaunch() throws Exception {
+    Setup s = setUp(STL_A, SIM_A, "USD", 0, "0");
+    List<UUID> transactions = new ArrayList<>();
+    for (int i = 1; i <= 5; i++) {
+      transactions.add(captureTransaction(capturedCard(s, i + ".00", "USD")));
+    }
+    LocalDate date = settlementDateOf(transactions);
+    observer.failWhenWrittenReaches.set(4);
+    JobView interrupted = launch(STL_A, s.ledgerId(), USD, date);
+    leaveAsAKilledProcessWould(interrupted.executionId());
+    assertThat(settlementJobs.status(interrupted.executionId()).status()).isEqualTo("STARTED");
+
+    JobView resumed = launch(STL_A, s.ledgerId(), USD, date);
+
+    assertThat(resumed.status()).isEqualTo("COMPLETED");
+    assertThat(resumed.instanceId()).isEqualTo(interrupted.instanceId());
+    assertThat(settlementJobs.status(interrupted.executionId()).status()).isEqualTo("FAILED");
+    UUID batchId = UUID.fromString(onlyBatch(s.ledgerId()).path("id").asString());
+    JsonNode batch = batch(batchId);
+    assertThat(batch.path("status").asString()).isEqualTo("CLOSED");
+    assertThat(batch.path("itemCount").asInt()).isEqualTo(5);
+    assertThat(
+            count(
+                "SELECT count(DISTINCT source_transaction_id) FROM ledger.settlement_items WHERE batch_id = ?",
+                batchId))
+        .isEqualTo(5);
+    assertThat(settlementTransactions(s.ledgerId())).isEqualTo(1);
+    assertVerifiesClean(s.ledgerId());
+  }
+
+  @Test
+  void anExecutionLeftRunningByAProcessThatDiedCanBeRestartedByItsId() throws Exception {
+    Setup s = setUp(STL_A, SIM_A, "USD", 0, "0");
+    List<UUID> transactions = new ArrayList<>();
+    for (int i = 1; i <= 3; i++) {
+      transactions.add(captureTransaction(capturedCard(s, i + ".00", "USD")));
+    }
+    LocalDate date = settlementDateOf(transactions);
+    observer.failWhenWrittenReaches.set(2);
+    JobView interrupted = launch(STL_A, s.ledgerId(), USD, date);
+    leaveAsAKilledProcessWould(interrupted.executionId());
+
+    JobView restarted = settlementJobs.restart(interrupted.executionId());
+
+    assertThat(restarted.status()).isEqualTo("COMPLETED");
+    assertThat(restarted.instanceId()).isEqualTo(interrupted.instanceId());
+    assertThat(
+            batch(UUID.fromString(onlyBatch(s.ledgerId()).path("id").asString()))
+                .path("itemCount")
+                .asInt())
+        .isEqualTo(3);
+    assertThat(settlementTransactions(s.ledgerId())).isEqualTo(1);
+    assertVerifiesClean(s.ledgerId());
+  }
+
+  private static void leaveAsAKilledProcessWould(long executionId) throws Exception {
+    try (Connection c = connectAsOwner();
+        PreparedStatement job =
+            c.prepareStatement(
+                "UPDATE batch.batch_job_execution SET status = 'STARTED', exit_code = 'UNKNOWN',"
+                    + " exit_message = '', end_time = NULL WHERE job_execution_id = ?");
+        PreparedStatement steps =
+            c.prepareStatement(
+                "UPDATE batch.batch_step_execution SET status = 'STARTED', exit_code = 'EXECUTING',"
+                    + " exit_message = '', end_time = NULL"
+                    + " WHERE job_execution_id = ? AND status = 'FAILED'")) {
+      job.setLong(1, executionId);
+      assertThat(job.executeUpdate()).isEqualTo(1);
+      steps.setLong(1, executionId);
+      assertThat(steps.executeUpdate()).isEqualTo(1);
+    }
   }
 
   @Test

@@ -290,6 +290,11 @@ with their items by `GET /v1/settlement-batches/{batchId}`; job executions by
    not assigned again and a batch already closed is not posted again.
 4. A launch answered with `SETTLEMENT_JOB_RUNNING` means another instance or the scheduler is
    running that batch now; wait and read its execution instead.
+5. An execution can show `STARTED` although nothing runs it, when the process running it was
+   killed. Every run holds the batch's PostgreSQL session advisory lock, which ends with the dead
+   process's session, so the next launch or restart of that batch takes the lock, marks the
+   abandoned execution `FAILED` (log line "was left STARTED by a process that ended") and resumes
+   from its failed step. No manual change to the job repository is needed.
 
 ### Overdue items
 
@@ -365,7 +370,8 @@ payouts, for today (after `assemble-after`, 18:00 UTC by default) and the `catch
    at most one active payout, enforced by the database. A file already recorded is written again
    with the same bytes.
 4. `PAYOUT_JOB_RUNNING` means a job of the same ledger, currency and date runs now; wait and read
-   its execution instead.
+   its execution instead. An execution left `STARTED` by a killed process is marked `FAILED` and
+   resumed by the next launch or restart of that date, as for settlement jobs.
 
 ### Returned payout
 
@@ -467,7 +473,7 @@ register: `GET /v1/ledgers/{ledgerId}/reconciliation-breaks`, and the day's coun
 | Old breaks | HIGH review item `reconciliation_break_overdue` (open longer than `break-age-threshold`, 7 days) | Ticket | Work the break register oldest first. |
 | Ambiguous matches waiting | HIGH review item `ambiguous_match_overdue` (an `AMBIGUOUS_MATCH` break open longer than `ambiguous-break-threshold`, 2 days) | Ticket, same day | See "Ambiguous match". |
 | Approvals about to expire | MEDIUM review item `approval_expiring` | Ticket | Decide the request or let it expire; an expired request must be proposed again. |
-| Failed job | `increase(ledger_reconciliation_job_executions_total{status="FAILED"}[1h]) > 0` | Ticket, same day | Read the file (`GET .../inbound-files/{fileId}`) and the application log; fix the cause and call `POST .../inbound-files/{fileId}/reconcile`. A failed step rolled back whole; the retry stages and posts each line once. |
+| Failed job | `increase(ledger_reconciliation_job_executions_total{status="FAILED"}[1h]) > 0` | Ticket, same day | Read the file (`GET .../inbound-files/{fileId}`) and the application log; fix the cause and call `POST .../inbound-files/{fileId}/reconcile`. A failed step rolled back whole; the retry stages and posts each line once. A job left `STARTED` by a killed process is marked `FAILED` and resumed by the same call. |
 
 ### Rejected file
 

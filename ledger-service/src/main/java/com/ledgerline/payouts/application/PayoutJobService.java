@@ -176,14 +176,14 @@ public class PayoutJobService {
   }
 
   /**
-   * Runs a failed or stopped execution again, from where it failed.
+   * Runs a failed, stopped or abandoned execution again, from where it failed.
    *
-   * @throws PayoutException PAYOUT_JOB_NOT_FOUND, or PAYOUT_JOB_NOT_RESTARTABLE when the execution
-   *     completed or is still running
+   * @throws PayoutException PAYOUT_JOB_NOT_FOUND, PAYOUT_JOB_NOT_RESTARTABLE when the execution
+   *     completed, or PAYOUT_JOB_RUNNING when a job of its date is still running
    */
   public JobView restart(long executionId) {
     JobExecution execution = execution(executionId);
-    if (execution.getStatus() == BatchStatus.COMPLETED || execution.isRunning()) {
+    if (execution.getStatus() == BatchStatus.COMPLETED) {
       throw new PayoutException(
           PayoutErrorCode.PAYOUT_JOB_NOT_RESTARTABLE,
           "payout job " + executionId + " is " + execution.getStatus());
@@ -254,6 +254,7 @@ public class PayoutJobService {
 
   private JobView start(Job job, JobParameters parameters) {
     try {
+      recoverAbandoned(job.getName(), parameters);
       JobExecution execution = operator.start(job, parameters);
       if (execution.getStatus() != BatchStatus.COMPLETED) {
         log.error(
@@ -361,6 +362,30 @@ public class PayoutJobService {
         PayoutErrorCode.PAYOUT_JOB_RUNNING,
         "a payout job of %s %s in ledger %s is running"
             .formatted(currency.value(), date, ledgerId));
+  }
+
+  /**
+   * Marks executions of this job instance that the repository still shows as running, but that no
+   * process runs, as failed, so that the start resumes them from where they failed. Called while
+   * holding the date's advisory lock: every run holds that lock until it ends, and the lock is
+   * released when the session of a process that died ends, so a running execution found here was
+   * abandoned.
+   */
+  private void recoverAbandoned(String jobName, JobParameters parameters) {
+    JobInstance instance = repository.getJobInstance(jobName, parameters);
+    if (instance == null) {
+      return;
+    }
+    for (JobExecution e : repository.getJobExecutions(instance)) {
+      if (e.isRunning()) {
+        log.warn(
+            "Payout job {} {} was left {} by a process that ended; marking it failed to resume it",
+            jobName,
+            e.getId(),
+            e.getStatus());
+        operator.recover(repository.getJobExecution(e.getId()));
+      }
+    }
   }
 
   private static boolean advisoryLock(Connection connection, String function, String key) {

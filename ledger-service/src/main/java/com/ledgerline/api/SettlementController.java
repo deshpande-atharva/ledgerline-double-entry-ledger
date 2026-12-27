@@ -350,9 +350,10 @@ class SettlementController {
   @Operation(
       summary = "Restart a failed settlement job",
       description =
-          "Requires scope ledger:admin. Runs the batch's job again from its failed step. A"
-              + " completed or running execution is rejected with 409"
-              + " SETTLEMENT_JOB_NOT_RESTARTABLE.")
+          "Requires scope ledger:admin. Runs the batch's job again from its failed step. An"
+              + " execution still marked running whose process ended is marked failed first. A"
+              + " completed execution is rejected with 409 SETTLEMENT_JOB_NOT_RESTARTABLE, and"
+              + " one that a process still runs with 409 SETTLEMENT_JOB_RUNNING.")
   @PostMapping(
       path = "/v1/settlement-jobs/{executionId}/restart",
       produces = MediaType.APPLICATION_JSON_VALUE)

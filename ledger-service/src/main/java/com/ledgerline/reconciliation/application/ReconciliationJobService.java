@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
 import org.springframework.batch.core.job.parameters.InvalidJobParametersException;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
@@ -78,6 +79,7 @@ public class ReconciliationJobService {
   private Optional<JobRun> start(UUID fileId) {
     JobParameters parameters = parameters(fileId);
     try {
+      recoverAbandoned(fileId, parameters);
       JobExecution execution = operator.start(job, parameters);
       if (execution.getStatus() != BatchStatus.COMPLETED) {
         log.warn(
@@ -92,6 +94,31 @@ public class ReconciliationJobService {
       return last(fileId);
     } catch (JobRestartException | InvalidJobParametersException e) {
       throw new IllegalStateException("inbound file job for " + fileId + " cannot run", e);
+    }
+  }
+
+  /**
+   * Marks executions of the file's job that the repository still shows as running, but that no
+   * process runs, as failed, so that the start resumes them from their failed step. Called while
+   * holding the file's advisory lock: every run holds that lock until it ends, and the lock is
+   * released when the session of a process that died ends, so a running execution found here was
+   * abandoned.
+   */
+  private void recoverAbandoned(UUID fileId, JobParameters parameters) {
+    JobInstance instance = repository.getJobInstance(JOB_NAME, parameters);
+    if (instance == null) {
+      return;
+    }
+    for (JobExecution e : repository.getJobExecutions(instance)) {
+      if (e.isRunning()) {
+        log.warn(
+            "Inbound file job {} of file {} was left {} by a process that ended; marking it failed"
+                + " to resume it",
+            e.getId(),
+            fileId,
+            e.getStatus());
+        operator.recover(repository.getJobExecution(e.getId()));
+      }
     }
   }
 

@@ -569,6 +569,48 @@ class PayoutJobIT extends PayoutTestSupport {
   }
 
   @Test
+  void anAssemblyLeftRunningByAProcessThatDiedIsResumedByTheNextLaunch() throws Exception {
+    Setup s = setUp(PO_A, SIM_A, "USD", 0, "0");
+    UUID m2 = merchant(s.ledgerId(), "M2", "USD");
+    for (UUID m : List.of(s.merchantId(), m2)) {
+      dailySettings(m, 2, "1.00", "USD");
+    }
+    List<UUID> captures =
+        List.of(
+            captureTransaction(capturedCard(s.merchantId(), "6.00", "USD")),
+            captureTransaction(capturedCard(m2, "7.00", "USD")));
+    settle(PO_A, s.ledgerId(), "USD", captures);
+    LocalDate date = lastBusinessDay();
+    observer.failWhenAssembledReaches.set(2);
+    JobView interrupted = launchAssembly(s.ledgerId(), "USD", date);
+    try (Connection owner = connectAsOwner();
+        Statement statement = owner.createStatement()) {
+      assertThat(
+              statement.executeUpdate(
+                  "UPDATE batch.batch_job_execution SET status = 'STARTED', exit_code = 'UNKNOWN',"
+                      + " exit_message = '', end_time = NULL WHERE job_execution_id = "
+                      + interrupted.executionId()))
+          .isEqualTo(1);
+      assertThat(
+              statement.executeUpdate(
+                  "UPDATE batch.batch_step_execution SET status = 'STARTED',"
+                      + " exit_code = 'EXECUTING', exit_message = '', end_time = NULL"
+                      + " WHERE status = 'FAILED' AND job_execution_id = "
+                      + interrupted.executionId()))
+          .isEqualTo(1);
+    }
+
+    JobView resumed = launchAssembly(s.ledgerId(), "USD", date);
+
+    assertThat(resumed.status()).isEqualTo("COMPLETED");
+    assertThat(resumed.instanceId()).isEqualTo(interrupted.instanceId());
+    assertThat(payoutJobs.status(interrupted.executionId()).status()).isEqualTo("FAILED");
+    assertThat(payouts(s.ledgerId(), "")).hasSize(2);
+    assertThat(transactions(s.ledgerId(), "PAYOUT")).isEqualTo(2);
+    assertVerifiesClean(s.ledgerId());
+  }
+
+  @Test
   void aFileJobThatFailsBeforeOrAfterItsFileResumesAndNeverRecordsASecondFile() throws Exception {
     Setup s = setUp(PO_A, SIM_A, "USD", 0, "0");
     dailySettings(s.merchantId(), 2, "1.00", "USD");

@@ -10,6 +10,8 @@ import static org.mockito.Mockito.reset;
 
 import com.ledgerline.ledger.application.BankPostings;
 import com.ledgerline.reconciliation.persistence.InboundFileRepository;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -75,6 +77,59 @@ class ReconciliationRestartIT extends ReconciliationTestSupport {
                     + " AND event_type = 'InboundFileIngested'",
                 fileId(failed)))
         .isEqualTo(1);
+  }
+
+  @Test
+  void aJobLeftRunningByAProcessThatDiedIsResumedByTheRetry() throws Exception {
+    UUID ledgerId = createLedger(admin, "USD").ledgerId();
+    InboundFileRepository target = AopTestUtils.getTargetObject(files);
+    doThrow(new IllegalStateException("killed while staging"))
+        .doCallRealMethod()
+        .when(target)
+        .markParsed(any(), any(), any());
+    String content =
+        statement(
+            "USD",
+            DAY,
+            0,
+            List.of(
+                "2026-12-23,D-1,INCOMING TRANSFER,300,REF-3",
+                "2026-12-23,D-2,INCOMING TRANSFER,400,REF-4"));
+    JsonNode interrupted = uploaded(ledgerId, "BANK_STATEMENT", BANK, content);
+    long executionId = interrupted.path("job").path("executionId").asLong();
+    leaveAsAKilledProcessWould(executionId);
+
+    Response retried = retry(ledgerId, fileId(interrupted));
+
+    assertThat(retried.status()).as(retried.text()).isEqualTo(200);
+    assertThat(retried.json().path("status").asString()).isEqualTo("RECONCILED");
+    assertThat(retried.json().path("job").path("status").asString()).isEqualTo("COMPLETED");
+    assertThat(staged("bank_statement_lines", fileId(interrupted))).isEqualTo(2);
+    assertThat(breaks(ledgerId, "")).hasSize(2);
+    assertThat(
+            count(
+                "SELECT count(*) FROM batch.batch_job_execution WHERE job_execution_id = ?"
+                    + " AND status = 'FAILED' AND end_time IS NOT NULL",
+                executionId))
+        .isEqualTo(1);
+  }
+
+  private static void leaveAsAKilledProcessWould(long executionId) throws Exception {
+    try (Connection c = connectAsOwner();
+        PreparedStatement job =
+            c.prepareStatement(
+                "UPDATE batch.batch_job_execution SET status = 'STARTED', exit_code = 'UNKNOWN',"
+                    + " exit_message = '', end_time = NULL WHERE job_execution_id = ?");
+        PreparedStatement steps =
+            c.prepareStatement(
+                "UPDATE batch.batch_step_execution SET status = 'STARTED', exit_code = 'EXECUTING',"
+                    + " exit_message = '', end_time = NULL"
+                    + " WHERE job_execution_id = ? AND status = 'FAILED'")) {
+      job.setLong(1, executionId);
+      assertThat(job.executeUpdate()).isEqualTo(1);
+      steps.setLong(1, executionId);
+      assertThat(steps.executeUpdate()).isEqualTo(1);
+    }
   }
 
   @Test

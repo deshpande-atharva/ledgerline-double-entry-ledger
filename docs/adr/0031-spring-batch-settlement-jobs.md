@@ -56,6 +56,15 @@ Spring Batch 6.0.7 with the JDBC job repository on PostgreSQL 18.
 - **Restart semantics.** A completed instance is a no-op and the launch returns it with
   `alreadyComplete`; a failed instance resumes at the failed step. A failed execution whose step
   finished can no longer be restarted (`NOT_RESTARTABLE`).
+- **Abandoned executions** (amendment, 2026-12-27). A process killed during a run leaves its
+  execution and step `STARTED` in the job repository, and Spring Batch then refuses every new start
+  of that instance as already running. Fault injection showed a settlement batch blocked this way
+  for good. The advisory lock settles it: every run holds the lock until it ends, and PostgreSQL
+  releases a session lock when the dead process's session ends. So after a launch takes the lock,
+  any execution of the instance still marked running was abandoned; the launch marks it `FAILED`
+  with `JobOperator.recover` and starts again from the failed step. The payout and inbound file jobs
+  do the same under their own locks, and a restart by execution id goes through the same path
+  instead of refusing a running execution.
 - **Schema and privileges.** Spring Batch's tables are created by Flyway migration `V26` in schema
   `batch`, from the PostgreSQL DDL shipped with Spring Batch 6.0.7, with
   `spring.batch.jdbc.initialize-schema: never` and `table-prefix: batch.BATCH_`. The runtime role
