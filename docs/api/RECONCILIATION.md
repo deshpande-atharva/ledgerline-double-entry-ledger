@@ -8,9 +8,10 @@ Ledgerline ingests three kinds of inbound file and reconciles each against its o
 | `PAYOUT_STATUS` | the bank code (for example `SIMBANK`) | the payouts of one payout instruction file | only through the payout outcome service (`PAID`, `RETURNED`) |
 | `BANK_STATEMENT` | the bank code | closed settlement batches, `PAID` payouts and configured bank fee rules | posts bank cash for matched lines only |
 
-All three formats are synthetic and produced by the processor simulator. Ledgerline claims no
-conformance with any real format; the mapping to real formats at the end of this page is a note
-for future work, not an implementation.
+The CSV formats are synthetic and produced by the processor simulator. Bank statements are also
+accepted as a subset of ISO 20022 camt.053.001.08 (below). Ledgerline claims no conformance with
+any real format and no ISO 20022 conformance or certification; the mapping of the other real
+formats at the end of this page is a note for future work, not an implementation.
 
 ## Ingestion
 
@@ -126,6 +127,114 @@ matched on a later statement is marked late and resolves its `MISSING_DEPOSIT` b
 first statement's opening balance plus the amounts of lines in open breaks must equal the closing
 balance, or a `CASH_BALANCE_DIFFERENCE` break opens. Ledgerline never adjusts cash automatically.
 
+## ISO 20022 camt.053 statements (subset)
+
+A `BANK_STATEMENT` upload whose first non-blank byte is `<` is read as a camt.053.001.08
+bank-to-customer statement. It is validated against
+`ledger-service/src/main/resources/iso20022/ledgerline-camt.053.001.08-subset.xsd`:
+
+> Ledgerline camt.053 subset schema, derived from the public ISO 20022 message documentation; not
+> the official ISO 20022 schema.
+
+The official camt.053 schema files carry a notice that they are a licensed product redistributable
+only by agreement with SWIFT, so they are not part of this repository. The subset schema was
+written for Ledgerline from the published message documentation. It uses the official target
+namespace `urn:iso:std:iso:20022:tech:xsd:camt.053.001.08`, so that a real camt.053.001.08
+document within the subset validates unchanged (ADR-0040).
+
+Supported subset, everything else rejected as `SCHEMA_INVALID`:
+
+| Element | Use |
+|---|---|
+| `GrpHdr/MsgId`, `GrpHdr/CreDtTm` | required; not used for matching |
+| exactly one `Stmt`: `Id`, `CreDtTm` (optional) | statement identity |
+| `Stmt/Acct/Id/IBAN` or `Stmt/Acct/Id/Othr/Id`, `Stmt/Acct/Ccy` | account; the currency must be the upload's |
+| exactly two `Stmt/Bal`: `Tp/CdOrPrtry/Cd` `OPBD` and `CLBD`, `Amt@Ccy`, `CdtDbtInd`, `Dt/Dt` | opening and closing balance in the account currency |
+| `Ntry/Amt@Ccy`, `Ntry/CdtDbtInd` | signed line amount (credit positive) |
+| `Ntry/Sts/Cd` | `BOOK` is booked; `PDNG` and `INFO` are skipped (not booked, not reconciled) |
+| `Ntry/BookgDt/Dt`, `Ntry/ValDt/Dt` | value date, else booking date |
+| `Ntry/AcctSvcrRef`, else `NtryDtls/TxDtls/Refs/AcctSvcrRef` | bank reference (required one way or the other) |
+| `Ntry/BkTxCd` (`Domn/Cd`, `Fmly/Cd`, `Fmly/SubFmlyCd`, or `Prtry`) | `ACMT/MDOP/CHRG` marks a bank charge (`FEE`) |
+| `NtryDtls/TxDtls/RmtInf/Ustrd` (first), else `Refs/EndToEndId` unless `NOTPROVIDED` | counterparty reference, the matching key of the CSV format |
+| `Ntry/AddtlNtryInf` | description |
+
+The opening balance plus the booked entries must equal the closing balance
+(`STATEMENT_UNBALANCED`). One statement per file, at most 10,000 entries, nesting at most 16
+deep. A booked entry becomes the same staged line the CSV format produces, so matching, posting
+and breaks are identical for both formats.
+
+The parser reads the document from memory only, with a streaming (StAX) reader that supports no
+DTD, resolves no external entity and rejects any `DOCTYPE`; schema validation runs with external
+DTD and schema access disabled and secure processing on. XXE, entity expansion and external
+references are rejected (`XML_DOCTYPE_FORBIDDEN`, `XML_MALFORMED`, `XML_TOO_DEEP`) and covered by
+tests.
+
+**Official schema check (optional, local).** `./gradlew :ledger-service:officialCamtSchemaCheck`
+validates simulator-generated camt.053 statements against the official camt.053.001.08 schema.
+It is not part of `check`. Obtain `camt.053.001.08.xsd` from the ISO 20022 message catalogue
+(iso20022.org) and place it at `.iso20022-official/camt.053.001.08.xsd` (ignored by git), or
+point `-PofficialCamtXsd=<path>` or `LEDGERLINE_OFFICIAL_CAMT_XSD` at it. Never commit the file.
+Without it the task fails and says how to obtain it. Continuous integration validates against the
+subset schema only.
+
+## Matching references that lead nowhere
+
+Every result row carries `rule_set_version` (currently `recon-2`): the same inputs under the same
+rule set give the same classifications. After the exact-key pass, lines whose reference names no
+subject are matched in two more passes (ADR-0041):
+
+1. **Composite.** A subject is a candidate when it is of the kind and integration the line's
+   reference still reveals (if anything), its amount (and for report lines its fee) equals the
+   line's exactly, and its expected date is within `matching.window-business-days` (default 2)
+   of the line's date. A line is matched automatically only under **mutual uniqueness**: it has
+   exactly one candidate, that candidate has exactly one candidate line among the lines being
+   matched, and no open ambiguity already names it. The match then posts exactly as an exact-key
+   match would.
+2. **Many-to-one.** For a bank line still unmatched: combinations of 2 to
+   `matching.max-subjects` (default 3) subjects of one kind, from at most `matching.pool-limit`
+   eligible subjects nearest in date, whose amounts sum exactly to the line. Never automatic.
+
+Anything with candidates but no mutually unique match is classified `AMBIGUOUS_MATCH`: a break
+opens, no money moves, and up to `matching.max-candidates` (default 10) candidates are stored
+with the break, ranked, each with its pass, subject type, subject ids and score.
+`GET /v1/reconciliation-breaks/{breakId}/candidates` (scope `ledger:read`) lists them. A line
+with no candidate keeps its P7 class (for example `UNEXPECTED_CREDIT`).
+
+## Approvals (maker-checker)
+
+Three actions take effect only after a second API key approves them (ADR-0042):
+
+| Action | Proposed by | Effect on approval |
+|---|---|---|
+| `ADJUSTMENT` | `POST /v1/ledgers/{ledgerId}/approval-requests` | posts the `ADJUSTMENT` |
+| `WRITE_OFF` | same, with `breakId` | posts the `ADJUSTMENT` and resolves the bank statement break `WRITTEN_OFF` |
+| `MANUAL_MATCH` | `POST /v1/reconciliation-breaks/{breakId}/manual-match-requests` with `candidateId` | matches the ambiguous bank line to the candidate's single subject and posts bank cash as an automatic match would; the break resolves `MATCHED_MANUALLY` |
+
+- Proposing needs `ledger:admin` and an `Idempotency-Key`; approving and rejecting
+  (`POST /v1/approval-requests/{id}/approve|reject`, optional `{"note"}`) need `ledger:approve`
+  and an `Idempotency-Key`. List and get: `ledger:admin` or `ledger:approve`.
+- The approver must be a different key than the requester: `403 SELF_APPROVAL_FORBIDDEN`, and a
+  database `CHECK (decided_by <> requested_by)`.
+- `PROPOSED` moves once to `APPROVED` then `EXECUTED` in the same transaction, or to `REJECTED`,
+  or to `EXPIRED` after `ledgerline.approvals.time-to-live` (default 72 h); a decided request is
+  `409 APPROVAL_REQUEST_DECIDED`, an expired one `409 APPROVAL_REQUEST_EXPIRED`. At most one live
+  request names a break (`409 APPROVAL_REQUEST_EXISTS`). Concurrent approvals execute once.
+- The proposal is checked when it is made (accounts, currencies, the break, the candidate) and
+  again in full when it executes; a failure at execution leaves the request `PROPOSED`.
+- **Protected adjustments.** An `ADJUSTMENT` touching bank cash, settlement clearing, payouts in
+  transit or any merchant payable is refused by `POST /v1/ledgers/{ledgerId}/transactions` with
+  `422 ADJUSTMENT_REQUIRES_APPROVAL`, and a deferred database trigger refuses it at commit unless
+  it carries an executed approval. A break is resolved `WRITTEN_OFF` or `MATCHED_MANUALLY` only by
+  an executed approval (`422 RESOLUTION_REQUIRES_APPROVAL` from the resolve endpoint; enforced by
+  the database).
+- Many-to-one candidates are not manually matchable; an ambiguous settlement report line is
+  resolved as `EXTERNAL_FIX` or `FALSE_POSITIVE`.
+- Events on topic `ledgerline.approvals`, keyed by ledger: `ApprovalRequested`, `ApprovalDecided`
+  (status `APPROVED` once executed, `REJECTED` or `EXPIRED`).
+
+Principals are API keys. Two keys held by one person defeat the control; real four-eyes needs
+human identities, which Ledgerline does not have yet.
+
 ## Breaks
 
 A break is opened once per finding (a unique dedupe key), always `OPEN`, and resolved once:
@@ -134,13 +243,15 @@ A break is opened once per finding (a unique dedupe key), always `OPEN`, and res
 |---|---|
 | `AUTO_TIMING` | only for `TIMING`, by the system |
 | `MATCHED_LATER` | by the system when later evidence matches the subject |
-| `WRITTEN_OFF` | bank statement breaks only; names a POSTED `ADJUSTMENT` of the ledger that moves bank cash in the break's currency (checked by the database) |
+| `WRITTEN_OFF` | bank statement breaks only, through an executed `WRITE_OFF` approval; names the POSTED `ADJUSTMENT` it posted, which moves bank cash in the break's currency (checked by the database) |
+| `MATCHED_MANUALLY` | `AMBIGUOUS_MATCH` bank statement breaks only, through an executed `MANUAL_MATCH` approval |
 | `EXTERNAL_FIX` | corrected outside Ledgerline |
 | `FALSE_POSITIVE` | the finding was wrong |
 
 `POST /v1/ledgers/{ledgerId}/reconciliation-breaks/{breakId}/resolve` with
 `{"resolution", "note", "adjustmentTransactionId"}` (scope `ledger:admin`); a second resolution is
-`409 BREAK_ALREADY_RESOLVED`. Breaks are listed with filters `open`, `fileKind`, `kind`,
+`409 BREAK_ALREADY_RESOLVED`. Only `EXTERNAL_FIX` and `FALSE_POSITIVE` are accepted there; the
+approval-only resolutions return `422 RESOLUTION_REQUIRES_APPROVAL`. Breaks are listed with filters `open`, `fileKind`, `kind`,
 `currency`, `fileId` and keyset pagination. `GET /v1/ledgers/{ledgerId}/reconciliation-summary`
 gives the day's file and break counts.
 
@@ -155,10 +266,6 @@ settlement batch is matched on a bank statement. Off by default.
 
 ## Mapping to real formats (not implemented)
 
-- **camt.053**: the statement header maps to `Stmt/Acct`, `Stmt/Bal` (opening `OPBD`, closing
-  `CLBD`); a detail line maps to an `Ntry` with `ValDt`, `AcctSvcrRef` (bank reference),
-  `CdtDbtInd` and `Amt` (sign), and the counterparty reference to `NtryDtls/TxDtls/Refs/EndToEndId`
-  or remittance information.
 - **BAI2**: `02` group header and `03` account record carry the opening ledger balance (type code
   010), `16` transaction details carry amount, bank reference and customer reference.
 - **NACHA**: relevant to payout instructions and returns (return reason codes such as R02 account

@@ -668,21 +668,51 @@ Some breaks are real and final: a bank charge without a rule, a deposit short by
 processor will not pay. Closing them requires an explicit correcting entry: an `ADJUSTMENT` that
 moves bank cash, with a reason, linked to the break when it is resolved as `WRITTEN_OFF`. The
 database rejects a write-off that names anything other than a posted adjustment moving bank cash
-in the break's currency. Industry practice requires a second person to approve such adjustments
-(maker-checker); Ledgerline records who resolved the break but does not enforce a second approver
-yet.
+in the break's currency.
+
+### Four-eyes control
+
+A write-off, an adjustment of cash or of what is owed to merchants, and a manual match that books
+cash are the actions best placed to hide a loss or a theft, because they change balances without
+outside evidence. The usual control is four-eyes (maker-checker): one person proposes, a different
+person approves, and the effect happens only on approval. Ledgerline enforces it in the database:
+an approval request cannot be decided by the key that made it, the effect is executed in the
+approval's own transaction, and a protected adjustment, a written-off break or a manually matched
+line without an executed approval is rejected at commit. The control is only as strong as the
+separation of credentials: Ledgerline's principals are API keys, so two keys held by one person
+satisfy it formally while defeating its purpose. Binding approvals to people is future work.
+
+### Matching when references degrade
+
+Banks pass on the counterparty's reference, and references get lost on the way: cut to a field
+length, mistyped when keyed by hand, dropped, or one reference left for two deposits the bank
+booked together. When the reference no longer names a subject, the remaining evidence is the
+amount, the date and whatever the reference still reveals (for example the processor of a
+settlement deposit).
+
+Matching on that evidence is safe only when it is unambiguous both ways. A line with exactly one
+candidate is not enough: if that candidate is also the only candidate of another line, matching
+either line may be wrong. Ledgerline therefore matches automatically only under mutual uniqueness:
+the line has exactly one candidate, and the candidate has exactly one candidate line. Payment
+platforms see many equal amounts (fixed prices, subscriptions, round payouts), so equal amounts
+alone must never decide. Everything else goes to a queue with its candidates stored, where a
+person decides; the cost is more manual work, the benefit is that cash is never booked against the
+wrong subject automatically. A merged deposit is found by searching small combinations of
+subjects whose amounts sum exactly to the line; such a combination is evidence for a person, never
+an automatic match.
 
 ## External file roles
 
 - **Processor settlement report (synthetic, pipe-delimited)**: lists the items the processor
   settled on a date, with gross amounts, fees and the net. It is reconciled against the ledger's
   settlement batch items.
-- **Bank statement (synthetic, pipe-delimited)**: the bank's end-of-day account statement, with
-  opening and closing balances and booked lines carrying a counterparty reference. It plays the
-  role of an ISO 20022 camt.053 statement, but Ledgerline does not parse camt.053; a mapping note
-  in [RECONCILIATION.md](api/RECONCILIATION.md) shows where each field would come from. The
-  statement confirms that the net settlement actually reached the bank account and that payouts
-  left it.
+- **Bank statement**: the bank's end-of-day account statement, with opening and closing balances
+  and booked lines carrying a counterparty reference, either in a synthetic CSV format or as a
+  subset of ISO 20022 camt.053.001.08 (bank-to-customer statement): balances `OPBD` and `CLBD`,
+  booked entries (`Ntry`) with amount, credit or debit indicator, value date, the bank's reference
+  (`AcctSvcrRef`) and the counterparty's reference (`EndToEndId` or unstructured remittance
+  information). Pending and information-only entries are not booked. The statement confirms that
+  the net settlement actually reached the bank account and that payouts left it.
 - **Payout instruction file (synthetic)**: what the platform asks its bank to pay merchants, one
   line per payout with a destination token, never account numbers ([PAYOUTS.md](api/PAYOUTS.md)).
   The bank answers with a status file of paid and returned payouts, which Ledgerline applies to

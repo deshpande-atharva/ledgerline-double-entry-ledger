@@ -465,6 +465,8 @@ register: `GET /v1/ledgers/{ledgerId}/reconciliation-breaks`, and the day's coun
 | Cash difference | HIGH review item `cash_balance_difference`, or a new `CASH_BALANCE_DIFFERENCE` break | Ticket, same day | See "Cash difference". |
 | Undeposited settlement or uncleared payout | HIGH review items `deposit_not_reconciled` (batch closed more than `deposit-overdue-threshold`, 3 days, without a matched deposit) or `payout_debit_not_reconciled` (payout `PAID` more than 3 days without a matched debit) | Ticket, same day | Check that the bank statements for those days were ingested and reconciled; then look for the line among open breaks (`DEPOSIT_AMOUNT_MISMATCH`, `DEPOSIT_SPLIT`, `UNEXPECTED_CREDIT`). |
 | Old breaks | HIGH review item `reconciliation_break_overdue` (open longer than `break-age-threshold`, 7 days) | Ticket | Work the break register oldest first. |
+| Ambiguous matches waiting | HIGH review item `ambiguous_match_overdue` (an `AMBIGUOUS_MATCH` break open longer than `ambiguous-break-threshold`, 2 days) | Ticket, same day | See "Ambiguous match". |
+| Approvals about to expire | MEDIUM review item `approval_expiring` | Ticket | Decide the request or let it expire; an expired request must be proposed again. |
 | Failed job | `increase(ledger_reconciliation_job_executions_total{status="FAILED"}[1h]) > 0` | Ticket, same day | Read the file (`GET .../inbound-files/{fileId}`) and the application log; fix the cause and call `POST .../inbound-files/{fileId}/reconcile`. A failed step rolled back whole; the retry stages and posts each line once. |
 
 ### Rejected file
@@ -495,16 +497,72 @@ does not equal the statement's closing balance. Ledgerline never adjusts cash by
 3. If the bank moved money Ledgerline has no record of (interest, charges without a fee rule),
    decide whether it is real; then use "Write-off".
 
+### Ambiguous match
+
+An `AMBIGUOUS_MATCH` break is a line whose reference led nowhere and that has more than one
+possible subject, or a subject also claimed by another line
+([ADR-0041](adr/0041-degraded-reference-matching.md)). No money moved.
+
+1. List its candidates: `GET /v1/reconciliation-breaks/{breakId}/candidates` (pass, subject,
+   score). Compare with the bank's line detail and the subjects' dates.
+2. For a bank statement line with a single-subject candidate that is right, propose a manual
+   match: `POST /v1/reconciliation-breaks/{breakId}/manual-match-requests` with
+   `{"candidateId","reason"}` and an idempotency key. A second key with `ledger:approve` approves
+   it (see "Approvals"); the approval posts bank cash exactly as an automatic match would.
+3. A many-to-one candidate (one deposit for several batches) cannot be matched manually: confirm
+   with the bank, then resolve `EXTERNAL_FIX` with a note, and use "Write-off" if cash must move.
+   An ambiguous settlement report line is resolved `EXTERNAL_FIX` or `FALSE_POSITIVE`.
+
 ### Write-off
 
-A write-off settles a bank statement break with a correcting entry:
+A write-off settles a bank statement break with a correcting entry, and needs two keys:
 
-1. Post a transaction of kind `ADJUSTMENT` (`POST /v1/ledgers/{ledgerId}/transactions`, with an
-   idempotency key and a reason) that moves bank cash in the break's currency against the appropriate expense, income or
+1. Propose it: `POST /v1/ledgers/{ledgerId}/approval-requests` with an idempotency key and
+   `{"action":"WRITE_OFF","breakId":"...","reason":"...","adjustment":{"description","entries"}}`;
+   the entries move bank cash in the break's currency against the appropriate expense, income or
    suspense account.
-2. Resolve the break: `POST .../reconciliation-breaks/{breakId}/resolve` with
-   `{"resolution":"WRITTEN_OFF","adjustmentTransactionId":"...","note":"..."}`. The database
-   rejects a write-off that names a transaction that is not a POSTED adjustment of the ledger
-   moving bank cash in that currency.
-3. Any `ledger:admin` key can do this today; there is no second approver yet, so record the
-   reason in both the adjustment and the note.
+2. A second key with `ledger:approve` approves it (`POST /v1/approval-requests/{id}/approve`). In
+   one transaction the adjustment is posted and the break resolved `WRITTEN_OFF` with it; the
+   database rejects a write-off without its executed approval.
+3. An `ADJUSTMENT` of bank cash, settlement clearing, payouts in transit or a merchant payable
+   posted directly is refused (`422 ADJUSTMENT_REQUIRES_APPROVAL`); propose it with action
+   `ADJUSTMENT` instead.
+
+### Approvals
+
+Proposals wait in `PROPOSED` until a second key decides them
+([ADR-0042](adr/0042-maker-checker-approvals.md)):
+`GET /v1/ledgers/{ledgerId}/approval-requests?status=PROPOSED` lists them (scope `ledger:admin`
+or `ledger:approve`). Approving re-checks everything; if the effect is no longer possible (for
+example the subject was matched meanwhile) the approval fails and the request stays `PROPOSED`,
+to be rejected with a note.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ledgerline.approvals.time-to-live` | `PT72H` | A request not decided by then expires |
+| `ledgerline.approvals.expiry-warning` | `PT12H` | A `PROPOSED` request this close to its expiry is a MEDIUM review item (`approval_expiring`) |
+| `ledgerline.approvals.expiry.enabled`, `.interval`, `.batch-size`, `.max-batches-per-run` | `true`, `PT1M`, `100`, `20` | The job moving overdue requests to `EXPIRED` |
+
+`ledger_approvals_total{action,outcome}` counts proposals, approvals, rejections and expiries.
+Approval keys are API keys: issue `ledger:approve` only to keys held by people who never hold the
+requesting key for the same ledger.
+
+### Matching settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ledgerline.reconciliation.matching.window-business-days` | `2` | How far, in weekdays, a line's date may be from a subject's |
+| `ledgerline.reconciliation.matching.max-subjects` | `3` | Most subjects one many-to-one candidate combines (1 disables many-to-one) |
+| `ledgerline.reconciliation.matching.pool-limit` | `12` | Most subjects, nearest in date, a many-to-one search considers |
+| `ledgerline.reconciliation.matching.max-candidates` | `10` | Most candidates stored with an ambiguous break |
+| `ledgerline.reconciliation.ambiguous-break-threshold` | `2d` | An `AMBIGUOUS_MATCH` break open longer is a HIGH review item (`ambiguous_match_overdue`) |
+
+Changing matching logic changes `RuleSet.VERSION`; rows keep the version that produced them.
+
+## Verification scheduling
+
+The scheduled verifier runs every `ledgerline.verification.schedule.interval` (default 5 minutes)
+and verifies at most `max-ledgers-per-tick` ledgers (default 50) per tick, least recently verified
+first, never-verified ledgers before all others. With N ledgers, every ledger is verified at least
+once every ceil(N / max-ledgers-per-tick) ticks; raise the setting or shorten the interval when
+that is too long.

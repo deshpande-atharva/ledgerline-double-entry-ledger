@@ -4,7 +4,7 @@
   not the official ISO 20022 schema.
 
   It describes the subset of the bank-to-customer statement message camt.053.001.08 that Ledgerline
-  ingests (docs/RECONCILIATION.md lists it element by element). Element names, nesting, order and
+  ingests (docs/api/RECONCILIATION.md lists it element by element). Element names, nesting, order and
   the target namespace follow the published message definition, so that a document within the
   subset is also a document of the message. Everything outside the subset is rejected, and some
   optional elements of the message are required here. Conformance with the official schema is not

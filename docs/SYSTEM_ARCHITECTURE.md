@@ -598,16 +598,21 @@ Every operation that takes more than one of these locks takes them in this order
 the reverse:
 
 1. idempotency key (the claim on `idempotency_keys` or `payment_idempotency_keys`);
-2. payment row (`FOR UPDATE`; `FOR UPDATE SKIP LOCKED` in the resolver and crash recovery);
-3. reversal target (advisory lock, reversals only);
-4. settlement batch row (`FOR UPDATE`, batch close only; item inserts share-lock it);
-5. merchant payout lock (advisory, payout assembly only), then the payout row (`FOR UPDATE`:
+2. approval request row (`FOR UPDATE`, approvals only), then the reconciliation break row it names
+   (`FOR UPDATE`, write-offs and manual matches);
+3. payment row (`FOR UPDATE`; `FOR UPDATE SKIP LOCKED` in the resolver and crash recovery);
+4. reversal target (advisory lock, reversals only);
+5. settlement batch row (`FOR UPDATE`, batch close only; item inserts share-lock it);
+6. merchant payout lock (advisory, payout assembly only), then the payout row (`FOR UPDATE`:
    outcomes, cancel, and the file job's lock of the date's `CREATED` payouts);
-6. period administration (advisory, opening and closing periods only), then the accounting period
+7. period administration (advisory, opening and closing periods only), then the accounting period
    (gate, then row: shared and `FOR SHARE` for postings, exclusive and `FOR UPDATE` for close);
-7. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
-8. `account_balances` rows, in ascending `account_id`, in one statement.
+8. hold row (`FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` in the expiry job);
+9. `account_balances` rows, in ascending `account_id`, in one statement.
 
+An approval locks its request row, then (for a write-off or manual match) the break, and only
+then lets the posting engine take the period gate and balance rows; the expiry job locks due
+request rows with `SKIP LOCKED` and nothing else.
 The period close locks the period and then reads entries; it never locks balance rows. Release
 and expiry take no period lock because discarding writes no transaction. The expiry job locks
 all due holds of a batch first, then all their balance rows in one ascending lock.
@@ -1283,6 +1288,23 @@ service, and reads settlement, payments and payout data only through their views
 | `reconciliation_expectations` | settlement items, batch deposits and payout debits that were due and absent | `PENDING -> BREAK or CLEARED`, once (`LL160`) |
 | `reconciliation_events` | file outcomes and break transitions, with their outbox rows | append-only; every row has its outbox event (`LL123`) |
 | `reconciliation_settings` | per ledger: `require_reconciled_settlement` | never deleted |
+| `reconciliation_match_candidates` | per `AMBIGUOUS_MATCH` break: ranked candidates with pass, subject type, subject ids, score and rule set version | inserted with the break; immutable; never deleted (`LL160`) |
+
+Every classification, match, candidate and break row carries `rule_set_version`.
+
+The `approvals` module (`com.ledgerline.approvals`) owns the maker-checker tables
+([ADR-0042](adr/0042-maker-checker-approvals.md)):
+
+| Object | Contents | Rules |
+|---|---|---|
+| `approval_requests` | ledger, action, payload (JSON), reason, break and candidate, requester, status, expiry, decision, executed transaction or matched line | `CHECK (decided_by <> requested_by)`; transitions `PROPOSED -> APPROVED -> EXECUTED`, `PROPOSED -> REJECTED or EXPIRED`, immutable after (`LL171`); never `APPROVED` at commit and executed only with its effect (`LL171`); one live request per break |
+| `approval_events` | one row per request status, with its outbox event (`ApprovalRequested`, `ApprovalDecided`) | append-only; every status needs its event (`LL162`) |
+| `approval_policy` | the time from which protected adjustments and write-offs must reference an approval | one row, immutable |
+| `approval_requests_view` | published request identity, status, subject and effect | read by ledger and reconciliation checks |
+
+An `ADJUSTMENT` touching bank cash, settlement clearing, payouts in transit or a merchant payable
+must be the effect of an executed approval (`ledger_transactions_protected_adjustment`, `LL170`),
+as must a `WRITTEN_OFF` or `MATCHED_MANUALLY` break and a manually matched line (`LL170`).
 
 Bank transactions (`BANK_DEPOSIT`, `PAYOUT_CLEARED`, `BANK_FEE`) are checked at commit by
 `check_bank_transaction`: each belongs to exactly one matched line of its ledger, moves exactly the
@@ -1304,11 +1326,17 @@ flowchart TD
     reconcile --> kinds{"File kind"}
     kinds -- settlement report --> sr["Key: processor idempotency key -> settlement item"]
     kinds -- payout status --> ps["Key: payout id within the named payout file"]
-    kinds -- bank statement --> bs["Key: STL:integration:date, PAYOUT:id, FEE"]
+    kinds -- bank statement --> bs["Key: STL:integration:date, PAYOUT:id, FEE (CSV or camt.053 subset)"]
     sr --> breaks["Matched, or one break per finding"]
     ps --> outcome["Matching line: payout outcome service (PAID, RETURNED)"]
     ps --> breaks
     bs --> post["Matched line: BANK_DEPOSIT, PAYOUT_CLEARED or BANK_FEE"]
+    bs --> degraded["Reference leads nowhere: composite and many-to-one passes"]
+    sr --> degraded
+    degraded --> unique{"Mutually unique composite candidate?"}
+    unique -- yes --> post
+    unique -- "candidates, not unique" --> ambiguous["AMBIGUOUS_MATCH break with stored candidates; no money moves"]
+    unique -- "no candidate" --> breaks
     bs --> breaks
     breaks --> expect["Absent subjects: pending expectations; past the grace period: missing breaks"]
     expect --> cash["Bank statements: closing balance against bank cash"]
@@ -1322,10 +1350,27 @@ stateDiagram-v2
     [*] --> OPEN: finding (one per dedupe key)
     OPEN --> RESOLVED: AUTO_TIMING (system, TIMING only)
     OPEN --> RESOLVED: MATCHED_LATER (system, later evidence)
-    OPEN --> RESOLVED: WRITTEN_OFF (bank breaks, posted bank cash adjustment)
+    OPEN --> RESOLVED: WRITTEN_OFF (bank breaks, executed WRITE_OFF approval)
+    OPEN --> RESOLVED: MATCHED_MANUALLY (ambiguous bank line, executed MANUAL_MATCH approval)
     OPEN --> RESOLVED: EXTERNAL_FIX or FALSE_POSITIVE (admin, with a note)
     RESOLVED --> [*]
 ```
+
+### Approval state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> PROPOSED: proposal (ledger:admin)
+    PROPOSED --> APPROVED: second key (ledger:approve), before expiry
+    APPROVED --> EXECUTED: effect posted in the same transaction
+    PROPOSED --> REJECTED: second key
+    PROPOSED --> EXPIRED: expiry job, after time to live
+    EXECUTED --> [*]
+    REJECTED --> [*]
+    EXPIRED --> [*]
+```
+
+A failed execution rolls back the approval with it, leaving the request `PROPOSED`.
 
 ### Full money flow
 
@@ -1351,7 +1396,10 @@ from its own records: per settlement date the net each processor owes, the payou
 and an agreed fee. Discrepancies are planted per deposit or payout from a seed and per-kind rates
 (`MISSING_DEPOSIT`, `DEPOSIT_AMOUNT_MISMATCH`, `SPLIT_DEPOSIT`, `LATE_DEPOSIT`, `UNKNOWN_CREDIT`,
 `MISSING_PAYOUT_DEBIT`, `PAYOUT_DEBIT_AMOUNT_MISMATCH`, `DUPLICATE_LINE`, `UNEXPLAINED_FEE`) and
-written to a JSON Lines ground-truth file.
+written to a JSON Lines ground-truth file. The same statement is also written as a camt.053
+subset document. References of undisturbed lines can be degraded from a separate seeded stream
+(`DROPPED`, `TRUNCATED`, `TYPO`, and `MERGED` for two deposits booked as one line), with their true
+subjects in a separate label file.
 
 ## HTTP API
 

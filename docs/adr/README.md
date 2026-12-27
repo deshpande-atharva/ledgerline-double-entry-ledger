@@ -45,3 +45,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0037](0037-inbound-file-ingestion.md) | Inbound files registered once, validated whole and staged before reconciliation | Accepted |
 | [0038](0038-matching-and-break-model.md) | Exact shared matching keys, expectations and a single break per finding | Accepted |
 | [0039](0039-bank-cash-recognition.md) | Bank cash recognized only from matched statement lines | Accepted |
+| [0040](0040-camt053-subset.md) | camt.053.001.08 subset with Ledgerline's own subset schema | Accepted |
+| [0041](0041-degraded-reference-matching.md) | Matching degraded references under mutual uniqueness, with an ambiguity queue | Accepted |
+| [0042](0042-maker-checker-approvals.md) | Maker-checker approvals for protected adjustments, write-offs and manual matches | Accepted |

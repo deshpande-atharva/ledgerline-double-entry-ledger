@@ -92,18 +92,23 @@ The ledger core and its posting API are implemented and tested. Implemented:
   events and webhooks ([docs/api/PAYOUTS.md](docs/api/PAYOUTS.md)); the simulator's bank answers
   instruction files with labelled outcomes;
 - file ingestion and reconciliation: processor settlement reports, bank payout status files and
-  bank statements (synthetic formats of this project; camt.053, BAI2 and NACHA are only mapped in
-  a note) are registered once by content hash, validated whole and staged immutably; settlement
+  bank statements (synthetic formats of this project, and a documented subset of ISO 20022
+  camt.053.001.08 validated against this project's own subset schema, with no conformance claim)
+  are registered once by content hash, validated whole and staged immutably; settlement
   reports are matched to settlement batch items, status files drive payout outcomes, and bank
   statement lines that match a settlement deposit, a paid payout or a bank fee rule post bank cash,
   while every other difference opens a break in a break register with resolutions and write-offs
   through adjustments ([docs/api/RECONCILIATION.md](docs/api/RECONCILIATION.md)). Classification
-  is measured against the simulators' labelled discrepancies.
+  is measured against the simulators' labelled discrepancies;
+- matching when references degrade: lines are matched automatically only when line and subject
+  choose each other uniquely, and every other plausible case waits in an ambiguity queue with its
+  stored candidates; maker-checker approvals, executed by a second API key, for adjustments of
+  bank cash, clearing, in-transit and merchant payable accounts, break write-offs and manual
+  matches.
 
 Not built yet: rate feeds and
-FX revaluation; maker-checker approval of adjustments; merchant-managed webhook endpoints (they are
-managed with admin keys for now); maker-checker approval of break write-offs; real bank file
-formats; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
+FX revaluation; merchant-managed webhook endpoints (they are managed with admin keys for now);
+human identities for approvals (approvers are API keys); BAI2 and NACHA files; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
@@ -178,10 +183,13 @@ application once with the bootstrap option:
   --args='--spring.profiles.active=local --ledgerline.bootstrap-api-key.enabled=true'
 ```
 
-It creates a key with all scopes (`ledger:read`, `ledger:post`, `ledger:admin`) and prints the
+It creates a key with the scopes `ledger:read`, `ledger:post` and `ledger:admin` and prints the
 token once to standard output, never to the log. Store it; it cannot be recovered, because only
 its SHA-256 hash is kept. Each start with the option creates another key, so remove the option
 afterwards. `ledgerline.bootstrap-api-key.name`, `.scopes` and `.ledger-id` customise the key.
+Approvals need a second key with `ledger:approve` (for example
+`--ledgerline.bootstrap-api-key.scopes=ledger:read,ledger:approve`); a key never approves its own
+request.
 
 ### Example requests
 

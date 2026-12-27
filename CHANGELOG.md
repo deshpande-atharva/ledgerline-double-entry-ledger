@@ -7,6 +7,42 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- ISO 20022 camt.053.001.08 bank statements (a documented subset) are ingested as a second
+  `BANK_STATEMENT` format beside the project's own format. Files are read with a hardened
+  streaming XML parser (no DTDs, no external entities or schemas) and validated against
+  Ledgerline's own subset schema, which is not the official ISO 20022 schema; an optional
+  `officialCamtSchemaCheck` Gradle task validates generated statements against a locally obtained
+  official schema that is never committed. The simulator emits both formats.
+- Matching when references degrade (migration V33): lines without a usable reference are matched
+  by amount, value-date window and integration hint, automatically only when line and subject
+  choose each other uniquely; a deposit booked as one line for several batches is proposed as a
+  bounded many-to-one candidate; every other plausible case opens an `AMBIGUOUS_MATCH` break with
+  its stored, immutable candidates. The simulator degrades references (missing, truncated,
+  mistyped, merged) and labels the truth separately.
+- Maker-checker approvals (migration V34): adjustments touching bank cash, settlement clearing,
+  payouts in transit or a merchant payable, break write-offs and manual matches of ambiguous lines
+  are proposed with `POST /v1/ledgers/{ledgerId}/approval-requests` and executed once by a
+  different API key with the new `ledger:approve` scope; requests expire. The database refuses a
+  protected adjustment without an executed approval and an approval decided by its requester.
+  Events `ApprovalRequested` and `ApprovalDecided`. The verifier checks protected adjustments,
+  write-off approvals, the separation of requester and approver, and that every ambiguous break
+  has candidates, and reports overdue ambiguous breaks (HIGH) and approvals near expiry (MEDIUM).
+- Every reconciliation classification, match candidate and break records the `rule_set_version`
+  that produced it (migration V32); break events carry it.
+- Matching accuracy under degraded references is measured against the simulator's labels for
+  three seeds, three degradation rates and both statement formats.
+
+### Changed
+
+- `WRITTEN_OFF` breaks and protected adjustments can no longer be resolved or posted directly;
+  they answer `422 RESOLUTION_REQUIRES_APPROVAL` and `422 ADJUSTMENT_REQUIRES_APPROVAL` and go
+  through an approval request. `ReconciliationBreakResolved` gains an optional
+  `approval_request_id`.
+- Scheduled verification visits ledgers least recently verified first, never-verified ledgers
+  before all others, a bounded number per tick.
+
+### Added
+
 - File ingestion and reconciliation (migration V31). Inbound files (`SETTLEMENT_REPORT`,
   `PAYOUT_STATUS`, `BANK_STATEMENT`) are uploaded with `POST /v1/ledgers/{ledgerId}/inbound-files`
   or picked up by a directory poller, registered once by SHA-256, validated whole (text rules,

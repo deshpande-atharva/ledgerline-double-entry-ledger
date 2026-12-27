@@ -63,8 +63,13 @@
   release is still accepted until the job expires the hold.
 - Forced reversals are out of scope: a reversal that would take a no-negative account below zero
   is rejected with `INSUFFICIENT_AVAILABLE_BALANCE`, like any other posting.
-- Manual adjustments are posted directly by a key with `ledger:post`; maker-checker approval
-  (FR-15) is not built yet.
+- Adjustments that touch no protected account (bank cash, settlement clearing, payouts in
+  transit, merchant payables) are posted directly by a key with `ledger:post`; only protected
+  adjustments need maker-checker approval.
+- Approval principals are API keys, not people. Two keys held by one person defeat maker-checker;
+  real four-eyes needs human identities, which do not exist yet. Protected adjustments and
+  write-offs made before the approval policy was introduced are not required to reference an
+  approval (the verifier checks only those after `approval_policy.protected_from`).
 - Accounting periods are UTC intervals. Ledger reporting time zones are out of scope; ledger
   creation opens the current and next UTC calendar month and further periods are opened through
   the API. A closed period cannot be reopened, and a period can close only after it ends.
@@ -206,11 +211,20 @@
 
 ## Reconciliation
 
-- The three file formats are synthetic formats of this project. camt.053, BAI2 and NACHA are only
-  mapped in a note ([RECONCILIATION.md](api/RECONCILIATION.md)); nothing parses them.
-- Matching uses exact shared keys only (the processor idempotency key, `STL:<integration>:<date>`,
-  `PAYOUT:<id>`). A deposit covering several settlement dates or integrations, or a statement line
-  without a counterparty reference, is a break, never a fuzzy match.
+- The CSV file formats are synthetic formats of this project. Bank statements are also accepted
+  as a subset of camt.053.001.08 ([RECONCILIATION.md](api/RECONCILIATION.md)); elements outside
+  the subset are rejected. BAI2 and NACHA are only mapped in a note; nothing parses them.
+- Continuous integration validates camt.053 statements against Ledgerline's own subset schema
+  only. Conformance with the official ISO 20022 schema is checked manually and locally
+  (`officialCamtSchemaCheck`, outside `check`); Ledgerline makes no ISO 20022 conformance or
+  certification claim.
+- A line whose reference leads nowhere is matched automatically only when it and its candidate are
+  mutually unique; otherwise it is an `AMBIGUOUS_MATCH` break with stored candidates. The matching
+  window counts weekdays and treats holidays as business days. Many-to-one candidates (a deposit
+  covering several batches) are never matched automatically and cannot be matched manually either:
+  such a break is resolved outside Ledgerline (`EXTERNAL_FIX`). Manual matching exists for bank
+  statement breaks only; an ambiguous settlement report line is resolved as `EXTERNAL_FIX` or
+  `FALSE_POSITIVE`.
 - One bank account per ledger and currency; statement opening balances are not posted, only used
   as the anchor of the cash check. Interest and other bank-originated movements are unexpected
   lines until an operator writes them off with an adjustment.
@@ -222,18 +236,18 @@
   after the threshold).
 - A whole file is reconciled in one database transaction; files are capped at 10 MiB. File bytes
   are kept in the database without a retention policy.
-- Break resolutions and write-offs are made by any `ledger:admin` key; there is no maker-checker
-  approval yet.
+- Write-offs and manual matches need an approval by a second key; other break resolutions
+  (`EXTERNAL_FIX`, `FALSE_POSITIVE`) are made by any `ledger:admin` key alone.
 - The simulator's bank statement route takes the paid payouts in the request; it does not read
   the simulator bank's own payout records.
 - Wallet top-ups and other postings that move bank cash outside reconciliation are not matched to
   bank lines. Once a ledger reconciles bank statements, they appear as a MEDIUM review item
   (`bank_cash_other_movements`) and the bank's own lines for them are `UNEXPECTED_CREDIT` breaks.
-- Classification rules are not versioned in the data: a staged line records its class but not the
-  rule version that produced it. Determinism holds within one release; a rule change applies only
-  to files processed after the upgrade.
-- Accuracy against the simulators' labels is measured on generated data only; its subjects change
-  between runs because payment ids are random.
+- Rows record the rule set version that produced them, but files are never re-reconciled under a
+  newer rule set: a rule change applies only to files processed after the upgrade. Rows from before
+  versioning carry the initial version `recon-1`.
+- Accuracy against the simulators' labels, including matching under degraded references, is
+  measured on generated data only; its subjects change between runs because payment ids are random.
 
 ## Build and tooling
 
