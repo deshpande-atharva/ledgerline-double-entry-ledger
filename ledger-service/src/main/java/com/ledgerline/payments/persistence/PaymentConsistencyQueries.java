@@ -92,7 +92,9 @@ public class PaymentConsistencyQueries {
    * Ledger effects without a confirmed outcome: a payment never captured that records capture or
    * fee transactions, a payment transaction no captured payment records, a hold on a wallet payment
    * that was never authorized, a hold managed by payments that no payment owns, or a captured or
-   * authorized card payment with no successful processor answer for that operation.
+   * authorized card payment with neither a successful processor answer for that operation nor an
+   * applied, signed processor callback reporting its success, which is how an operation left
+   * unknown by a crash or timeout may be resolved.
    */
   public List<ConsistencyIssue> unconfirmedEffectIssues(LedgerId ledgerId, int limit) {
     return jdbc.sql(
@@ -132,6 +134,10 @@ public class PaymentConsistencyQueries {
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_attempts a"
                 + "     WHERE a.payment_id = p.id AND a.operation = 'AUTHORIZE'"
                 + "       AND a.outcome = 'SUCCEEDED')"
+                + "   AND NOT EXISTS (SELECT 1 FROM ledger.processor_callbacks c"
+                + "     JOIN ledger.payment_attempts a ON a.id = c.attempt_id"
+                + "     WHERE c.payment_id = p.id AND c.status = 'APPLIED' AND a.operation = 'AUTHORIZE'"
+                + "       AND c.raw_body::jsonb ->> 'outcome' = 'SUCCEEDED')"
                 + " UNION ALL"
                 + " SELECT 'paymentId', p.id, 'CAPTURE_NOT_CONFIRMED'"
                 + " FROM ledger.payment_intents p"
@@ -140,6 +146,11 @@ public class PaymentConsistencyQueries {
                 + "   AND NOT EXISTS (SELECT 1 FROM ledger.payment_attempts a"
                 + "     WHERE a.payment_id = p.id AND a.operation = 'CAPTURE'"
                 + "       AND a.outcome = 'SUCCEEDED' AND a.amount_minor = p.captured_amount_minor)"
+                + "   AND NOT EXISTS (SELECT 1 FROM ledger.processor_callbacks c"
+                + "     JOIN ledger.payment_attempts a ON a.id = c.attempt_id"
+                + "     WHERE c.payment_id = p.id AND c.status = 'APPLIED' AND a.operation = 'CAPTURE'"
+                + "       AND a.amount_minor = p.captured_amount_minor"
+                + "       AND c.raw_body::jsonb ->> 'outcome' = 'SUCCEEDED')"
                 + ") x ORDER BY subject_id LIMIT :limit")
         .param("ledgerId", ledgerId.value())
         .param("limit", limit)

@@ -2,6 +2,9 @@ package com.ledgerline.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ledgerline.ledger.domain.LedgerId;
+import com.ledgerline.verification.VerificationRun;
+import com.ledgerline.verification.VerificationService;
 import io.ledgerline.simulator.CallbackMode;
 import io.ledgerline.simulator.FaultMode;
 import io.ledgerline.simulator.Operation;
@@ -31,6 +34,7 @@ class ProcessorCallbacksIT extends CallbacksApiTest {
   private static final Duration AWAIT = Duration.ofSeconds(15);
 
   @Autowired MeterRegistry meters;
+  @Autowired VerificationService verification;
 
   private UUID authorizedManually(PaymentFixture f) {
     Response created =
@@ -81,6 +85,25 @@ class ProcessorCallbacksIT extends CallbacksApiTest {
     assertThat(paymentTransactions(paymentId, "PAYMENT_CAPTURE")).isEqualTo(1);
     assertThat(SIM_A.engine().applied(Operation.CAPTURE)).isEqualTo(1);
     assertThat(inboxOf(paymentId)).extracting(InboxRow::status).containsExactly("APPLIED");
+    assertThat(verify(f).violations()).isEmpty();
+  }
+
+  @Test
+  void aCallbackResolvingAnUnknownAuthorizationCountsAsItsConfirmation() {
+    PaymentFixture f = fixture(0, "0.00", null);
+    enableCallbacks(1_500);
+    SIM_A.engine().script(Operation.AUTHORIZE, FaultMode.TIMEOUT_AFTER, 1);
+
+    Response created =
+        createPayment(key(), cardPayment(f.merchantId(), "10.00", "tok_visa_ok", "MANUAL"));
+    assertThat(created.json().path("status").asString()).isEqualTo("AUTH_UNKNOWN");
+    UUID paymentId = id(created);
+    JsonNode authorized = awaitStatusWithoutJobs(paymentId, "AUTHORIZED", AWAIT);
+
+    assertThat(authorized.path("events").findValuesAsString("cause"))
+        .contains("CALLBACK_SUCCEEDED");
+    assertThat(attemptsOfKind(authorized, "INQUIRY")).isZero();
+    assertThat(verify(f).violations()).isEmpty();
   }
 
   @Test
@@ -269,5 +292,10 @@ class ProcessorCallbacksIT extends CallbacksApiTest {
     }
     assertThat(SIM_A.engine().applied(Operation.CAPTURE)).isEqualTo(payments);
     assertThat(postedBalance(f.simAReceivable())).isEqualTo(payments * 1_000L);
+  }
+
+  private VerificationRun verify(PaymentFixture f) {
+    return verification.run(
+        LedgerId.of(f.ledger().ledgerId()), VerificationRun.Trigger.ON_DEMAND, null);
   }
 }
