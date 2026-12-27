@@ -244,6 +244,9 @@ public class PostingService {
           entryIds);
     }
     transactions.checkDeferredConstraints();
+    if (command.kind() == TransactionKind.ADJUSTMENT && approvalRequestId == null) {
+      transactions.checkUnapprovedAdjustment();
+    }
 
     Map<AccountId, BalanceSnapshot> snapshots = new LinkedHashMap<>();
     locked

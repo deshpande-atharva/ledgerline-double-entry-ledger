@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerline.security.Scope;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -18,6 +20,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PSQLException;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -25,6 +28,8 @@ import tools.jackson.databind.JsonNode;
  * them, exactly once, and the database refuses every path around the approval.
  */
 class ApprovalWorkflowIT extends ReconciliationTestSupport {
+
+  @Autowired MeterRegistry registry;
 
   private String approver() {
     return issueKey(Scope.LEDGER_READ, Scope.LEDGER_APPROVE);
@@ -132,9 +137,13 @@ class ApprovalWorkflowIT extends ReconciliationTestSupport {
         .isEqualTo("APPROVAL_REQUEST_EXISTS");
     assertThat(bankTransactions(ledgerId)).isZero();
 
+    double separationBackstops = backstops("approval_requests_separation");
     Response self = decide(requestId, maker, "approve");
     assertThat(self.status()).as(self.text()).isEqualTo(403);
     assertThat(self.code()).isEqualTo("SELF_APPROVAL_FORBIDDEN");
+    assertThat(backstops("approval_requests_separation"))
+        .as("refused by the service before the database")
+        .isEqualTo(separationBackstops);
     Response readOnly = decide(requestId, issueKey(Scope.LEDGER_READ), "approve");
     assertThat(readOnly.status()).isEqualTo(403);
 
@@ -191,6 +200,7 @@ class ApprovalWorkflowIT extends ReconciliationTestSupport {
     String bankCash = ledger.setup().bankCash().toString();
     String suspense = suspense(ledgerId);
 
+    double protectionBackstops = backstops("LL170");
     Response direct =
         postTransaction(
             ledgerId,
@@ -204,6 +214,9 @@ class ApprovalWorkflowIT extends ReconciliationTestSupport {
                 .formatted(bankCash, suspense));
     assertThat(direct.status()).as(direct.text()).isEqualTo(422);
     assertThat(direct.code()).isEqualTo("ADJUSTMENT_REQUIRES_APPROVAL");
+    assertThat(backstops("LL170"))
+        .as("refused by the service before the database")
+        .isEqualTo(protectionBackstops);
 
     Response proposed =
         propose(
@@ -364,5 +377,15 @@ class ApprovalWorkflowIT extends ReconciliationTestSupport {
         + "' AND b.account_id = '"
         + account
         + "'";
+  }
+
+  private double backstops(String constraint) {
+    return registry
+        .find("ledger.database.backstop.rejections")
+        .tag("constraint", constraint)
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
   }
 }

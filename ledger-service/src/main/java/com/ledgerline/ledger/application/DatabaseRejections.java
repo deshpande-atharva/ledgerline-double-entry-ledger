@@ -62,6 +62,11 @@ public class DatabaseRejections {
         error);
   }
 
+  /** Whether {@code e} is, anywhere in its cause chain, a rejection by {@code constraint}. */
+  public boolean isRejectionBy(Throwable e, String constraint) {
+    return LedgerSqlErrors.classify(e).map(r -> r.constraint().equals(constraint)).orElse(false);
+  }
+
   private boolean firstTime(Throwable e) {
     synchronized (recorded) {
       return recorded.add(e);

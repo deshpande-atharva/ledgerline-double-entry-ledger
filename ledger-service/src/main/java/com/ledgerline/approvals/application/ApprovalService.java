@@ -9,6 +9,7 @@ import com.ledgerline.approvals.domain.ApprovalStatus;
 import com.ledgerline.approvals.domain.ManualMatchProposal;
 import com.ledgerline.approvals.persistence.ApprovalRepository;
 import com.ledgerline.approvals.persistence.ApprovalRepository.NewRequest;
+import com.ledgerline.ledger.application.DatabaseRejections;
 import com.ledgerline.ledger.application.IdempotentOperation;
 import com.ledgerline.ledger.application.IdempotentRequest;
 import com.ledgerline.ledger.application.IdempotentSubmissions;
@@ -44,6 +45,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -60,6 +62,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ApprovalService {
 
+  private static final String SEPARATION_CONSTRAINT = "approval_requests_separation";
+
   private final ApprovalRepository requests;
   private final ApprovalEvents events;
   private final ApprovalPayloads payloads;
@@ -67,6 +71,7 @@ public class ApprovalService {
   private final PostingService posting;
   private final BreakService breaks;
   private final ManualMatchService manualMatches;
+  private final DatabaseRejections rejections;
   private final Clock clock;
   private final Duration ttl;
   private final MeterRegistry registry;
@@ -79,6 +84,7 @@ public class ApprovalService {
       PostingService posting,
       BreakService breaks,
       ManualMatchService manualMatches,
+      DatabaseRejections rejections,
       Clock clock,
       MeterRegistry registry,
       @Value("${ledgerline.approvals.time-to-live:PT72H}") Duration ttl) {
@@ -92,6 +98,7 @@ public class ApprovalService {
     this.posting = posting;
     this.breaks = breaks;
     this.manualMatches = manualMatches;
+    this.rejections = rejections;
     this.clock = clock;
     this.ttl = ttl;
     this.registry = registry;
@@ -304,15 +311,13 @@ public class ApprovalService {
             throw invalid("a decision note has at most 500 characters");
           }
           if (!approve) {
-            requests.markDecided(
-                r.id(), ApprovalStatus.REJECTED, principal.value(), decisionNote, now);
+            markDecided(r, ApprovalStatus.REJECTED, principal, decisionNote, now);
             ApprovalRequest rejected = requests.find(r.id()).orElseThrow();
             events.decided(rejected, ApprovalStatus.REJECTED);
             count(r.action(), "rejected");
             return result(rejected, Optional.empty(), renderer);
           }
-          requests.markDecided(
-              r.id(), ApprovalStatus.APPROVED, principal.value(), decisionNote, now);
+          markDecided(r, ApprovalStatus.APPROVED, principal, decisionNote, now);
           Effect effect = execute(r, principal);
           requests.markExecuted(r.id(), effect.transactionId(), effect.matchId(), now);
           ApprovalRequest executed = requests.find(r.id()).orElseThrow();
@@ -430,5 +435,25 @@ public class ApprovalService {
 
   private Instant now() {
     return clock.instant().truncatedTo(ChronoUnit.MICROS);
+  }
+
+  /**
+   * Records the decision. The database refuses a decision by the requesting key even if the check
+   * above were bypassed; that backstop is counted and reported as the same error.
+   */
+  private void markDecided(
+      ApprovalRequest r, ApprovalStatus status, PrincipalId principal, String note, Instant now) {
+    try {
+      requests.markDecided(r.id(), status, principal.value(), note, now);
+    } catch (DataAccessException e) {
+      if (rejections.isRejectionBy(e, SEPARATION_CONSTRAINT)) {
+        rejections.recordBackstop(
+            SEPARATION_CONSTRAINT, "23514", ApprovalErrorCode.SELF_APPROVAL_FORBIDDEN.name());
+        throw new ApprovalException(
+            ApprovalErrorCode.SELF_APPROVAL_FORBIDDEN,
+            "the key that proposed request " + r.id() + " cannot decide it");
+      }
+      throw e;
+    }
   }
 }

@@ -181,6 +181,17 @@ public class TransactionRepository {
   }
 
   /**
+   * Runs the deferred protected-adjustment trigger now for an adjustment written without an
+   * approval, so its rejection surfaces where it can be translated, then defers it again for any
+   * later write in the same transaction (an approved adjustment is checked at commit, once its
+   * approval records the execution).
+   */
+  public void checkUnapprovedAdjustment() {
+    jdbc.sql("SET CONSTRAINTS ledger.ledger_transactions_protected_adjustment IMMEDIATE").update();
+    jdbc.sql("SET CONSTRAINTS ledger.ledger_transactions_protected_adjustment DEFERRED").update();
+  }
+
+  /**
    * Runs the deferred hold and reversal consistency triggers now. Call once the hold row and every
    * transaction of the operation have been written; checks queued earlier in the transaction run
    * immediately, and later statements are checked as they execute.
