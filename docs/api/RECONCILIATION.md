@@ -208,7 +208,7 @@ Three actions take effect only after a second API key approves them (ADR-0042):
 |---|---|---|
 | `ADJUSTMENT` | `POST /v1/ledgers/{ledgerId}/approval-requests` | posts the `ADJUSTMENT` |
 | `WRITE_OFF` | same, with `breakId` | posts the `ADJUSTMENT` and resolves the bank statement break `WRITTEN_OFF` |
-| `MANUAL_MATCH` | `POST /v1/reconciliation-breaks/{breakId}/manual-match-requests` with `candidateId` | matches the ambiguous bank line to the candidate's single subject and posts bank cash as an automatic match would; the break resolves `MATCHED_MANUALLY` |
+| `MANUAL_MATCH` | `POST /v1/reconciliation-breaks/{breakId}/manual-match-requests` with `candidateId` | matches the ambiguous bank line to the candidate's subjects (one, or up to `max-subjects` of one kind summing to the line), records each subject against the line at most once, and posts bank cash once for the line as an automatic match would; the break resolves `MATCHED_MANUALLY` |
 
 - Proposing needs `ledger:admin` and an `Idempotency-Key`; approving and rejecting
   (`POST /v1/approval-requests/{id}/approve|reject`, optional `{"note"}`) need `ledger:approve`
@@ -227,8 +227,8 @@ Three actions take effect only after a second API key approves them (ADR-0042):
   it carries an executed approval. A break is resolved `WRITTEN_OFF` or `MATCHED_MANUALLY` only by
   an executed approval (`422 RESOLUTION_REQUIRES_APPROVAL` from the resolve endpoint; enforced by
   the database).
-- Many-to-one candidates are not manually matchable; an ambiguous settlement report line is
-  resolved as `EXTERNAL_FIX` or `FALSE_POSITIVE`.
+- Only stored candidates are manually matchable, many-to-one candidates included; an ambiguous
+  settlement report line is resolved as `EXTERNAL_FIX` or `FALSE_POSITIVE`.
 - Events on topic `ledgerline.approvals`, keyed by ledger: `ApprovalRequested`, `ApprovalDecided`
   (status `APPROVED` once executed, `REJECTED` or `EXPIRED`).
 

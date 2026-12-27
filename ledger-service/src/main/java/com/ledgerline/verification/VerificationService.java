@@ -349,6 +349,12 @@ public class VerificationService {
     add(
         violations,
         issues(
+            "INV-46",
+            "statement_line_subjects_consistent",
+            reconciliation.lineSubjectIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
             "INV-47",
             "subject_matched_once",
             reconciliation.multipleMatchIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));

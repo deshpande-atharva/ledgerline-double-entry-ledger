@@ -221,10 +221,11 @@
 - A line whose reference leads nowhere is matched automatically only when it and its candidate are
   mutually unique; otherwise it is an `AMBIGUOUS_MATCH` break with stored candidates. The matching
   window counts weekdays and treats holidays as business days. Many-to-one candidates (a deposit
-  covering several batches) are never matched automatically and cannot be matched manually either:
-  such a break is resolved outside Ledgerline (`EXTERNAL_FIX`). Manual matching exists for bank
-  statement breaks only; an ambiguous settlement report line is resolved as `EXTERNAL_FIX` or
-  `FALSE_POSITIVE`.
+  covering several batches) are never matched automatically; they can be matched manually through
+  an approval. A manual match must be one of the stored candidates: a set of subjects an operator
+  assembles that the matching did not propose (for example one beyond the candidate pool limit) is
+  resolved outside Ledgerline (`EXTERNAL_FIX`). Manual matching exists for bank statement breaks
+  only; an ambiguous settlement report line is resolved as `EXTERNAL_FIX` or `FALSE_POSITIVE`.
 - One bank account per ledger and currency; statement opening balances are not posted, only used
   as the anchor of the cash check. Interest and other bank-originated movements are unexpected
   lines until an operator writes them off with an adjustment.

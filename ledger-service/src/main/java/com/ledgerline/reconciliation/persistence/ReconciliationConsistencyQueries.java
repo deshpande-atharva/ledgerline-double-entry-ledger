@@ -148,6 +148,64 @@ public class ReconciliationConsistencyQueries {
   }
 
   /**
+   * Matched deposit and payout-debit lines of the ledger whose recorded subjects are missing, of
+   * the other kind, do not sum to the line, or are not a closed batch's net or a paid payout's
+   * amount in the line's ledger and currency.
+   */
+  public List<ConsistencyIssue> lineSubjects(LedgerId ledgerId, int limit) {
+    return jdbc.sql(
+            "SELECT l.id, l.classification, l.amount_minor,"
+                + " count(s.subject_id) AS subjects, coalesce(sum(s.amount_minor), 0) AS total,"
+                + " count(*) FILTER (WHERE s.subject_id IS NOT NULL AND (s.subject_type"
+                + "   <> CASE l.classification WHEN 'DEPOSIT_MATCHED' THEN 'SETTLEMENT_BATCH'"
+                + "      ELSE 'PAYOUT' END"
+                + "   OR (s.subject_type = 'SETTLEMENT_BATCH' AND NOT EXISTS ("
+                + "     SELECT 1 FROM ledger.settlement_batches_view b WHERE b.id = s.subject_id"
+                + "     AND b.status = 'CLOSED' AND b.ledger_id = f.ledger_id"
+                + "     AND b.currency = f.currency AND b.net_minor = s.amount_minor))"
+                + "   OR (s.subject_type = 'PAYOUT' AND NOT EXISTS ("
+                + "     SELECT 1 FROM ledger.payouts_view p WHERE p.id = s.subject_id"
+                + "     AND p.status IN ('PAID', 'RETURNED') AND p.ledger_id = f.ledger_id"
+                + "     AND p.currency = f.currency AND p.amount_minor = -s.amount_minor))))"
+                + "   AS invalid"
+                + " FROM ledger.bank_statement_lines l"
+                + " JOIN ledger.inbound_files f ON f.id = l.file_id"
+                + " LEFT JOIN ledger.bank_statement_line_subjects s ON s.line_id = l.id"
+                + " WHERE f.ledger_id = :ledger"
+                + " AND (l.classification IN ('DEPOSIT_MATCHED', 'PAYOUT_MATCHED')"
+                + "      OR s.subject_id IS NOT NULL)"
+                + " GROUP BY l.id, l.classification, l.amount_minor"
+                + " HAVING l.classification NOT IN ('DEPOSIT_MATCHED', 'PAYOUT_MATCHED')"
+                + "     OR count(s.subject_id) = 0"
+                + "     OR coalesce(sum(s.amount_minor), 0) <> l.amount_minor"
+                + "     OR count(*) FILTER (WHERE s.subject_id IS NOT NULL AND (s.subject_type"
+                + "   <> CASE l.classification WHEN 'DEPOSIT_MATCHED' THEN 'SETTLEMENT_BATCH'"
+                + "      ELSE 'PAYOUT' END"
+                + "   OR (s.subject_type = 'SETTLEMENT_BATCH' AND NOT EXISTS ("
+                + "     SELECT 1 FROM ledger.settlement_batches_view b WHERE b.id = s.subject_id"
+                + "     AND b.status = 'CLOSED' AND b.ledger_id = f.ledger_id"
+                + "     AND b.currency = f.currency AND b.net_minor = s.amount_minor))"
+                + "   OR (s.subject_type = 'PAYOUT' AND NOT EXISTS ("
+                + "     SELECT 1 FROM ledger.payouts_view p WHERE p.id = s.subject_id"
+                + "     AND p.status IN ('PAID', 'RETURNED') AND p.ledger_id = f.ledger_id"
+                + "     AND p.currency = f.currency AND p.amount_minor = -s.amount_minor)))) > 0"
+                + " ORDER BY l.id LIMIT :limit")
+        .param("ledger", ledgerId.value())
+        .param("limit", limit)
+        .query((rs, row) ->
+            new ConsistencyIssue(
+                "LINE_SUBJECTS_INCONSISTENT",
+                Map.of(
+                    "lineId", rs.getString("id"),
+                    "classification", String.valueOf(rs.getString("classification")),
+                    "lineAmount", Long.toString(rs.getLong("amount_minor")),
+                    "subjects", Long.toString(rs.getLong("subjects")),
+                    "subjectTotal", Long.toString(rs.getLong("total")),
+                    "invalidSubjects", Long.toString(rs.getLong("invalid")))))
+        .list();
+  }
+
+  /**
    * Settlement items, batch deposits and payout clearances matched by more than one line of the
    * ledger's files.
    */
@@ -209,7 +267,14 @@ public class ReconciliationConsistencyQueries {
                 + " FROM ledger.bank_statement_lines l JOIN ledger.inbound_files f"
                 + " ON f.id = l.file_id WHERE f.ledger_id = :ledger"
                 + " AND l.matched_payout_id IS NOT NULL GROUP BY l.matched_payout_id"
-                + " HAVING count(*) > 1 ORDER BY 1, 2 LIMIT :limit")
+                + " HAVING count(*) > 1"
+                + " UNION"
+                + " SELECT s.subject_type, s.subject_id, count(*)"
+                + " FROM ledger.bank_statement_line_subjects s"
+                + " JOIN ledger.bank_statement_lines l ON l.id = s.line_id"
+                + " JOIN ledger.inbound_files f ON f.id = l.file_id WHERE f.ledger_id = :ledger"
+                + " GROUP BY s.subject_type, s.subject_id HAVING count(*) > 1"
+                + " ORDER BY 1, 2 LIMIT :limit")
         .param("ledger", ledgerId.value())
         .param("limit", limit)
         .query((rs, row) ->
@@ -262,8 +327,9 @@ public class ReconciliationConsistencyQueries {
             "SELECT b.id, b.currency, b.closed_at FROM ledger.settlement_batches_view b"
                 + " WHERE (CAST(:ledger AS uuid) IS NULL OR b.ledger_id = :ledger)"
                 + " AND b.status = 'CLOSED' AND b.net_minor <> 0 AND b.closed_at < :cutoff"
-                + " AND NOT EXISTS (SELECT 1 FROM ledger.bank_statement_lines l"
-                + "                 WHERE l.matched_batch_id = b.id)"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.bank_statement_line_subjects s"
+                + "                 WHERE s.subject_type = 'SETTLEMENT_BATCH'"
+                + "                   AND s.subject_id = b.id)"
                 + " ORDER BY b.closed_at, b.id LIMIT :limit")
         .param("ledger", ledgerId)
         .param("cutoff", Sql.ts(cutoff))
@@ -283,8 +349,9 @@ public class ReconciliationConsistencyQueries {
             "SELECT p.id, p.currency, p.paid_at FROM ledger.payouts_view p"
                 + " WHERE (CAST(:ledger AS uuid) IS NULL OR p.ledger_id = :ledger)"
                 + " AND p.status = 'PAID' AND p.paid_at < :cutoff"
-                + " AND NOT EXISTS (SELECT 1 FROM ledger.bank_statement_lines l"
-                + "                 WHERE l.matched_payout_id = p.id)"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.bank_statement_line_subjects s"
+                + "                 WHERE s.subject_type = 'PAYOUT'"
+                + "                   AND s.subject_id = p.id)"
                 + " ORDER BY p.paid_at, p.id LIMIT :limit")
         .param("ledger", ledgerId)
         .param("cutoff", Sql.ts(cutoff))

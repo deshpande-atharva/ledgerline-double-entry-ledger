@@ -292,10 +292,23 @@ public class StagedLineRepository {
         .optional();
   }
 
+  /** Records one subject of a statement line matched to several subjects. */
+  public void recordLineSubject(UUID lineId, String subjectType, UUID subjectId, long amountMinor) {
+    jdbc.sql(
+            "INSERT INTO ledger.bank_statement_line_subjects"
+                + " (line_id, subject_type, subject_id, amount_minor)"
+                + " VALUES (:line, :type, :subject, :amount)")
+        .param("line", lineId)
+        .param("type", subjectType)
+        .param("subject", subjectId)
+        .param("amount", amountMinor)
+        .update();
+  }
+
   public boolean batchDeposited(UUID batchId) {
     return jdbc.sql(
-            "SELECT EXISTS (SELECT 1 FROM ledger.bank_statement_lines"
-                + " WHERE matched_batch_id = :batch)")
+            "SELECT EXISTS (SELECT 1 FROM ledger.bank_statement_line_subjects"
+                + " WHERE subject_type = 'SETTLEMENT_BATCH' AND subject_id = :batch)")
         .param("batch", batchId)
         .query(Boolean.class)
         .single();
@@ -303,8 +316,8 @@ public class StagedLineRepository {
 
   public boolean payoutCleared(UUID payoutId) {
     return jdbc.sql(
-            "SELECT EXISTS (SELECT 1 FROM ledger.bank_statement_lines"
-                + " WHERE matched_payout_id = :payout)")
+            "SELECT EXISTS (SELECT 1 FROM ledger.bank_statement_line_subjects"
+                + " WHERE subject_type = 'PAYOUT' AND subject_id = :payout)")
         .param("payout", payoutId)
         .query(Boolean.class)
         .single();

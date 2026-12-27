@@ -88,6 +88,7 @@ class TableOwnershipTest {
           Map.entry("settlement_report_lines", "reconciliation"),
           Map.entry("payout_status_lines", "reconciliation"),
           Map.entry("bank_statement_lines", "reconciliation"),
+          Map.entry("bank_statement_line_subjects", "reconciliation"),
           Map.entry("reconciliation_breaks", "reconciliation"),
           Map.entry("reconciliation_expectations", "reconciliation"),
           Map.entry("reconciliation_events", "reconciliation"),

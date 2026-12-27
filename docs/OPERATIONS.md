@@ -505,13 +505,16 @@ possible subject, or a subject also claimed by another line
 
 1. List its candidates: `GET /v1/reconciliation-breaks/{breakId}/candidates` (pass, subject,
    score). Compare with the bank's line detail and the subjects' dates.
-2. For a bank statement line with a single-subject candidate that is right, propose a manual
-   match: `POST /v1/reconciliation-breaks/{breakId}/manual-match-requests` with
+2. For a bank statement line with a candidate that is right (one batch or payout, or a
+   many-to-one candidate of several whose amounts sum to the line), propose a manual match: `POST /v1/reconciliation-breaks/{breakId}/manual-match-requests` with
    `{"candidateId","reason"}` and an idempotency key. A second key with `ledger:approve` approves
-   it (see "Approvals"); the approval posts bank cash exactly as an automatic match would.
-3. A many-to-one candidate (one deposit for several batches) cannot be matched manually: confirm
-   with the bank, then resolve `EXTERNAL_FIX` with a note, and use "Write-off" if cash must move.
-   An ambiguous settlement report line is resolved `EXTERNAL_FIX` or `FALSE_POSITIVE`.
+   it (see "Approvals"); the approval posts bank cash once for the line, exactly as an automatic
+   match would, and records each subject against the line. A subject can be matched by one line
+   only; if another line matched it meanwhile, the approval fails and the request stays
+   `PROPOSED`, to be rejected with a note.
+3. If no candidate is right, confirm with the bank, then resolve `EXTERNAL_FIX` with a note, and
+   use "Write-off" if cash must move. An ambiguous settlement report line is resolved
+   `EXTERNAL_FIX` or `FALSE_POSITIVE`.
 
 ### Write-off
 

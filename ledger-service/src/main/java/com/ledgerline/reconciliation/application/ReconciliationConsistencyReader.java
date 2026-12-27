@@ -98,6 +98,11 @@ public class ReconciliationConsistencyReader implements ReviewItemSource {
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> lineSubjectIssues(LedgerId ledgerId, int limit) {
+    return queries.lineSubjects(ledgerId, limit);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
   public List<ConsistencyIssue> multipleMatchIssues(LedgerId ledgerId, int limit) {
     return queries.multipleMatches(ledgerId, limit);
   }

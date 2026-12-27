@@ -111,6 +111,7 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("settlement_report_lines", List.of("INSERT", "SELECT")),
                 Map.entry("payout_status_lines", List.of("INSERT", "SELECT")),
                 Map.entry("bank_statement_lines", List.of("INSERT", "SELECT")),
+                Map.entry("bank_statement_line_subjects", List.of("INSERT", "SELECT")),
                 Map.entry("reconciliation_breaks", List.of("INSERT", "SELECT")),
                 Map.entry("reconciliation_expectations", List.of("INSERT", "SELECT")),
                 Map.entry("reconciliation_events", List.of("INSERT", "SELECT")),

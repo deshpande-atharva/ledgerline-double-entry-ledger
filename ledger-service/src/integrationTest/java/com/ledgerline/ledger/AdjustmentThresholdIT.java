@@ -148,7 +148,9 @@ class AdjustmentThresholdIT extends ApiIntegrationTest {
                 + " WHERE ledger_id = '"
                 + usd.ledgerId()
                 + "'",
-            "DELETE FROM ledger.adjustment_thresholds WHERE ledger_id = '" + usd.ledgerId() + "'"
+            "DELETE FROM ledger.adjustment_thresholds WHERE ledger_id = '" + usd.ledgerId() + "'",
+            "UPDATE ledger.approval_policy SET all_adjustments_from = now() + interval '1 day'",
+            "DELETE FROM ledger.approval_policy"
           }) {
         assertThatThrownBy(() -> statement.execute(sql))
             .isInstanceOfSatisfying(

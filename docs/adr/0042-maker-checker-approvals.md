@@ -63,6 +63,30 @@ currency, its debit total is at most the ledger's adjustment threshold for that 
 - Adjustments recorded before `approval_policy.all_adjustments_from` are grandfathered; the
   verifier checks those recorded since against the threshold then in effect.
 
+## Amendment: manual matches of several subjects
+
+A merged bank deposit (one line for several settlement batches) or a combined payout debit has a
+many-to-one candidate but could not be matched manually, only resolved outside Ledgerline. A
+`MANUAL_MATCH` may now name any stored candidate of at most the matching's maximum subjects
+(`max-subjects`, 3) of one kind whose amounts sum exactly to the line.
+
+- Options for bank cash: one posting per subject, or one per line. One per line was chosen: the
+  bank moved one amount, the statement line is the evidence, and a bank reconciliation
+  transaction stays linked to exactly one line with exactly its amount, so `check_bank_transaction`
+  and the cash check keep their meaning.
+- Every subject a matched line stands for is recorded in `bank_statement_line_subjects`, keyed by
+  subject, for single and multi-subject lines alike (single ones by trigger when the line names its
+  subject, existing ones backfilled). The key makes "each batch or payout matched at most once"
+  hold across single and multi-subject lines, also under concurrent approvals: the second insert
+  of a subject waits for the first transaction and then fails, and the approval fails with
+  `MANUAL_MATCH_NOT_POSSIBLE`. Subjects are recorded in ascending id order so overlapping sets do
+  not deadlock.
+- `check_bank_transaction` checks that a matched line's subjects are of its kind, sum to the line,
+  and are each a closed batch's net or a paid payout's amount.
+- Only stored candidates can be matched: the approval stays bound to evidence the versioned rule
+  set produced. A set an operator assembles is not accepted; such a break is resolved outside
+  Ledgerline.
+
 ## Consequences
 
 - Principals are API keys, not people. Two keys held by one person defeat the control; real

@@ -153,7 +153,9 @@ class ReconciliationVerificationIT extends ReconciliationTestSupport {
     UUID duplicate = UUID.randomUUID();
     try {
       tamper(
-          List.of("bank_statement_lines bank_statement_lines_guarded"),
+          List.of(
+              "bank_statement_lines bank_statement_lines_guarded",
+              "bank_statement_lines bank_statement_lines_subject_recorded"),
           "DROP INDEX ledger.bank_statement_lines_one_deposit_per_batch",
           "INSERT INTO ledger.bank_statement_lines (id, file_id, line_no, value_date,"
               + " bank_reference, description, amount_minor, counterparty_reference,"

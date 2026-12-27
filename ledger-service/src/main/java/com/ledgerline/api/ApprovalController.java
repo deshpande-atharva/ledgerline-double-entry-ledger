@@ -89,9 +89,11 @@ class ApprovalController {
       description =
           "Requires scope ledger:admin and an Idempotency-Key. ADJUSTMENT proposes an adjustment"
               + " transaction, which is the only way to adjust bank cash, settlement clearing,"
-              + " payouts in transit or a merchant payable. WRITE_OFF proposes the adjustment of"
-              + " bank cash that writes off a bank statement break. MANUAL_MATCH proposes matching"
-              + " the line of an AMBIGUOUS_MATCH break to one of its single-subject candidates. The"
+              + " payouts in transit or a merchant payable, or to post any adjustment above the"
+              + " ledger's adjustment threshold. WRITE_OFF proposes the adjustment of bank cash"
+              + " that writes off a bank statement break. MANUAL_MATCH proposes matching the line"
+              + " of an AMBIGUOUS_MATCH break to one of its candidates: one settlement batch or"
+              + " payout, or several of one kind whose amounts sum to the line. The"
               + " request takes effect only when a different key with ledger:approve approves it"
               + " before it expires. A break has at most one live request (409"
               + " APPROVAL_REQUEST_EXISTS).")
@@ -154,8 +156,9 @@ class ApprovalController {
           "Requires scope ledger:admin and an Idempotency-Key. Shorthand for a MANUAL_MATCH"
               + " approval request on the break: the line of an AMBIGUOUS_MATCH bank statement"
               + " break is matched to the stored candidate, posting bank cash as an automatic"
-              + " match would, once a different key approves it. Many-to-one candidates are not"
-              + " matched manually (422 MANUAL_MATCH_NOT_POSSIBLE).")
+              + " match would, once a different key approves it. A many-to-one candidate posts"
+              + " bank cash once for the line and records each of its subjects; a subject matched"
+              + " meanwhile makes the approval fail (422 MANUAL_MATCH_NOT_POSSIBLE).")
   @Parameter(
       name = IdempotentEndpoint.IDEMPOTENCY_KEY,
       in = ParameterIn.HEADER,
