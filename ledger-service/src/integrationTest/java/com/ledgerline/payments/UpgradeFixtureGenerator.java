@@ -19,6 +19,7 @@ import com.ledgerline.webhooks.WebhookApi;
 import com.ledgerline.webhooks.WebhookReceiver;
 import com.ledgerline.webhooks.WebhookReceiver.Reply;
 import com.ledgerline.webhooks.application.WebhookDispatcher;
+import io.ledgerline.simulator.Camt053Writer;
 import io.ledgerline.simulator.Discrepancy;
 import io.ledgerline.simulator.SettlementReportGenerator;
 import io.ledgerline.simulator.SettlementTermsConfig;
@@ -340,17 +341,26 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
     long net =
         count("SELECT net_minor FROM ledger.settlement_batches WHERE ledger_id = ?", ledgerId);
     LocalDate today = LocalDate.now(ZoneOffset.UTC);
+    String camt =
+        Camt053Writer.write(
+            "ACC-1",
+            "USD",
+            today,
+            100_000,
+            100_000 + 2 * net,
+            List.of(
+                new Camt053Writer.Entry(settlementDate, "FIX-0", "SETTLEMENT", net, ""),
+                new Camt053Writer.Entry(settlementDate, "FIX-1", "TRANSFER", net, "REF-UNKNOWN")));
+    reconciled(upload(ledgerId, "BANK_STATEMENT", "SIMBANK", camt));
+    manualMatchFlows(ledgerId);
+
     List<String> lines =
         List.of(
-            today
-                + ",FIX-1,SETTLEMENT,"
-                + net
-                + ",STL:SIM-A:"
-                + DateTimeFormatter.BASIC_ISO_DATE.format(settlementDate),
             today + ",FIX-2,PAYOUT,-" + paidMinor + ",PAYOUT:" + paid,
             today + ",FIX-3,SERVICE CHARGE,-700,FEE",
             today + ",FIX-4,INTEREST,1,REF-FIXTURE");
-    reconciled(upload(ledgerId, "BANK_STATEMENT", "SIMBANK", statement(today, 100_000, lines)));
+    reconciled(
+        upload(ledgerId, "BANK_STATEMENT", "SIMBANK", statement(today, 100_000 + 2 * net, lines)));
 
     Response open = get("/v1/ledgers/" + ledgerId + "/reconciliation-breaks?open=true", admin);
     assertThat(open.status()).as(open.text()).isEqualTo(200);
@@ -394,6 +404,59 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
             key(),
             "{\"note\":\"credit accepted\"}");
     assertThat(resolved.status()).as(resolved.text()).isEqualTo(200);
+
+    created(
+        postWithKey(
+            "/v1/ledgers/" + ledgerId + "/approval-requests",
+            admin,
+            key(),
+            """
+            {"action":"ADJUSTMENT","reason":"pending bank correction",\
+            "adjustment":{"description":"pending bank correction","entries":[\
+            {"accountId":"%s","direction":"DEBIT","amount":{"amount":"0.02","currency":"USD"}},\
+            {"accountId":"%s","direction":"CREDIT","amount":{"amount":"0.02","currency":"USD"}}]}}\
+            """
+                .formatted(
+                    systemAccount(ledgerId, "BANK_CASH"),
+                    text(
+                        "SELECT id::text FROM ledger.accounts WHERE ledger_id = ?"
+                            + " AND code = 'SUSPENSE'",
+                        ledgerId))));
+  }
+
+  /**
+   * Two unreferenced credits of the deposit amount are both ambiguous with the batch as their
+   * candidate; one is matched manually through an approval, the other stays open.
+   */
+  private void manualMatchFlows(UUID ledgerId) {
+    Response open = get("/v1/ledgers/" + ledgerId + "/reconciliation-breaks?open=true", admin);
+    assertThat(open.status()).as(open.text()).isEqualTo(200);
+    List<String> ambiguous = new java.util.ArrayList<>();
+    for (var b : open.json().path("breaks")) {
+      if (b.path("kind").asString().equals("AMBIGUOUS_MATCH")) {
+        ambiguous.add(b.path("id").asString());
+      }
+    }
+    assertThat(ambiguous).as(open.text()).hasSize(2);
+    Response candidates =
+        get("/v1/reconciliation-breaks/" + ambiguous.get(0) + "/candidates", admin);
+    assertThat(candidates.status()).as(candidates.text()).isEqualTo(200);
+    String candidate = candidates.json().path("items").get(0).path("id").asString();
+    UUID request =
+        created(
+            postWithKey(
+                "/v1/reconciliation-breaks/" + ambiguous.get(0) + "/manual-match-requests",
+                admin,
+                key(),
+                "{\"candidateId\":\"%s\",\"reason\":\"deposit identified\"}".formatted(candidate)));
+    Response approved =
+        postWithKey(
+            "/v1/approval-requests/" + request + "/approve",
+            issueKey(Scope.LEDGER_READ, Scope.LEDGER_APPROVE),
+            key(),
+            "{\"note\":\"matches the batch\"}");
+    assertThat(approved.status()).as(approved.text()).isEqualTo(200);
+    assertThat(approved.json().path("status").asString()).isEqualTo("EXECUTED");
   }
 
   private static void reconciled(Response response) {
