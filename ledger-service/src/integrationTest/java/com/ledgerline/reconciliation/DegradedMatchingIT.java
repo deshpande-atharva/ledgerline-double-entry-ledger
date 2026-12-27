@@ -98,14 +98,17 @@ class DegradedMatchingIT extends ReconciliationTestSupport {
         .containsExactly("PAYOUT_MATCHED", "", payoutByAmount.get(7_000L).toString());
     assertThat(lines.get(2)[0]).isEqualTo("AMBIGUOUS_MATCH");
     assertThat(lines.get(3)[0]).isEqualTo("PAYOUT_MATCHED");
-    List<String> merged = List.of(batchOf(ledgerId, "DGA-2"), batchOf(ledgerId, "DGA-3"));
+    String merged =
+        text(
+            "SELECT string_agg(id::text, ',' ORDER BY settlement_date, id::text)"
+                + " FROM ledger.settlement_batches WHERE id IN ('"
+                + batchOf(ledgerId, "DGA-2")
+                + "', '"
+                + batchOf(ledgerId, "DGA-3")
+                + "') AND ledger_id = ?",
+            ledgerId);
     assertThat(candidates(ledgerId))
-        .containsExactly(
-            "MANY_TO_ONE:SETTLEMENT_BATCH:"
-                + String.join(",", merged.stream().sorted().toList())
-                + ":"
-                + RuleSet.VERSION
-                + ":0");
+        .containsExactly("MANY_TO_ONE:SETTLEMENT_BATCH:" + merged + ":" + RuleSet.VERSION + ":0");
     assertThat(transactions(ledgerId, "BANK_DEPOSIT")).isEqualTo(1);
     assertThat(transactions(ledgerId, "PAYOUT_CLEARED")).isEqualTo(2);
     assertThat(postedBalance(ledger.setup().bankCash())).isEqualTo(10_000 - 7_000 - 10_000);
