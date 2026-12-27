@@ -59,11 +59,6 @@ public class LedgerQueryService {
     return ledgers.allIds();
   }
 
-  /** Ledgers created after {@code last} in {@link #ledgerIds()} order. */
-  public List<LedgerId> ledgerIdsCreatedAfter(LedgerId last) {
-    return ledgers.idsCreatedAfter(last);
-  }
-
   public List<Account> accounts(LedgerId ledgerId) {
     return accounts.findByLedger(ledgerId);
   }

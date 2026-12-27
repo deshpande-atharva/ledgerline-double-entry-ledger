@@ -12,13 +12,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** With scheduling enabled, every ledger is verified periodically and the runs are recorded. */
+/**
+ * With scheduling enabled, ledgers are verified a few per tick, least recently verified first, and
+ * the runs are recorded; a new ledger has never been verified, so it is verified at the next tick.
+ */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     properties = {
       "ledgerline.verification.schedule.enabled=true",
       "ledgerline.verification.schedule.initial-delay=PT0.2S",
-      "ledgerline.verification.schedule.interval=PT0.5S"
+      "ledgerline.verification.schedule.interval=PT0.5S",
+      "ledgerline.verification.schedule.max-ledgers-per-tick=3"
     })
 class VerificationSchedulerIT extends SpringIntegrationTest {
 

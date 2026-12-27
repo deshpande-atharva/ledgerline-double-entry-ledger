@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -53,6 +54,20 @@ class VerificationRunRepository {
         .param("violations", json.writeValueAsString(run.violations()))
         .param("warnings", json.writeValueAsString(run.warnings()))
         .update();
+  }
+
+  /** The finish time of each ledger's latest recorded run, whatever its outcome. */
+  Map<UUID, Instant> lastFinishedByLedger() {
+    Map<UUID, Instant> last = new HashMap<>();
+    jdbc.sql(
+            "SELECT ledger_id, max(finished_at) AS finished_at FROM ledger.verification_runs"
+                + " GROUP BY ledger_id")
+        .query(rs -> {
+          last.put(
+              rs.getObject("ledger_id", UUID.class),
+              rs.getObject("finished_at", OffsetDateTime.class).toInstant());
+        });
+    return last;
   }
 
   Optional<VerificationRun> find(UUID id) {

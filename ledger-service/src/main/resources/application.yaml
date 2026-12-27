@@ -149,6 +149,7 @@ ledgerline:
       enabled: true
       initial-delay: PT1M
       interval: PT5M
+      max-ledgers-per-tick: 50
   events:
     bootstrap-servers: ${LEDGERLINE_KAFKA_BOOTSTRAP:localhost:${KAFKA_HOST_PORT:9092}}
     schema-registry-url: ${LEDGERLINE_SCHEMA_REGISTRY_URL:http://localhost:${SCHEMA_REGISTRY_HOST_PORT:8081}}
