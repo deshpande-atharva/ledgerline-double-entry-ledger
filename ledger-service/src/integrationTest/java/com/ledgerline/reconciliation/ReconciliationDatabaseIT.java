@@ -259,7 +259,8 @@ class ReconciliationDatabaseIT extends ReconciliationTestSupport {
         "LL160",
         "SET CONSTRAINTS ledger.reconciliation_breaks_write_off_checked IMMEDIATE",
         "UPDATE ledger.reconciliation_breaks SET status = 'RESOLVED', resolution = 'WRITTEN_OFF',"
-            + " resolution_note = 'forged', resolved_at = now(), adjustment_transaction_id = '"
+            + " resolution_note = 'forged', resolved_at = now(),"
+            + " approval_request_id = gen_random_uuid(), adjustment_transaction_id = '"
             + capture
             + "', resolved_by_api_key_id = (SELECT received_by_api_key_id"
             + " FROM ledger.inbound_files WHERE id = '"

@@ -70,6 +70,29 @@ public class AccountRepository {
         .collect(Collectors.toMap(Account::id, Function.identity()));
   }
 
+  /**
+   * The accounts among {@code ids} that only an approved adjustment may touch: bank cash,
+   * settlement clearing, payouts in transit, and merchant payables (read from the payments module's
+   * published view).
+   */
+  public List<AccountId> protectedAmong(Collection<AccountId> ids) {
+    if (ids.isEmpty()) {
+      return List.of();
+    }
+    return jdbc.sql(
+            """
+            SELECT a.id FROM ledger.accounts a
+            WHERE a.id IN (:ids)
+              AND (a.system_role IN ('BANK_CASH', 'SETTLEMENT_CLEARING', 'PAYOUTS_IN_TRANSIT')
+                   OR EXISTS (SELECT 1 FROM ledger.merchants_view m
+                              WHERE m.payable_account_id = a.id))
+            ORDER BY a.id
+            """)
+        .param("ids", ids.stream().map(AccountId::value).toList())
+        .query((rs, n) -> AccountId.of(rs.getObject(1, UUID.class)))
+        .list();
+  }
+
   /** The account of a ledger that holds {@code role} for {@code currency}, if there is one. */
   public Optional<Account> findByRole(LedgerId ledgerId, CurrencyCode currency, SystemRole role) {
     return jdbc.sql(

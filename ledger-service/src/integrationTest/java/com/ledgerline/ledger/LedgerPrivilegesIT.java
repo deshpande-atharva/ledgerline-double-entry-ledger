@@ -121,7 +121,14 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                 Map.entry("payout_files_view", List.of("SELECT")),
                 Map.entry("settlement_deposits_view", List.of("SELECT")),
                 Map.entry("cleared_payouts_view", List.of("SELECT")),
-                Map.entry("reconciliation_settings_view", List.of("SELECT"))));
+                Map.entry("reconciliation_settings_view", List.of("SELECT")),
+                Map.entry("reconciliation_match_candidates", List.of("INSERT", "SELECT")),
+                Map.entry("approval_requests", List.of("INSERT", "SELECT")),
+                Map.entry("approval_events", List.of("INSERT", "SELECT")),
+                Map.entry("approval_policy", List.of("SELECT")),
+                Map.entry("approval_requests_view", List.of("SELECT")),
+                Map.entry("approval_policy_view", List.of("SELECT")),
+                Map.entry("approved_resolutions_view", List.of("SELECT"))));
   }
 
   @Test
@@ -273,21 +280,27 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "total_minor")),
                 Map.entry(
                     "settlement_report_lines",
-                    List.of("classification", "classified_at", "matched_item_id")),
-                Map.entry("payout_status_lines", List.of("classification", "classified_at")),
+                    List.of(
+                        "classification", "classified_at", "matched_item_id", "rule_set_version")),
+                Map.entry(
+                    "payout_status_lines",
+                    List.of("classification", "classified_at", "rule_set_version")),
                 Map.entry(
                     "bank_statement_lines",
                     List.of(
                         "classification",
                         "classified_at",
                         "late",
+                        "manual_approval_id",
                         "matched_batch_id",
                         "matched_payout_id",
+                        "rule_set_version",
                         "transaction_id")),
                 Map.entry(
                     "reconciliation_breaks",
                     List.of(
                         "adjustment_transaction_id",
+                        "approval_request_id",
                         "resolution",
                         "resolution_note",
                         "resolved_at",
@@ -295,6 +308,16 @@ class LedgerPrivilegesIT extends SpringIntegrationTest {
                         "status")),
                 Map.entry(
                     "reconciliation_expectations", List.of("break_id", "status", "updated_at")),
+                Map.entry(
+                    "approval_requests",
+                    List.of(
+                        "decided_at",
+                        "decided_by_api_key_id",
+                        "decision_note",
+                        "executed_at",
+                        "executed_match_id",
+                        "executed_transaction_id",
+                        "status")),
                 Map.entry(
                     "settlement_terms",
                     List.of(

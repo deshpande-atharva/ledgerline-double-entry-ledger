@@ -117,6 +117,7 @@ class ReconciliationEvents {
                 .setResolvedAt(at)
                 .setResolvedBy(b.resolvedBy().orElseThrow().toString())
                 .setRuleSetVersion(b.ruleSetVersion())
+                .setApprovalRequestId(b.approvalRequestId().map(UUID::toString).orElse(null))
                 .build());
   }
 }

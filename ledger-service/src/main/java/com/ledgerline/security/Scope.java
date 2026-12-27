@@ -7,7 +7,8 @@ import java.util.Optional;
 public enum Scope {
   LEDGER_READ("ledger:read"),
   LEDGER_POST("ledger:post"),
-  LEDGER_ADMIN("ledger:admin");
+  LEDGER_ADMIN("ledger:admin"),
+  LEDGER_APPROVE("ledger:approve");
 
   private final String value;
 

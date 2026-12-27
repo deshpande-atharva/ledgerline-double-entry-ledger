@@ -16,6 +16,7 @@ import com.ledgerline.ledger.domain.PostingResult;
 import com.ledgerline.ledger.domain.PostingRules;
 import com.ledgerline.ledger.domain.PrincipalId;
 import com.ledgerline.ledger.domain.TransactionId;
+import com.ledgerline.ledger.domain.TransactionKind;
 import com.ledgerline.ledger.domain.TransactionStatus;
 import com.ledgerline.ledger.persistence.AccountBalanceRepository;
 import com.ledgerline.ledger.persistence.AccountRepository;
@@ -102,7 +103,47 @@ public class PostingService {
   public PostingResult post(PrincipalId principal, PostingCommand command) {
     Objects.requireNonNull(principal, "principal");
     PostingRules.validateDirectPosting(command);
-    return record(principal, command, TransactionStatus.POSTED, null);
+    return record(principal, command, TransactionStatus.POSTED, null, null);
+  }
+
+  /**
+   * Posts an ADJUSTMENT as the effect of the approval request {@code approvalRequestId}, which may
+   * touch protected accounts. Runs in the caller's transaction; the database accepts the adjustment
+   * at commit only if that request is then EXECUTED and names this transaction.
+   */
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public PostingResult postApprovedAdjustment(
+      PrincipalId principal, PostingCommand command, UUID approvalRequestId) {
+    Objects.requireNonNull(principal, "principal");
+    Objects.requireNonNull(approvalRequestId, "approvalRequestId");
+    if (command.kind() != TransactionKind.ADJUSTMENT) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_KIND_NOT_ALLOWED, "an approval posts only adjustments");
+    }
+    PostingRules.validateDirectPosting(command);
+    return record(principal, command, TransactionStatus.POSTED, null, approvalRequestId);
+  }
+
+  /**
+   * Checks an ADJUSTMENT that is to be proposed for approval against every rule that does not
+   * depend on balances or periods: kind and reason, accounts in the ledger, currencies and balance.
+   * Posts nothing; the approval that executes it checks everything again.
+   */
+  @Transactional(readOnly = true)
+  public void validateAdjustmentProposal(PostingCommand command) {
+    if (command.kind() != TransactionKind.ADJUSTMENT) {
+      throw new LedgerException(
+          LedgerErrorCode.TRANSACTION_KIND_NOT_ALLOWED, "an approval posts only adjustments");
+    }
+    PostingRules.validateDirectPosting(command);
+    if (ledgers.find(command.ledgerId()).isEmpty()) {
+      throw new LedgerException(
+          LedgerErrorCode.LEDGER_NOT_FOUND, "ledger " + command.ledgerId() + " does not exist");
+    }
+    Set<AccountId> accountIds = new LinkedHashSet<>();
+    command.lines().forEach(line -> accountIds.add(line.accountId()));
+    PostingRules.validate(command, accounts.findAll(accountIds));
+    command.adjustsTransaction().ifPresent(adjusted -> requireInLedger(adjusted, command));
   }
 
   /**
@@ -114,8 +155,17 @@ public class PostingService {
       PostingCommand command,
       TransactionStatus status,
       TransactionId reverses) {
+    return record(principal, command, status, reverses, null);
+  }
+
+  private PostingResult record(
+      PrincipalId principal,
+      PostingCommand command,
+      TransactionStatus status,
+      TransactionId reverses,
+      UUID approvalRequestId) {
     try {
-      return doRecord(principal, command, status, reverses);
+      return doRecord(principal, command, status, reverses, approvalRequestId);
     } catch (DataAccessException e) {
       throw rejections.translate(e);
     }
@@ -125,7 +175,8 @@ public class PostingService {
       PrincipalId principal,
       PostingCommand command,
       TransactionStatus status,
-      TransactionId reverses) {
+      TransactionId reverses,
+      UUID approvalRequestId) {
     if (ledgers.find(command.ledgerId()).isEmpty()) {
       throw new LedgerException(
           LedgerErrorCode.LEDGER_NOT_FOUND, "ledger " + command.ledgerId() + " does not exist");
@@ -136,6 +187,16 @@ public class PostingService {
     }
     Map<AccountId, Account> found = accounts.findAll(accountIds);
     PostingRules.validate(command, found);
+    if (command.kind() == TransactionKind.ADJUSTMENT && approvalRequestId == null) {
+      List<AccountId> protectedAccounts = accounts.protectedAmong(accountIds);
+      if (!protectedAccounts.isEmpty()) {
+        throw new LedgerException(
+            LedgerErrorCode.ADJUSTMENT_REQUIRES_APPROVAL,
+            "an adjustment of "
+                + protectedAccounts
+                + " needs an approved approval request; propose it through the approvals API");
+      }
+    }
     command.adjustsTransaction().ifPresent(adjusted -> requireInLedger(adjusted, command));
 
     Instant now = clock.instant();
@@ -165,7 +226,8 @@ public class PostingService {
                 command.metadataJson(),
                 reverses,
                 command.adjustsTransactionId(),
-                command.reason()));
+                command.reason(),
+                approvalRequestId));
     List<UUID> entryIds =
         entries.insertAll(
             transactionId, command.ledgerId(), effectiveAt, entryStatus, plan.entries());

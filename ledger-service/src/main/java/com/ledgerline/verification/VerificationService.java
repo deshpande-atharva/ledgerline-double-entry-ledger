@@ -1,5 +1,6 @@
 package com.ledgerline.verification;
 
+import com.ledgerline.approvals.application.ApprovalConsistencyReader;
 import com.ledgerline.ledger.application.LedgerConsistencyReader;
 import com.ledgerline.ledger.application.LedgerQueryService;
 import com.ledgerline.ledger.domain.AccountState;
@@ -64,6 +65,7 @@ public class VerificationService {
   private final PayoutConsistencyReader payouts;
   private final PayoutIntegrityIncidents payoutIncidents;
   private final ReconciliationConsistencyReader reconciliation;
+  private final ApprovalConsistencyReader approvals;
   private final LedgerQueryService ledgers;
   private final VerificationRunRepository runs;
   private final TransactionTemplate snapshotTransaction;
@@ -81,6 +83,7 @@ public class VerificationService {
       PayoutConsistencyReader payouts,
       PayoutIntegrityIncidents payoutIncidents,
       ReconciliationConsistencyReader reconciliation,
+      ApprovalConsistencyReader approvals,
       LedgerQueryService ledgers,
       VerificationRunRepository runs,
       PlatformTransactionManager transactionManager,
@@ -94,6 +97,7 @@ public class VerificationService {
     this.payouts = payouts;
     this.payoutIncidents = payoutIncidents;
     this.reconciliation = reconciliation;
+    this.approvals = approvals;
     this.statementTimeout = statementTimeout;
     this.ledgers = ledgers;
     this.runs = runs;
@@ -354,6 +358,30 @@ public class VerificationService {
             "INV-48",
             "reconciled_file_fully_classified",
             reconciliation.classificationIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-49",
+            "protected_adjustment_approved",
+            reader.protectedAdjustmentIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-50",
+            "approval_resolution_executed",
+            reconciliation.approvalResolutionIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-51",
+            "approval_not_decided_by_requester",
+            approvals.selfDecidedIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
+    add(
+        violations,
+        issues(
+            "INV-52",
+            "ambiguous_break_has_candidates",
+            reconciliation.ambiguousCandidateIssues(ledgerId, MAX_VIOLATIONS_PER_CHECK)));
     List<Warning> warnings = new ArrayList<>();
     reconciliation
         .undepositedBatches(ledgerId, MAX_VIOLATIONS_PER_CHECK)
@@ -398,6 +426,28 @@ public class VerificationService {
                         b.kind() == BreakKind.CASH_BALANCE_DIFFERENCE
                             ? "CLOSING_BALANCE_DIFFERS"
                             : "OPEN_PAST_THRESHOLD"))));
+    reconciliation
+        .waitingAmbiguousBreaks(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(b ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.AMBIGUOUS_MATCH_OVERDUE,
+                    Map.of(
+                        "breakId", b.id().toString(),
+                        "currency", b.currency(),
+                        "since", b.openedAt().toString(),
+                        "reason", "AMBIGUOUS_MATCH_WAITING"))));
+    approvals
+        .expiringRequests(ledgerId, MAX_VIOLATIONS_PER_CHECK)
+        .forEach(r ->
+            warnings.add(
+                Warning.of(
+                    ReviewSeverity.APPROVAL_EXPIRING,
+                    Map.of(
+                        "approvalRequestId", r.id().toString(),
+                        "action", r.action().name(),
+                        "expiresAt", r.expiresAt().toString(),
+                        "reason", "PROPOSED_NEAR_EXPIRY"))));
     reconciliation
         .otherCashMovements(ledgerId)
         .forEach(o ->

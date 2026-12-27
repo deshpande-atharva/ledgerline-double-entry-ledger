@@ -6,12 +6,14 @@ import com.ledgerline.reconciliation.domain.BreakFilter;
 import com.ledgerline.reconciliation.domain.FileKind;
 import com.ledgerline.reconciliation.domain.FileStatus;
 import com.ledgerline.reconciliation.domain.InboundFile;
+import com.ledgerline.reconciliation.domain.MatchCandidate;
 import com.ledgerline.reconciliation.domain.OtherCashMovement;
 import com.ledgerline.reconciliation.domain.ReconciliationBreak;
 import com.ledgerline.reconciliation.domain.ReconciliationErrorCode;
 import com.ledgerline.reconciliation.domain.ReconciliationException;
 import com.ledgerline.reconciliation.persistence.BreakRepository;
 import com.ledgerline.reconciliation.persistence.InboundFileRepository;
+import com.ledgerline.reconciliation.persistence.MatchCandidateRepository;
 import com.ledgerline.reconciliation.persistence.ReconciliationConsistencyQueries;
 import com.ledgerline.reconciliation.persistence.ReconciliationRecordRepository;
 import com.ledgerline.reconciliation.persistence.ReferenceRepository;
@@ -35,6 +37,7 @@ public class ReconciliationQueryService {
   private final ReferenceRepository references;
   private final ReconciliationConsistencyQueries queries;
   private final ReconciliationRecordRepository records;
+  private final MatchCandidateRepository candidates;
   private final Clock clock;
 
   ReconciliationQueryService(
@@ -43,7 +46,9 @@ public class ReconciliationQueryService {
       ReferenceRepository references,
       ReconciliationConsistencyQueries queries,
       ReconciliationRecordRepository records,
+      MatchCandidateRepository candidates,
       Clock clock) {
+    this.candidates = candidates;
     this.files = files;
     this.breaks = breaks;
     this.references = references;
@@ -98,6 +103,22 @@ public class ReconciliationQueryService {
         .orElseThrow(() ->
             new ReconciliationException(
                 ReconciliationErrorCode.BREAK_NOT_FOUND, "break " + breakId + " does not exist"));
+  }
+
+  /** A break, found by id alone; the caller checks access to its ledger. */
+  @Transactional(readOnly = true)
+  public ReconciliationBreak breakById(UUID breakId) {
+    return breaks
+        .find(breakId)
+        .orElseThrow(() ->
+            new ReconciliationException(
+                ReconciliationErrorCode.BREAK_NOT_FOUND, "break " + breakId + " does not exist"));
+  }
+
+  /** The stored candidates of a break, best first; empty for a break that is not ambiguous. */
+  @Transactional(readOnly = true)
+  public List<MatchCandidate> candidates(UUID breakId) {
+    return candidates.ofBreak(breakId);
   }
 
   @Transactional(readOnly = true)

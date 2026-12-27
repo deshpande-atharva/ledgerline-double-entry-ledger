@@ -1,0 +1,19 @@
+{
+  "type": "record",
+  "name": "ApprovalDecided",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "An approval request was approved (and executed in the same transaction), rejected, or expired.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "approval_request_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "action", "type": "string"},
+    {"name": "status", "type": "string", "doc": "APPROVED, REJECTED or EXPIRED."},
+    {"name": "requested_by", "type": "string"},
+    {"name": "decided_by", "type": ["null", "string"], "default": null, "doc": "Absent when the request expired."},
+    {"name": "decision_note", "type": ["null", "string"], "default": null},
+    {"name": "executed_transaction_id", "type": ["null", "string"], "default": null, "doc": "The transaction an approval posted."},
+    {"name": "executed_match_id", "type": ["null", "string"], "default": null, "doc": "The statement line a MANUAL_MATCH matched."},
+    {"name": "decided_at", "type": {"type": "long", "logicalType": "timestamp-micros"}}
+  ]
+}

@@ -2,7 +2,7 @@
   "type": "record",
   "name": "ReconciliationBreakResolved",
   "namespace": "com.ledgerline.events.v1",
-  "doc": "A reconciliation break was resolved, automatically (AUTO_TIMING, MATCHED_LATER) or by an operator.",
+  "doc": "A reconciliation break was resolved, automatically (AUTO_TIMING, MATCHED_LATER), by an operator, or by an approved approval request (WRITTEN_OFF, MATCHED_MANUALLY).",
   "fields": [
     {"name": "envelope", "type": "EventEnvelope"},
     {"name": "break_id", "type": "string"},
@@ -14,6 +14,7 @@
     {"name": "adjustment_transaction_id", "type": ["null", "string"], "default": null, "doc": "The ADJUSTMENT a WRITTEN_OFF break is linked to."},
     {"name": "resolved_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
     {"name": "resolved_by", "type": "string"},
-    {"name": "rule_set_version", "type": "string", "default": "recon-1", "doc": "The version of the reconciliation rule set that opened the break; events recorded before versioning carry the first rule set."}
+    {"name": "rule_set_version", "type": "string", "default": "recon-1", "doc": "The version of the reconciliation rule set that opened the break; events recorded before versioning carry the first rule set."},
+    {"name": "approval_request_id", "type": ["null", "string"], "default": null, "doc": "The executed approval request that wrote the break off or matched it manually."}
   ]
 }

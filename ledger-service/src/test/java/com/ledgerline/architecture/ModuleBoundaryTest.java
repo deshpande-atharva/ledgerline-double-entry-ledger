@@ -278,7 +278,7 @@ class ModuleBoundaryTest {
   }
 
   @Test
-  void onlyLedgerPaymentSettlementPayoutAndReconciliationServicesWriteTheOutbox() {
+  void onlyFeatureApplicationServicesWriteTheOutbox() {
     classes()
         .that()
         .haveFullyQualifiedName("com.ledgerline.outbox.OutboxWriter")
@@ -290,7 +290,8 @@ class ModuleBoundaryTest {
             "com.ledgerline.payments.application..",
             "com.ledgerline.settlement.application..",
             "com.ledgerline.payouts.application..",
-            "com.ledgerline.reconciliation.application..")
+            "com.ledgerline.reconciliation.application..",
+            "com.ledgerline.approvals.application..")
         .check(CLASSES);
   }
 
@@ -634,7 +635,7 @@ class ModuleBoundaryTest {
   }
 
   @Test
-  void onlyTheApiAndTheVerifierDependOnReconciliation() {
+  void onlyTheApiTheVerifierAndApprovalsDependOnReconciliation() {
     classes()
         .that()
         .resideInAPackage("com.ledgerline.reconciliation..")
@@ -643,8 +644,72 @@ class ModuleBoundaryTest {
         .resideInAnyPackage(
             "com.ledgerline.reconciliation..",
             "com.ledgerline.api..",
+            "com.ledgerline.verification..",
+            "com.ledgerline.approvals.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void approvalsUseOtherModulesOnlyThroughTheirApplicationLayerAndDomain() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.approvals..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.ledger.persistence..",
+            "com.ledgerline.reconciliation.persistence..",
+            "com.ledgerline.payments.persistence..",
+            "com.ledgerline.payments.adapter..",
+            "com.ledgerline.settlement..",
+            "com.ledgerline.payouts..",
+            "com.ledgerline.webhooks..",
+            "com.ledgerline.activity..",
+            "com.ledgerline.consumer..",
+            "com.ledgerline.api..",
+            "com.ledgerline.security..",
             "com.ledgerline.verification..")
         .check(CLASSES);
+  }
+
+  @Test
+  void onlyTheApiAndTheVerifierDependOnApprovals() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.approvals..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.approvals..", "com.ledgerline.api..", "com.ledgerline.verification..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void approvalsDomainIsFreeOfSpringJdbcAndJson() {
+    noClasses()
+        .that()
+        .resideInAPackage("com.ledgerline.approvals.domain..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(INFRASTRUCTURE)
+        .check(CLASSES);
+  }
+
+  @Test
+  void approvalsPersistenceIsUsedOnlyByTheApprovalsApplicationLayer() {
+    classes()
+        .that()
+        .resideInAPackage("com.ledgerline.approvals.persistence..")
+        .should()
+        .onlyHaveDependentClassesThat()
+        .resideInAnyPackage(
+            "com.ledgerline.approvals.persistence..", "com.ledgerline.approvals.application..")
+        .check(CLASSES);
+  }
+
+  @Test
+  void approvalLayersAreFreeOfCycles() {
+    slices().matching("com.ledgerline.approvals.(*)..").should().beFreeOfCycles().check(CLASSES);
   }
 
   @Test

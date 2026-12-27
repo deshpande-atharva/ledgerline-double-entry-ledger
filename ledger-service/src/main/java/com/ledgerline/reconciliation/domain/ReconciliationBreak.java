@@ -7,7 +7,7 @@ import java.util.UUID;
 
 /**
  * A recorded reconciliation break, with the version of the rule set that opened it. A resolved
- * break is final.
+ * break is final; a write-off or manual match names the approval request that made it.
  */
 public record ReconciliationBreak(
     UUID id,
@@ -29,4 +29,5 @@ public record ReconciliationBreak(
     Instant openedAt,
     Optional<Instant> resolvedAt,
     Optional<UUID> resolvedBy,
-    String ruleSetVersion) {}
+    String ruleSetVersion,
+    Optional<UUID> approvalRequestId) {}

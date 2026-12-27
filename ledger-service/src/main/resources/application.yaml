@@ -71,6 +71,15 @@ ledgerline:
     retry:
       max-attempts: 3
       initial-backoff: 25ms
+  approvals:
+    time-to-live: PT72H
+    expiry-warning: PT12H
+    expiry:
+      enabled: true
+      initial-delay: PT30S
+      interval: PT1M
+      batch-size: 100
+      max-batches-per-run: 20
   holds:
     max-expiry: 30d
     expiry:
@@ -139,6 +148,7 @@ ledgerline:
     deposit-overdue-threshold: 3d
     payout-debit-overdue-threshold: 3d
     break-age-threshold: 7d
+    ambiguous-break-threshold: 2d
     matching:
       window-business-days: 2
       max-subjects: 3

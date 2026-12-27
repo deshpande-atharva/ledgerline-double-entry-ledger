@@ -237,6 +237,19 @@ public class ConsistencyQueries {
                 + "     WHEN h.closed_by_api_key_id IS DISTINCT FROM k.api_key_id"
                 + "       THEN 'PRINCIPAL_MISMATCH'"
                 + "     END"
+                + "   WHEN k.operation IN ('PROPOSE_APPROVAL', 'DECIDE_APPROVAL') THEN CASE"
+                + "     WHEN a.id IS NULL THEN 'APPROVAL_MISSING'"
+                + "     WHEN a.ledger_id <> k.ledger_id THEN 'LEDGER_MISMATCH'"
+                + "     WHEN k.operation = 'PROPOSE_APPROVAL'"
+                + "       AND a.requested_by_api_key_id <> k.api_key_id THEN 'PRINCIPAL_MISMATCH'"
+                + "     WHEN k.operation = 'DECIDE_APPROVAL'"
+                + "       AND a.decided_by_api_key_id IS DISTINCT FROM k.api_key_id"
+                + "       THEN 'PRINCIPAL_MISMATCH'"
+                + "     WHEN k.transaction_id IS NOT NULL AND t.id IS NULL"
+                + "       THEN 'TRANSACTION_MISSING'"
+                + "     WHEN k.transaction_id IS NOT NULL"
+                + "       AND t.created_by_api_key_id <> k.api_key_id THEN 'PRINCIPAL_MISMATCH'"
+                + "     END"
                 + "   WHEN t.id IS NULL THEN 'TRANSACTION_MISSING'"
                 + "   WHEN t.ledger_id <> k.ledger_id THEN 'LEDGER_MISMATCH'"
                 + "   WHEN t.created_by_api_key_id <> k.api_key_id THEN 'PRINCIPAL_MISMATCH'"
@@ -244,6 +257,8 @@ public class ConsistencyQueries {
                 + " FROM ledger.idempotency_keys k"
                 + " LEFT JOIN ledger.ledger_transactions t ON t.id = k.transaction_id"
                 + " LEFT JOIN ledger.holds h ON k.resource_type = 'HOLD' AND h.id = k.resource_id"
+                + " LEFT JOIN ledger.approval_requests_view a"
+                + "   ON k.resource_type = 'APPROVAL_REQUEST' AND a.id = k.resource_id"
                 + " WHERE k.ledger_id = :ledgerId) checked"
                 + " WHERE reason IS NOT NULL"
                 + " ORDER BY created_at LIMIT :limit")
@@ -392,6 +407,43 @@ public class ConsistencyQueries {
                 Map.of(
                     "transactionId", rs.getString("id"),
                     "periodId", rs.getString("period_id"))))
+        .list();
+  }
+
+  /**
+   * INV-49: posted adjustments that touch a protected account (bank cash, settlement clearing,
+   * payouts in transit, a merchant payable) and were recorded since the approval policy started, or
+   * that carry an approval id, without an executed ADJUSTMENT or WRITE_OFF approval naming them.
+   */
+  public List<ConsistencyIssue> protectedAdjustmentIssues(LedgerId ledgerId, int limit) {
+    return jdbc.sql(
+            "SELECT t.id, t.approval_request_id FROM ledger.ledger_transactions t"
+                + " WHERE t.ledger_id = :ledgerId AND t.kind = 'ADJUSTMENT' AND t.status = 'POSTED'"
+                + "   AND (t.approval_request_id IS NOT NULL"
+                + "     OR (t.created_at >= (SELECT protected_from FROM ledger.approval_policy_view)"
+                + "       AND EXISTS (SELECT 1 FROM ledger.entries e"
+                + "         JOIN ledger.accounts a ON a.id = e.account_id"
+                + "         WHERE e.transaction_id = t.id"
+                + "           AND (a.system_role IN"
+                + "                  ('BANK_CASH', 'SETTLEMENT_CLEARING', 'PAYOUTS_IN_TRANSIT')"
+                + "                OR EXISTS (SELECT 1 FROM ledger.merchants_view m"
+                + "                           WHERE m.payable_account_id = a.id)))))"
+                + "   AND NOT EXISTS (SELECT 1 FROM ledger.approval_requests_view r"
+                + "     WHERE r.executed_transaction_id = t.id AND r.ledger_id = t.ledger_id"
+                + "       AND r.status = 'EXECUTED' AND r.action IN ('ADJUSTMENT', 'WRITE_OFF')"
+                + "       AND r.id IS NOT DISTINCT FROM"
+                + "         coalesce(t.approval_request_id, r.id))"
+                + " ORDER BY t.booking_seq LIMIT :limit")
+        .param("ledgerId", ledgerId.value())
+        .param("limit", limit)
+        .query((rs, n) -> {
+          String approval = rs.getString("approval_request_id");
+          return new ConsistencyIssue(
+              approval == null ? "NO_EXECUTED_APPROVAL" : "APPROVAL_NOT_EXECUTED",
+              approval == null
+                  ? Map.of("transactionId", rs.getString("id"))
+                  : Map.of("transactionId", rs.getString("id"), "approvalRequestId", approval));
+        })
         .list();
   }
 

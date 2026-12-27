@@ -89,4 +89,8 @@ public class LedgerConsistencyReader {
   public List<ConsistencyIssue> fxConversionIssues(LedgerId ledgerId, int limit) {
     return queries.fxConversionIssues(ledgerId, limit);
   }
+
+  public List<ConsistencyIssue> protectedAdjustmentIssues(LedgerId ledgerId, int limit) {
+    return queries.protectedAdjustmentIssues(ledgerId, limit);
+  }
 }

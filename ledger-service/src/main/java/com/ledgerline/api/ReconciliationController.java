@@ -129,7 +129,8 @@ class ReconciliationController {
                 "MATCHED_LATER",
                 "WRITTEN_OFF",
                 "EXTERNAL_FIX",
-                "FALSE_POSITIVE"
+                "FALSE_POSITIVE",
+                "MATCHED_MANUALLY"
               })
           String resolution,
       String resolutionNote,
@@ -138,17 +139,26 @@ class ReconciliationController {
       String resolvedAt,
       UUID resolvedBy,
       @Schema(description = "The version of the reconciliation rule set that opened the break.")
-          String ruleSetVersion) {}
+          String ruleSetVersion,
+      @Schema(
+              description =
+                  "The executed approval request that wrote the break off or matched it"
+                      + " manually")
+          UUID approvalRequestId) {}
 
   @Schema(name = "ReconciliationBreakPage")
   record BreakPage(List<BreakResponse> breaks, String nextCursor) {}
 
   @Schema(name = "ResolveBreakRequest")
   record ResolveBreakRequest(
-      @NotNull @Schema(allowableValues = {"WRITTEN_OFF", "EXTERNAL_FIX", "FALSE_POSITIVE"})
+      @NotNull
+          @Schema(
+              description =
+                  "EXTERNAL_FIX or FALSE_POSITIVE; WRITTEN_OFF and MATCHED_MANUALLY need an"
+                      + " approval request")
           Resolution resolution,
       @NotNull @Size(min = 1, max = 500) String note,
-      @Schema(description = "For WRITTEN_OFF: the posted ADJUSTMENT of bank cash")
+      @Schema(description = "Not accepted: a write-off posts its adjustment through an approval")
           UUID adjustmentTransactionId) {}
 
   @Schema(name = "ReconciliationSettings")
@@ -346,11 +356,11 @@ class ReconciliationController {
       operationId = "resolveReconciliationBreak",
       summary = "Resolve a reconciliation break",
       description =
-          "Requires scope ledger:admin. WRITTEN_OFF applies to bank statement breaks and names"
-              + " the posted ADJUSTMENT of bank cash, made through the transactions API, that"
-              + " corrects the ledger; EXTERNAL_FIX and FALSE_POSITIVE move no money. A resolved"
-              + " break is final: resolving it again the same way returns it unchanged, any other"
-              + " way is 409 BREAK_ALREADY_RESOLVED.")
+          "Requires scope ledger:admin. EXTERNAL_FIX and FALSE_POSITIVE move no money."
+              + " WRITTEN_OFF and MATCHED_MANUALLY are recorded only by approving a WRITE_OFF or"
+              + " MANUAL_MATCH approval request; here they are 422 RESOLUTION_REQUIRES_APPROVAL. A"
+              + " resolved break is final: resolving it again the same way returns it unchanged,"
+              + " any other way is 409 BREAK_ALREADY_RESOLVED.")
   @PostMapping(
       path = "/v1/ledgers/{ledgerId}/reconciliation-breaks/{breakId}/resolve",
       consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -445,11 +455,15 @@ class ReconciliationController {
 
   static HttpStatus statusOf(ReconciliationErrorCode code) {
     return switch (code) {
-      case INBOUND_FILE_NOT_FOUND, BREAK_NOT_FOUND -> HttpStatus.NOT_FOUND;
+      case INBOUND_FILE_NOT_FOUND, BREAK_NOT_FOUND, CANDIDATE_NOT_FOUND -> HttpStatus.NOT_FOUND;
       case RECONCILIATION_NOT_READY, RECONCILIATION_JOB_RUNNING, BREAK_ALREADY_RESOLVED ->
           HttpStatus.CONFLICT;
       case INBOUND_FILE_TOO_LARGE -> HttpStatus.CONTENT_TOO_LARGE;
-      case INVALID_INBOUND_FILE, INVALID_BREAK_RESOLUTION -> HttpStatus.UNPROCESSABLE_CONTENT;
+      case INVALID_INBOUND_FILE,
+          INVALID_BREAK_RESOLUTION,
+          RESOLUTION_REQUIRES_APPROVAL,
+          MANUAL_MATCH_NOT_POSSIBLE ->
+          HttpStatus.UNPROCESSABLE_CONTENT;
     };
   }
 
@@ -539,6 +553,7 @@ class ReconciliationController {
         b.openedAt().toString(),
         b.resolvedAt().map(Instant::toString).orElse(null),
         b.resolvedBy().orElse(null),
-        b.ruleSetVersion());
+        b.ruleSetVersion(),
+        b.approvalRequestId().orElse(null));
   }
 }

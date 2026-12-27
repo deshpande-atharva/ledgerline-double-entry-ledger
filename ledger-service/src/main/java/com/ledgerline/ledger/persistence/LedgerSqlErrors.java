@@ -24,6 +24,7 @@ public final class LedgerSqlErrors {
   static final String PERIOD_CLOSED = "LL071";
   static final String PERIOD_CLOSE_OUT_OF_ORDER = "LL073";
   static final String PERIOD_BEFORE_CLOSED = "LL074";
+  static final String ADJUSTMENT_NOT_APPROVED = "LL170";
   private static final String CHECK_VIOLATION = "23514";
   private static final String UNIQUE_VIOLATION = "23505";
   private static final String EXCLUSION_VIOLATION = "23P01";
@@ -98,6 +99,7 @@ public final class LedgerSqlErrors {
       case PERIOD_CLOSED -> LedgerErrorCode.PERIOD_CLOSED;
       case PERIOD_CLOSE_OUT_OF_ORDER -> LedgerErrorCode.PERIOD_CLOSE_OUT_OF_ORDER;
       case PERIOD_BEFORE_CLOSED -> LedgerErrorCode.PERIOD_BEFORE_CLOSED_PERIOD;
+      case ADJUSTMENT_NOT_APPROVED -> LedgerErrorCode.ADJUSTMENT_REQUIRES_APPROVAL;
       case EXCLUSION_VIOLATION ->
           "accounting_periods_no_overlap".equals(constraint)
               ? LedgerErrorCode.PERIOD_OVERLAP

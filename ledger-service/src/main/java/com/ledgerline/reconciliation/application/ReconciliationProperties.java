@@ -19,6 +19,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param payoutDebitOverdueThreshold how long a PAID payout may wait for its matched bank debit
  *     before it becomes a HIGH review item
  * @param breakAgeThreshold how long a break may stay open before it becomes a HIGH review item
+ * @param ambiguousBreakThreshold how long an AMBIGUOUS_MATCH break may wait for a decision before
+ *     it becomes a HIGH review item
  * @param bankFeeRules the bank fee lines that are expected and posted to bank fee expense
  * @param matching the matching of lines whose reference leads nowhere
  * @param poller the inbound directory poller
@@ -30,6 +32,7 @@ public record ReconciliationProperties(
     @DefaultValue("3d") Duration depositOverdueThreshold,
     @DefaultValue("3d") Duration payoutDebitOverdueThreshold,
     @DefaultValue("7d") Duration breakAgeThreshold,
+    @DefaultValue("2d") Duration ambiguousBreakThreshold,
     @DefaultValue List<FeeRule> bankFeeRules,
     @DefaultValue Matching matching,
     @DefaultValue Poller poller) {

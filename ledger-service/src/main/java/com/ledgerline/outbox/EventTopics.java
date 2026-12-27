@@ -12,9 +12,18 @@ public final class EventTopics {
   public static final String SETTLEMENT = "ledgerline.settlement";
   public static final String PAYOUTS = "ledgerline.payouts";
   public static final String RECONCILIATION = "ledgerline.reconciliation";
+  public static final String APPROVALS = "ledgerline.approvals";
 
   public static final List<String> ALL =
-      List.of(LEDGER_TRANSACTIONS, PAYMENTS, FX, PERIODS, SETTLEMENT, PAYOUTS, RECONCILIATION);
+      List.of(
+          LEDGER_TRANSACTIONS,
+          PAYMENTS,
+          FX,
+          PERIODS,
+          SETTLEMENT,
+          PAYOUTS,
+          RECONCILIATION,
+          APPROVALS);
 
   private static final String DEAD_LETTER_SUFFIX = ".dlt";
 

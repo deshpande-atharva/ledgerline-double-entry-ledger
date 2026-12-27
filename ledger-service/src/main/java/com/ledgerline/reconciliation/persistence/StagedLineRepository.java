@@ -199,6 +199,36 @@ public class StagedLineRepository {
         .update();
   }
 
+  /**
+   * Matches an AMBIGUOUS_MATCH statement line manually, as the effect of the approval request
+   * {@code approvalId}. Keeps the rule set version that classified the line.
+   */
+  public void matchStatementLineManually(
+      UUID lineId,
+      StatementLineClass classification,
+      Optional<UUID> batchId,
+      Optional<UUID> payoutId,
+      UUID transactionId,
+      boolean late,
+      UUID approvalId,
+      Instant at) {
+    jdbc.sql(
+            "UPDATE ledger.bank_statement_lines SET classification = :class,"
+                + " matched_batch_id = :batch, matched_payout_id = :payout,"
+                + " transaction_id = :txn, late = :late, classified_at = :at,"
+                + " manual_approval_id = :approval"
+                + " WHERE id = :id AND classification = 'AMBIGUOUS_MATCH'")
+        .param("id", lineId)
+        .param("class", classification.name())
+        .param("batch", batchId.orElse(null))
+        .param("payout", payoutId.orElse(null))
+        .param("txn", transactionId)
+        .param("late", late)
+        .param("approval", approvalId)
+        .param("at", Sql.ts(at))
+        .update();
+  }
+
   /** Whether a report line already claims this settlement item. */
   public boolean itemClaimed(UUID itemId) {
     return jdbc.sql(
@@ -235,6 +265,31 @@ public class StagedLineRepository {
         .param("file", exceptFile)
         .query(Boolean.class)
         .single();
+  }
+
+  /** A statement line with its file and current classification. */
+  public record StoredStatementLine(
+      UUID id, UUID fileId, Optional<String> classification, ParsedFile.StatementLine line) {}
+
+  public Optional<StoredStatementLine> statementLine(UUID lineId) {
+    return jdbc.sql(
+            "SELECT id, file_id, classification, line_no, value_date, bank_reference, description,"
+                + " amount_minor, counterparty_reference FROM ledger.bank_statement_lines"
+                + " WHERE id = :id")
+        .param("id", lineId)
+        .query((rs, row) ->
+            new StoredStatementLine(
+                rs.getObject("id", UUID.class),
+                rs.getObject("file_id", UUID.class),
+                Sql.text(rs, "classification"),
+                new ParsedFile.StatementLine(
+                    rs.getInt("line_no"),
+                    rs.getObject("value_date", LocalDate.class),
+                    rs.getString("bank_reference"),
+                    rs.getString("description"),
+                    rs.getLong("amount_minor"),
+                    rs.getString("counterparty_reference"))))
+        .optional();
   }
 
   public boolean batchDeposited(UUID batchId) {

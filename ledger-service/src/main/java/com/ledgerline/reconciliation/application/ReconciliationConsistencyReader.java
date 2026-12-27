@@ -73,7 +73,8 @@ public class ReconciliationConsistencyReader implements ReviewItemSource {
                 .unclearedPayouts(
                     null, now.minus(properties.payoutDebitOverdueThreshold()), REVIEW_LIMIT)
                 .size()
-            + overdueOrCash(Optional.empty(), now).size();
+            + overdueOrCash(Optional.empty(), now).size()
+            + waitingAmbiguous(Optional.empty(), now).size();
     long medium = queries.otherCashMovements(null).size();
     Map<ReviewSeverity, Long> counts = new EnumMap<>(ReviewSeverity.class);
     counts.put(ReviewSeverity.HIGH, high);
@@ -99,6 +100,26 @@ public class ReconciliationConsistencyReader implements ReviewItemSource {
   @Transactional(propagation = Propagation.MANDATORY)
   public List<ConsistencyIssue> multipleMatchIssues(LedgerId ledgerId, int limit) {
     return queries.multipleMatches(ledgerId, limit);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> approvalResolutionIssues(LedgerId ledgerId, int limit) {
+    return queries.approvalResolutions(ledgerId, limit);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ConsistencyIssue> ambiguousCandidateIssues(LedgerId ledgerId, int limit) {
+    return queries.ambiguousWithoutCandidates(ledgerId, limit);
+  }
+
+  /**
+   * AMBIGUOUS_MATCH breaks waiting for a decision longer than the ambiguous threshold but not yet
+   * past the general break age threshold (those are reported as overdue breaks).
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ReconciliationBreak> waitingAmbiguousBreaks(LedgerId ledgerId, int limit) {
+    List<ReconciliationBreak> found = waitingAmbiguous(Optional.of(ledgerId), clock.instant());
+    return found.size() > limit ? found.subList(0, limit) : found;
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
@@ -128,6 +149,15 @@ public class ReconciliationConsistencyReader implements ReviewItemSource {
   @Transactional(propagation = Propagation.MANDATORY)
   public List<OtherCashMovement> otherCashMovements(LedgerId ledgerId) {
     return queries.otherCashMovements(ledgerId.value());
+  }
+
+  private List<ReconciliationBreak> waitingAmbiguous(Optional<LedgerId> ledgerId, Instant now) {
+    return breaks.openOfKindBetween(
+        ledgerId.map(LedgerId::value),
+        BreakKind.AMBIGUOUS_MATCH.name(),
+        now.minus(properties.breakAgeThreshold()),
+        now.minus(properties.ambiguousBreakThreshold()),
+        REVIEW_LIMIT);
   }
 
   private List<ReconciliationBreak> overdueOrCash(Optional<LedgerId> ledgerId, Instant now) {

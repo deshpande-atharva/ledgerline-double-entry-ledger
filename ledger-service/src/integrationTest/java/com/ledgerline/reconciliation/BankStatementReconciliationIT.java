@@ -6,6 +6,7 @@ import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.payments.domain.ReviewSeverity;
 import com.ledgerline.reconciliation.application.ReconciliationConsistencyReader;
 import com.ledgerline.reconciliation.domain.RuleSet;
+import com.ledgerline.security.Scope;
 import com.ledgerline.verification.VerificationRun;
 import io.ledgerline.simulator.BankStatementGenerator;
 import io.ledgerline.simulator.BankStatementGenerator.AgreedFee;
@@ -238,7 +239,7 @@ class BankStatementReconciliationIT extends ReconciliationTestSupport {
     JsonNode fee = only(breaks(s.ledgerId(), "?open=true"), "UNEXPLAINED_FEE");
     String breakId = fee.path("id").asString();
     assertThat(resolve(s.ledgerId(), breakId, "{\"resolution\":\"WRITTEN_OFF\",\"note\":\"x\"}"))
-        .isEqualTo("422 INVALID_BREAK_RESOLUTION");
+        .isEqualTo("422 RESOLUTION_REQUIRES_APPROVAL");
     UUID unrelated = captureTransaction(f.payments().get(0));
     assertThat(
             resolve(
@@ -246,26 +247,57 @@ class BankStatementReconciliationIT extends ReconciliationTestSupport {
                 breakId,
                 "{\"resolution\":\"WRITTEN_OFF\",\"note\":\"x\",\"adjustmentTransactionId\":\"%s\"}"
                     .formatted(unrelated)))
-        .isEqualTo("422 INVALID_BREAK_RESOLUTION");
-    Response adjustment =
+        .isEqualTo("422 RESOLUTION_REQUIRES_APPROVAL");
+    String entries =
+        """
+        [{"accountId":"%s","direction":"DEBIT","amount":{"amount":"7.00","currency":"USD"}},\
+        {"accountId":"%s","direction":"CREDIT","amount":{"amount":"7.00","currency":"USD"}}]\
+        """
+            .formatted(bankFeeExpense(s.ledgerId()), s.bankCash());
+    Response direct =
         postTransaction(
             s.ledgerId(),
             admin,
             UUID.randomUUID().toString(),
             """
             {"kind":"ADJUSTMENT","reason":"unexplained bank charge","adjustsTransactionId":"%s",\
-            "entries":[\
-            {"accountId":"%s","direction":"DEBIT","amount":{"amount":"7.00","currency":"USD"}},\
-            {"accountId":"%s","direction":"CREDIT","amount":{"amount":"7.00","currency":"USD"}}]}\
+            "entries":%s}\
             """
-                .formatted(unrelated, bankFeeExpense(s.ledgerId()), s.bankCash()));
-    assertThat(adjustment.status()).as(adjustment.text()).isEqualTo(201);
-    String adjustmentId = adjustment.json().path("id").asString();
+                .formatted(unrelated, entries));
+    assertThat(direct.status()).as(direct.text()).isEqualTo(422);
+    assertThat(direct.code()).isEqualTo("ADJUSTMENT_REQUIRES_APPROVAL");
+
+    Response proposed =
+        postIdempotent(
+            "/v1/ledgers/" + s.ledgerId() + "/approval-requests",
+            admin,
+            UUID.randomUUID().toString(),
+            """
+            {"action":"WRITE_OFF","reason":"unexplained bank charge","breakId":"%s",\
+            "adjustment":{"description":"bank charge","adjustsTransactionId":"%s","entries":%s}}\
+            """
+                .formatted(breakId, unrelated, entries));
+    assertThat(proposed.status()).as(proposed.text()).isEqualTo(201);
+    assertThat(proposed.json().path("status").asString()).isEqualTo("PROPOSED");
+    assertThat(
+            get("/v1/ledgers/" + s.ledgerId() + "/reconciliation-breaks/" + breakId, admin)
+                .json()
+                .path("status")
+                .asString())
+        .isEqualTo("OPEN");
+    Response approved =
+        postIdempotent(
+            "/v1/approval-requests/" + proposed.json().path("id").asString() + "/approve",
+            issueKey(Scope.LEDGER_READ, Scope.LEDGER_APPROVE),
+            UUID.randomUUID().toString(),
+            "{\"note\":\"charge accepted\"}");
+    assertThat(approved.status()).as(approved.text()).isEqualTo(200);
+    assertThat(approved.json().path("status").asString()).isEqualTo("EXECUTED");
+    String adjustmentId = approved.json().path("executedTransactionId").asString();
     String body =
         "{\"resolution\":\"WRITTEN_OFF\",\"note\":\"charge accepted\",\"adjustmentTransactionId\":\"%s\"}"
             .formatted(adjustmentId);
 
-    assertThat(resolve(s.ledgerId(), breakId, body)).isEqualTo("200 RESOLVED");
     assertThat(resolve(s.ledgerId(), breakId, body)).isEqualTo("200 RESOLVED");
     assertThat(resolve(s.ledgerId(), breakId, "{\"resolution\":\"FALSE_POSITIVE\",\"note\":\"y\"}"))
         .isEqualTo("409 BREAK_ALREADY_RESOLVED");

@@ -1,5 +1,6 @@
 package com.ledgerline.api;
 
+import com.ledgerline.approvals.domain.ApprovalException;
 import com.ledgerline.ledger.application.TransientPostingFailureException;
 import com.ledgerline.ledger.domain.LedgerErrorCode;
 import com.ledgerline.ledger.domain.LedgerException;
@@ -140,6 +141,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   ResponseEntity<Object> reconciliationRule(ReconciliationException e, WebRequest request) {
     return problem(
         ReconciliationController.statusOf(e.code()),
+        e.code().name(),
+        e.getMessage(),
+        request,
+        new HttpHeaders());
+  }
+
+  @ExceptionHandler(ApprovalException.class)
+  ResponseEntity<Object> approvalRule(ApprovalException e, WebRequest request) {
+    return problem(
+        ApprovalController.statusOf(e.code()),
         e.code().name(),
         e.getMessage(),
         request,

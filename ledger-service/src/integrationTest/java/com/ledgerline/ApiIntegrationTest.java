@@ -88,6 +88,10 @@ public abstract class ApiIntegrationTest extends SpringIntegrationTest {
     return call(HttpMethod.POST, path, token, Map.of(), body);
   }
 
+  protected Response postIdempotent(String path, String token, String idempotencyKey, String body) {
+    return call(HttpMethod.POST, path, token, Map.of("Idempotency-Key", idempotencyKey), body);
+  }
+
   protected Response postTransaction(
       UUID ledgerId, String token, String idempotencyKey, String body) {
     Map<String, String> headers = new HashMap<>();

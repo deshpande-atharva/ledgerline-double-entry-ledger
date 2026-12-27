@@ -46,6 +46,8 @@ public enum ReviewSeverity {
   public static final String RECONCILIATION_BREAK_OVERDUE = "reconciliation_break_overdue";
   public static final String CASH_BALANCE_DIFFERENCE = "cash_balance_difference";
   public static final String BANK_CASH_OTHER_MOVEMENTS = "bank_cash_other_movements";
+  public static final String AMBIGUOUS_MATCH_OVERDUE = "ambiguous_match_overdue";
+  public static final String APPROVAL_EXPIRING = "approval_expiring";
 
   /** Reason of an in-flight payment past the recovery threshold. */
   public static final String OVERDUE = "OVERDUE";
@@ -68,7 +70,8 @@ public enum ReviewSeverity {
       case DEPOSIT_NOT_RECONCILED,
           PAYOUT_DEBIT_NOT_RECONCILED,
           RECONCILIATION_BREAK_OVERDUE,
-          CASH_BALANCE_DIFFERENCE ->
+          CASH_BALANCE_DIFFERENCE,
+          AMBIGUOUS_MATCH_OVERDUE ->
           HIGH;
       case PAYMENT_IN_FLIGHT_OVERDUE -> ESCALATED.equals(reason) ? HIGH : MEDIUM;
       default -> MEDIUM;

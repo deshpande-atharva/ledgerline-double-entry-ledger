@@ -151,6 +151,48 @@ public class ReconciliationConsistencyQueries {
    * Settlement items, batch deposits and payout clearances matched by more than one line of the
    * ledger's files.
    */
+  /**
+   * INV-50: breaks resolved WRITTEN_OFF (since the approval policy started) or MATCHED_MANUALLY
+   * without the executed approval of the matching action that produced the resolution.
+   */
+  public List<ConsistencyIssue> approvalResolutions(LedgerId ledgerId, int limit) {
+    return jdbc.sql(
+            "SELECT b.id, b.resolution FROM ledger.reconciliation_breaks b"
+                + " WHERE b.ledger_id = :ledgerId"
+                + "   AND (b.resolution = 'MATCHED_MANUALLY' OR (b.resolution = 'WRITTEN_OFF'"
+                + "     AND b.resolved_at >= (SELECT protected_from FROM ledger.approval_policy_view)))"
+                + "   AND NOT EXISTS (SELECT 1 FROM ledger.approval_requests_view r"
+                + "     WHERE r.id = b.approval_request_id AND r.ledger_id = b.ledger_id"
+                + "       AND r.break_id = b.id AND r.status = 'EXECUTED'"
+                + "       AND ((b.resolution = 'WRITTEN_OFF' AND r.action = 'WRITE_OFF'"
+                + "             AND r.executed_transaction_id = b.adjustment_transaction_id)"
+                + "         OR (b.resolution = 'MATCHED_MANUALLY' AND r.action = 'MANUAL_MATCH'"
+                + "             AND r.executed_match_id = b.line_id)))"
+                + " ORDER BY b.opened_at, b.id LIMIT :limit")
+        .param("ledgerId", ledgerId.value())
+        .param("limit", limit)
+        .query((rs, n) ->
+            new ConsistencyIssue(
+                "RESOLUTION_WITHOUT_EXECUTED_APPROVAL",
+                Map.of("breakId", rs.getString("id"), "resolution", rs.getString("resolution"))))
+        .list();
+  }
+
+  /** INV-52: AMBIGUOUS_MATCH breaks with no stored candidate. */
+  public List<ConsistencyIssue> ambiguousWithoutCandidates(LedgerId ledgerId, int limit) {
+    return jdbc.sql(
+            "SELECT b.id FROM ledger.reconciliation_breaks b"
+                + " WHERE b.ledger_id = :ledgerId AND b.kind = 'AMBIGUOUS_MATCH'"
+                + "   AND NOT EXISTS (SELECT 1 FROM ledger.reconciliation_match_candidates c"
+                + "     WHERE c.break_id = b.id)"
+                + " ORDER BY b.opened_at, b.id LIMIT :limit")
+        .param("ledgerId", ledgerId.value())
+        .param("limit", limit)
+        .query((rs, n) ->
+            new ConsistencyIssue("NO_STORED_CANDIDATE", Map.of("breakId", rs.getString("id"))))
+        .list();
+  }
+
   public List<ConsistencyIssue> multipleMatches(LedgerId ledgerId, int limit) {
     return jdbc.sql(
             "SELECT 'SETTLEMENT_ITEM' AS subject, l.matched_item_id AS id, count(*) AS n"

@@ -43,16 +43,18 @@ public class TransactionRepository {
       String metadataJson,
       TransactionId reversesTransactionId,
       TransactionId adjustsTransactionId,
-      String reason) {}
+      String reason,
+      UUID approvalRequestId) {}
 
   /** Inserts a transaction header and returns its booking sequence number. */
   public long insert(NewTransaction t) {
     return jdbc.sql(
             "INSERT INTO ledger.ledger_transactions (id, ledger_id, status, kind, description,"
                 + " effective_at, created_by_api_key_id, external_reference, metadata,"
-                + " reverses_transaction_id, adjusts_transaction_id, reason)"
+                + " reverses_transaction_id, adjusts_transaction_id, reason, approval_request_id)"
                 + " VALUES (:id, :ledgerId, :status, :kind, :description, :effectiveAt, :createdBy,"
-                + " :externalReference, CAST(:metadata AS jsonb), :reverses, :adjusts, :reason)"
+                + " :externalReference, CAST(:metadata AS jsonb), :reverses, :adjusts, :reason,"
+                + " :approvalRequestId)"
                 + " RETURNING booking_seq")
         .param("id", t.id().value())
         .param("ledgerId", t.ledgerId().value())
@@ -66,6 +68,7 @@ public class TransactionRepository {
         .param("reverses", uuid(t.reversesTransactionId()))
         .param("adjusts", uuid(t.adjustsTransactionId()))
         .param("reason", t.reason())
+        .param("approvalRequestId", t.approvalRequestId())
         .query(Long.class)
         .single();
   }

@@ -9,6 +9,7 @@ import com.ledgerline.payouts.application.PayoutAssemblyService;
 import com.ledgerline.payouts.application.PayoutFileService;
 import com.ledgerline.payouts.application.PayoutRun;
 import com.ledgerline.payouts.domain.PayoutDates;
+import com.ledgerline.security.Scope;
 import com.ledgerline.settlement.application.SettlementJobService;
 import com.ledgerline.settlement.domain.BusinessCalendar;
 import com.ledgerline.settlement.domain.SettlementDates;
@@ -365,19 +366,21 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
             "SELECT id::text FROM ledger.ledger_transactions WHERE ledger_id = ?"
                 + " AND kind = 'BANK_DEPOSIT'",
             ledgerId);
-    UUID adjustment =
+    UUID approval =
         created(
-            postTransaction(
-                ledgerId,
+            postWithKey(
+                "/v1/ledgers/" + ledgerId + "/approval-requests",
                 admin,
                 key(),
                 """
-                {"kind":"ADJUSTMENT","reason":"unidentified bank credit","adjustsTransactionId":"%s",\
+                {"action":"WRITE_OFF","reason":"unidentified bank credit","breakId":"%s",\
+                "adjustment":{"description":"unidentified bank credit","adjustsTransactionId":"%s",\
                 "entries":[\
                 {"accountId":"%s","direction":"DEBIT","amount":{"amount":"0.01","currency":"USD"}},\
-                {"accountId":"%s","direction":"CREDIT","amount":{"amount":"0.01","currency":"USD"}}]}\
+                {"accountId":"%s","direction":"CREDIT","amount":{"amount":"0.01","currency":"USD"}}]}}\
                 """
                     .formatted(
+                        creditBreak,
                         deposit,
                         systemAccount(ledgerId, "BANK_CASH"),
                         text(
@@ -385,11 +388,11 @@ class UpgradeFixtureGenerator extends CallbacksApiTest {
                                 + " AND code = 'SUSPENSE'",
                             ledgerId))));
     Response resolved =
-        post(
-            "/v1/ledgers/" + ledgerId + "/reconciliation-breaks/" + creditBreak + "/resolve",
-            admin,
-            "{\"resolution\":\"WRITTEN_OFF\",\"note\":\"credit accepted\","
-                + "\"adjustmentTransactionId\":\"%s\"}".formatted(adjustment));
+        postWithKey(
+            "/v1/approval-requests/" + approval + "/approve",
+            issueKey(Scope.LEDGER_READ, Scope.LEDGER_APPROVE),
+            key(),
+            "{\"note\":\"credit accepted\"}");
     assertThat(resolved.status()).as(resolved.text()).isEqualTo(200);
   }
 

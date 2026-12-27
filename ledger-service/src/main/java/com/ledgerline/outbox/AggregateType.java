@@ -9,7 +9,8 @@ public enum AggregateType {
   SETTLEMENT_BATCH(EventTopics.SETTLEMENT, "settlement_batches"),
   PAYOUT(EventTopics.PAYOUTS, "payout_events"),
   INBOUND_FILE(EventTopics.RECONCILIATION, "reconciliation_events"),
-  RECONCILIATION_BREAK(EventTopics.RECONCILIATION, "reconciliation_events");
+  RECONCILIATION_BREAK(EventTopics.RECONCILIATION, "reconciliation_events"),
+  APPROVAL_REQUEST(EventTopics.APPROVALS, "approval_events");
 
   private final String topic;
   private final String sourceTable;

@@ -67,20 +67,25 @@ public class BreakService {
   public ReconciliationBreak resolveAutomatically(
       UUID breakId, Resolution resolution, String note, PrincipalId principal) {
     if (resolution.manual()) {
-      throw new IllegalArgumentException(resolution + " is an operator's resolution");
+      throw new IllegalArgumentException(resolution + " is not an automatic resolution");
     }
     return resolveLocked(
-        breaks.lock(breakId).orElseThrow(), resolution, note, Optional.empty(), principal);
+        breaks.lock(breakId).orElseThrow(),
+        resolution,
+        note,
+        Optional.empty(),
+        Optional.empty(),
+        principal);
   }
 
   /**
-   * Resolves an open break as an operator. WRITTEN_OFF applies to bank statement breaks and names
-   * the posted ADJUSTMENT of bank cash that corrects the ledger; the database checks the link
-   * before this returns. Resolving a break again with the same resolution returns it unchanged.
+   * Resolves an open break as an operator: EXTERNAL_FIX or FALSE_POSITIVE, which move no money.
+   * WRITTEN_OFF and MATCHED_MANUALLY are recorded only by executing an approved approval request.
+   * Resolving a break again with the same resolution returns it unchanged.
    *
    * @throws ReconciliationException BREAK_NOT_FOUND; BREAK_ALREADY_RESOLVED when it was resolved
-   *     differently; INVALID_BREAK_RESOLUTION for an automatic resolution, a missing note, or a
-   *     write-off without a valid adjustment
+   *     differently; RESOLUTION_REQUIRES_APPROVAL for a write-off or manual match;
+   *     INVALID_BREAK_RESOLUTION for an automatic resolution, a missing note, or an adjustment
    */
   @Transactional
   public ReconciliationBreak resolve(
@@ -90,42 +95,94 @@ public class BreakService {
       String note,
       Optional<UUID> adjustmentTransactionId,
       PrincipalId principal) {
-    ReconciliationBreak b =
-        breaks
-            .lock(breakId)
-            .filter(x -> x.ledgerId().equals(ledgerId))
-            .orElseThrow(() ->
-                new ReconciliationException(
-                    ReconciliationErrorCode.BREAK_NOT_FOUND,
-                    "break " + breakId + " does not exist"));
+    ReconciliationBreak b = lockInLedger(ledgerId, breakId);
     if (!b.open()) {
       if (b.resolution().orElseThrow() == resolution
           && b.adjustmentTransactionId().equals(adjustmentTransactionId)) {
         return b;
       }
+      throw alreadyResolved(b);
+    }
+    if (resolution.approvalRequired()) {
       throw new ReconciliationException(
-          ReconciliationErrorCode.BREAK_ALREADY_RESOLVED,
-          "break %s was resolved %s".formatted(breakId, b.resolution().orElseThrow()));
+          ReconciliationErrorCode.RESOLUTION_REQUIRES_APPROVAL,
+          resolution
+              + " is recorded by an approved approval request; propose one through the"
+              + " approvals API");
     }
     if (!resolution.manual()) {
       throw invalid(resolution + " is recorded by reconciliation, not by an operator");
     }
-    if (note == null || note.isBlank() || note.length() > 500) {
-      throw invalid("a resolution note of 1 to 500 characters is required");
-    }
-    if (resolution == Resolution.WRITTEN_OFF) {
-      if (b.fileKind() != FileKind.BANK_STATEMENT) {
-        throw invalid("only a bank statement break is written off; others do not move cash");
-      }
-      if (adjustmentTransactionId.isEmpty()) {
-        throw invalid("a write-off names the ADJUSTMENT transaction that corrects bank cash");
-      }
-    } else if (adjustmentTransactionId.isPresent()) {
+    requireNote(note);
+    if (adjustmentTransactionId.isPresent()) {
       throw invalid("only a write-off names an adjustment transaction");
     }
+    return resolveLocked(
+        b, resolution, note.strip(), Optional.empty(), Optional.empty(), principal);
+  }
+
+  /**
+   * Checks that an open break can be written off: a bank statement break in the ledger. For a
+   * proposal; the write-off itself is {@link #writeOffApproved}.
+   */
+  @Transactional(readOnly = true)
+  public ReconciliationBreak requireWriteOffable(UUID ledgerId, UUID breakId) {
+    ReconciliationBreak b = findInLedger(ledgerId, breakId);
+    if (!b.open()) {
+      throw alreadyResolved(b);
+    }
+    if (b.fileKind() != FileKind.BANK_STATEMENT) {
+      throw invalid("only a bank statement break is written off; others do not move cash");
+    }
+    return b;
+  }
+
+  /**
+   * Locks an open bank statement break for a write-off, in the approval's transaction, before the
+   * adjustment is posted, so the break row is locked ahead of every posting lock.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public ReconciliationBreak lockForWriteOff(UUID ledgerId, UUID breakId) {
+    ReconciliationBreak b = lockInLedger(ledgerId, breakId);
+    if (!b.open()) {
+      throw alreadyResolved(b);
+    }
+    if (b.fileKind() != FileKind.BANK_STATEMENT) {
+      throw invalid("only a bank statement break is written off; others do not move cash");
+    }
+    return b;
+  }
+
+  /**
+   * Writes off an open bank statement break as the effect of the approval request {@code
+   * approvalId}, linking the ADJUSTMENT of bank cash it posted. Runs in the approval's transaction,
+   * after the approval row; the database checks the adjustment and the approval at commit.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public ReconciliationBreak writeOffApproved(
+      UUID ledgerId,
+      UUID breakId,
+      UUID adjustmentTransactionId,
+      UUID approvalId,
+      String note,
+      PrincipalId principal) {
+    ReconciliationBreak b = lockInLedger(ledgerId, breakId);
+    if (!b.open()) {
+      throw alreadyResolved(b);
+    }
+    if (b.fileKind() != FileKind.BANK_STATEMENT) {
+      throw invalid("only a bank statement break is written off; others do not move cash");
+    }
+    requireNote(note);
     try {
       ReconciliationBreak resolved =
-          resolveLocked(b, resolution, note.strip(), adjustmentTransactionId, principal);
+          resolveLocked(
+              b,
+              Resolution.WRITTEN_OFF,
+              note.strip(),
+              Optional.of(adjustmentTransactionId),
+              Optional.of(approvalId),
+              principal);
       jdbc.sql("SET CONSTRAINTS ledger.reconciliation_breaks_write_off_checked IMMEDIATE").update();
       return resolved;
     } catch (DataAccessException e) {
@@ -133,9 +190,57 @@ public class BreakService {
       if ("LL160".equals(state) || "23505".equals(state)) {
         throw invalid(
             "transaction %s is not an unlinked posted adjustment of bank cash in %s"
-                .formatted(adjustmentTransactionId.orElseThrow(), b.currency()));
+                .formatted(adjustmentTransactionId, b.currency()));
       }
       throw e;
+    }
+  }
+
+  /**
+   * Resolves an AMBIGUOUS_MATCH break MATCHED_MANUALLY, in the caller's transaction, after its line
+   * has been matched as the effect of {@code approvalId}.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  ReconciliationBreak matchedManually(
+      ReconciliationBreak locked, UUID approvalId, String note, PrincipalId principal) {
+    return resolveLocked(
+        locked,
+        Resolution.MATCHED_MANUALLY,
+        note,
+        Optional.empty(),
+        Optional.of(approvalId),
+        principal);
+  }
+
+  /** The break, locked, if it belongs to the ledger. */
+  ReconciliationBreak lockInLedger(UUID ledgerId, UUID breakId) {
+    return breaks
+        .lock(breakId)
+        .filter(x -> x.ledgerId().equals(ledgerId))
+        .orElseThrow(() -> notFound(breakId));
+  }
+
+  private ReconciliationBreak findInLedger(UUID ledgerId, UUID breakId) {
+    return breaks
+        .find(breakId)
+        .filter(x -> x.ledgerId().equals(ledgerId))
+        .orElseThrow(() -> notFound(breakId));
+  }
+
+  private static ReconciliationException notFound(UUID breakId) {
+    return new ReconciliationException(
+        ReconciliationErrorCode.BREAK_NOT_FOUND, "break " + breakId + " does not exist");
+  }
+
+  static ReconciliationException alreadyResolved(ReconciliationBreak b) {
+    return new ReconciliationException(
+        ReconciliationErrorCode.BREAK_ALREADY_RESOLVED,
+        "break %s was resolved %s".formatted(b.id(), b.resolution().orElseThrow()));
+  }
+
+  private static void requireNote(String note) {
+    if (note == null || note.isBlank() || note.length() > 500) {
+      throw invalid("a resolution note of 1 to 500 characters is required");
     }
   }
 
@@ -144,8 +249,9 @@ public class BreakService {
       Resolution resolution,
       String note,
       Optional<UUID> adjustment,
+      Optional<UUID> approval,
       PrincipalId principal) {
-    breaks.resolve(b.id(), resolution, note, adjustment, principal.value(), now());
+    breaks.resolve(b.id(), resolution, note, adjustment, approval, principal.value(), now());
     ReconciliationBreak resolved = breaks.find(b.id()).orElseThrow();
     events.breakResolved(resolved);
     metrics.breakResolved(resolved.kind().name(), resolution.name());

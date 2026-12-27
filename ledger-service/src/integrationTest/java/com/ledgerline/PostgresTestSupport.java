@@ -231,6 +231,7 @@ public abstract class PostgresTestSupport {
         "--spring.flyway.password=" + OWNER_PASSWORD,
         "--ledgerline.verification.schedule.enabled=false",
         "--ledgerline.holds.expiry.enabled=false",
+        "--ledgerline.approvals.expiry.enabled=false",
         "--ledgerline.payments.jobs.enabled=false",
         "--ledgerline.settlement.scheduler.enabled=false",
         "--ledgerline.payouts.scheduler.enabled=false",

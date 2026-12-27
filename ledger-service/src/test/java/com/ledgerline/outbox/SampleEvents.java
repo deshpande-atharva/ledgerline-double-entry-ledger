@@ -1,6 +1,8 @@
 package com.ledgerline.outbox;
 
 import com.ledgerline.events.v1.AccountingPeriodClosed;
+import com.ledgerline.events.v1.ApprovalDecided;
+import com.ledgerline.events.v1.ApprovalRequested;
 import com.ledgerline.events.v1.FxConversionExecuted;
 import com.ledgerline.events.v1.InboundFileIngested;
 import com.ledgerline.events.v1.PaymentStatusChanged;
@@ -40,7 +42,9 @@ final class SampleEvents {
         payoutCanceled(),
         inboundFileIngested(),
         breakOpened(),
-        breakResolved());
+        breakResolved(),
+        approvalRequested(),
+        approvalDecided());
   }
 
   private static final String PAYOUT = "cccccccc-cccc-cccc-cccc-cccccccccccc";
@@ -318,6 +322,40 @@ final class SampleEvents {
         .setAdjustmentTransactionId(PAYOUT_TXN)
         .setResolvedAt(Instant.parse("2027-01-05T01:00:00.000001Z"))
         .setResolvedBy("33333333-3333-3333-3333-333333333333")
+        .setApprovalRequestId(APPROVAL)
+        .build();
+  }
+
+  private static final String APPROVAL = "abababab-abab-abab-abab-abababababab";
+
+  static ApprovalRequested approvalRequested() {
+    return ApprovalRequested.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("ApprovalRequested"))
+        .setApprovalRequestId(APPROVAL)
+        .setLedgerId(LEDGER)
+        .setAction("MANUAL_MATCH")
+        .setBreakId(BREAK)
+        .setCandidateId("cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd")
+        .setReason("the merged deposit is batch 2027-01-04")
+        .setRequestedBy("33333333-3333-3333-3333-333333333333")
+        .setExpiresAt(Instant.parse("2027-01-08T01:00:00.000001Z"))
+        .setRequestedAt(Instant.parse("2027-01-05T01:00:00.000001Z"))
+        .setRuleSetVersion("recon-2")
+        .build();
+  }
+
+  static ApprovalDecided approvalDecided() {
+    return ApprovalDecided.newBuilder()
+        .setEnvelope(AvroJsonTest.envelope("ApprovalDecided"))
+        .setApprovalRequestId(APPROVAL)
+        .setLedgerId(LEDGER)
+        .setAction("WRITE_OFF")
+        .setStatus("APPROVED")
+        .setRequestedBy("33333333-3333-3333-3333-333333333333")
+        .setDecidedBy("44444444-4444-4444-4444-444444444444")
+        .setDecisionNote("checked against the bank's advice")
+        .setExecutedTransactionId(PAYOUT_TXN)
+        .setDecidedAt(Instant.parse("2027-01-05T02:00:00.000001Z"))
         .build();
   }
 }

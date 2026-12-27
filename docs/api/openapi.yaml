@@ -13,6 +13,9 @@ servers:
   url: http://localhost:8080
 security:
 - apiKey: []
+tags:
+- description: Maker-checker approval of protected actions
+  name: Approvals
 paths:
   /v1/accounts/{accountId}:
     get:
@@ -619,6 +622,245 @@ paths:
       summary: Show a rebuild of the merchant activity projection
       tags:
       - Merchant activity
+  /v1/approval-requests/{requestId}:
+    get:
+      description: Requires scope ledger:admin or ledger:approve.
+      operationId: getApprovalRequest
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Get an approval request
+      tags:
+      - Approvals
+  /v1/approval-requests/{requestId}/approve:
+    post:
+      description: "Requires scope ledger:approve and an Idempotency-Key. The key\
+        \ that proposed the request cannot approve it (403 SELF_APPROVAL_FORBIDDEN).\
+        \ Approving executes the action in the same transaction; if the action fails\
+        \ (for example a closed period or an overdraft) nothing is recorded and the\
+        \ request stays PROPOSED. A decided request is 409 APPROVAL_REQUEST_DECIDED,\
+        \ an expired one 409 APPROVAL_REQUEST_EXPIRED."
+      operationId: approveApprovalRequest
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecisionRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResponse"
+          description: "Executed, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the approval request
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Approve and execute a request
+      tags:
+      - Approvals
+  /v1/approval-requests/{requestId}/reject:
+    post:
+      description: Requires scope ledger:approve and an Idempotency-Key. The key that
+        proposed the request cannot reject it. Nothing is executed.
+      operationId: rejectApprovalRequest
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecisionRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResponse"
+          description: "Rejected, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the approval request
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Reject a request
+      tags:
+      - Approvals
   /v1/balance-rebuilds/{rebuildId}:
     get:
       description: Requires scope ledger:admin.
@@ -1450,6 +1692,185 @@ paths:
       summary: Open an account in a ledger
       tags:
       - Ledgers
+  /v1/ledgers/{ledgerId}/approval-requests:
+    get:
+      description: "Requires scope ledger:admin or ledger:approve. Oldest first, optionally\
+        \ by status, with keyset pagination."
+      operationId: listApprovalRequests
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - PROPOSED
+          - APPROVED
+          - REJECTED
+          - EXPIRED
+          - EXECUTED
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalPage"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List a ledger's approval requests
+      tags:
+      - Approvals
+    post:
+      description: "Requires scope ledger:admin and an Idempotency-Key. ADJUSTMENT\
+        \ proposes an adjustment transaction, which is the only way to adjust bank\
+        \ cash, settlement clearing, payouts in transit or a merchant payable. WRITE_OFF\
+        \ proposes the adjustment of bank cash that writes off a bank statement break.\
+        \ MANUAL_MATCH proposes matching the line of an AMBIGUOUS_MATCH break to one\
+        \ of its single-subject candidates. The request takes effect only when a different\
+        \ key with ledger:approve approves it before it expires. A break has at most\
+        \ one live request (409 APPROVAL_REQUEST_EXISTS)."
+      operationId: proposeApprovalRequest
+      parameters:
+      - in: path
+        name: ledgerId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApprovalRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResponse"
+          description: "Proposed, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the approval request
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Propose an action for approval
+      tags:
+      - Approvals
   /v1/ledgers/{ledgerId}/balance-rebuilds:
     post:
       description: VERIFY (the default) recomputes every account's balance and version
@@ -2610,6 +3031,7 @@ paths:
           - UNEXPLAINED_FEE
           - DUPLICATE_LINE
           - CASH_BALANCE_DIFFERENCE
+          - AMBIGUOUS_MATCH
       - in: query
         name: currency
         required: false
@@ -2756,9 +3178,9 @@ paths:
       - Reconciliation
   /v1/ledgers/{ledgerId}/reconciliation-breaks/{breakId}/resolve:
     post:
-      description: "Requires scope ledger:admin. WRITTEN_OFF applies to bank statement\
-        \ breaks and names the posted ADJUSTMENT of bank cash, made through the transactions\
-        \ API, that corrects the ledger; EXTERNAL_FIX and FALSE_POSITIVE move no money.\
+      description: "Requires scope ledger:admin. EXTERNAL_FIX and FALSE_POSITIVE move\
+        \ no money. WRITTEN_OFF and MATCHED_MANUALLY are recorded only by approving\
+        \ a WRITE_OFF or MANUAL_MATCH approval request; here they are 422 RESOLUTION_REQUIRES_APPROVAL.\
         \ A resolved break is final: resolving it again the same way returns it unchanged,\
         \ any other way is 409 BREAK_ALREADY_RESOLVED."
       operationId: resolveReconciliationBreak
@@ -5747,6 +6169,161 @@ paths:
       summary: Get a processor
       tags:
       - Merchants and processors
+  /v1/reconciliation-breaks/{breakId}/candidates:
+    get:
+      description: "Requires scope ledger:read. The candidates an AMBIGUOUS_MATCH\
+        \ break was opened with, best first, each with its matching pass, subjects,\
+        \ amount and the structured score that ranked it. Other breaks have none."
+      operationId: listReconciliationBreakCandidates
+      parameters:
+      - in: path
+        name: breakId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CandidateList"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: List the stored candidates of a reconciliation break
+      tags:
+      - Approvals
+  /v1/reconciliation-breaks/{breakId}/manual-match-requests:
+    post:
+      description: "Requires scope ledger:admin and an Idempotency-Key. Shorthand\
+        \ for a MANUAL_MATCH approval request on the break: the line of an AMBIGUOUS_MATCH\
+        \ bank statement break is matched to the stored candidate, posting bank cash\
+        \ as an automatic match would, once a different key approves it. Many-to-one\
+        \ candidates are not matched manually (422 MANUAL_MATCH_NOT_POSSIBLE)."
+      operationId: proposeManualMatch
+      parameters:
+      - in: path
+        name: breakId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "Client-chosen key, 1 to 255 visible ASCII characters, unique\
+          \ per API key"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[\\x21-\\x7E]+$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualMatchProposalRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResponse"
+          description: "Proposed, or replayed from an earlier identical request"
+          headers:
+            Idempotent-Replayed:
+              description: true when the response is a replay
+              style: simple
+            Location:
+              description: URL of the approval request
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Malformed or invalid request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Missing, malformed, unknown or revoked API key"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The API key lacks the required scope
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not found, or outside the API key's ledger"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflicts with the current state of the resource
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A ledger rule rejected the request
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Transient lock failures persisted after retries
+      summary: Propose a manual match from a candidate
+      tags:
+      - Approvals
   /v1/refunds/{refundId}:
     get:
       description: Requires scope ledger:read.
@@ -6761,6 +7338,109 @@ components:
           - EQUITY
           - REVENUE
           - EXPENSE
+    AdjustmentRequest:
+      type: object
+      description: An ADJUSTMENT transaction to post when the request is approved
+      properties:
+        adjustsTransactionId:
+          type: string
+          format: uuid
+          description: Transaction of the same ledger that this adjustment corrects
+        description:
+          type: string
+          maxLength: 500
+          minLength: 0
+        effectiveAt:
+          type: string
+          format: date-time
+          description: Effective time; defaults to the time of approval
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/EntryRequest"
+          maxItems: 100
+          minItems: 2
+        externalReference:
+          type: string
+          maxLength: 128
+          minLength: 1
+      required:
+      - entries
+    AdjustmentView:
+      type: object
+      properties:
+        adjustsTransactionId:
+          type: string
+          format: uuid
+        description:
+          type: string
+        effectiveAt:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/EntryView"
+        externalReference:
+          type: string
+    ApprovalPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApprovalResponse"
+        nextCursor:
+          type: string
+    ApprovalResponse:
+      type: object
+      description: An approval request
+      properties:
+        action:
+          type: string
+        adjustment:
+          $ref: "#/components/schemas/AdjustmentView"
+        breakId:
+          type: string
+          format: uuid
+        candidateId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+        decidedAt:
+          type: string
+        decidedBy:
+          type: string
+          format: uuid
+        decisionNote:
+          type: string
+        executedAt:
+          type: string
+        executedMatchId:
+          type: string
+          format: uuid
+        executedTransactionId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+        id:
+          type: string
+          format: uuid
+        ledgerId:
+          type: string
+          format: uuid
+        manualMatch:
+          $ref: "#/components/schemas/ManualMatchView"
+        reason:
+          type: string
+        requestedBy:
+          type: string
+          format: uuid
+        ruleSetVersion:
+          type: string
+        status:
+          type: string
     Attempt:
       type: object
       properties:
@@ -6990,6 +7670,42 @@ components:
           format: uuid
         status:
           type: string
+    CandidateList:
+      type: object
+      properties:
+        breakId:
+          type: string
+          format: uuid
+        breakKind:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CandidateResponse"
+    CandidateResponse:
+      type: object
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        id:
+          type: string
+          format: uuid
+        pass:
+          type: string
+        rank:
+          type: integer
+          format: int32
+        ruleSetVersion:
+          type: string
+        score:
+          type: object
+        subjectIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        subjectType:
+          type: string
     CaptureHoldRequest:
       type: object
       properties:
@@ -7059,6 +7775,38 @@ components:
       - name
       - normalBalance
       - type
+    CreateApprovalRequest:
+      type: object
+      description: A proposed action that takes effect only when another key approves
+        it
+      properties:
+        action:
+          type: string
+          description: "ADJUSTMENT, WRITE_OFF or MANUAL_MATCH"
+          enum:
+          - ADJUSTMENT
+          - WRITE_OFF
+          - MANUAL_MATCH
+        adjustment:
+          $ref: "#/components/schemas/AdjustmentRequest"
+          description: The adjustment to post; required for ADJUSTMENT and WRITE_OFF
+        breakId:
+          type: string
+          format: uuid
+          description: The bank statement break to write off or match; WRITE_OFF and
+            MANUAL_MATCH
+        candidateId:
+          type: string
+          format: uuid
+          description: The stored candidate to match; MANUAL_MATCH only
+        reason:
+          type: string
+          description: Why the action is needed
+          maxLength: 500
+          minLength: 0
+      required:
+      - action
+      - reason
     CreateCalendarRequest:
       type: object
       properties:
@@ -7273,6 +8021,14 @@ components:
             format: int64
         topic:
           type: string
+    DecisionRequest:
+      type: object
+      description: An approver's decision
+      properties:
+        note:
+          type: string
+          maxLength: 500
+          minLength: 0
     Difference:
       type: object
       properties:
@@ -7340,6 +8096,16 @@ components:
         transactionId:
           type: string
           format: uuid
+    EntryView:
+      type: object
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        direction:
+          type: string
     Event:
       type: object
       properties:
@@ -7692,6 +8458,40 @@ components:
           type: string
           format: uuid
         name:
+          type: string
+    ManualMatchProposalRequest:
+      type: object
+      description: A manual match of an ambiguous break's line to one of its candidates
+      properties:
+        candidateId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - candidateId
+      - reason
+    ManualMatchView:
+      type: object
+      properties:
+        amount:
+          $ref: "#/components/schemas/MoneyJson"
+        candidateId:
+          type: string
+          format: uuid
+        candidateRank:
+          type: integer
+          format: int32
+        pass:
+          type: string
+        subjectIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        subjectType:
           type: string
     MerchantActivityResponse:
       type: object
@@ -8499,6 +9299,11 @@ components:
         adjustmentTransactionId:
           type: string
           format: uuid
+        approvalRequestId:
+          type: string
+          format: uuid
+          description: The executed approval request that wrote the break off or matched
+            it manually
         currency:
           type: string
         detail:
@@ -8532,6 +9337,7 @@ components:
           - WRITTEN_OFF
           - EXTERNAL_FIX
           - FALSE_POSITIVE
+          - MATCHED_MANUALLY
         resolutionNote:
           type: string
         resolvedAt:
@@ -8684,17 +9490,23 @@ components:
         adjustmentTransactionId:
           type: string
           format: uuid
-          description: "For WRITTEN_OFF: the posted ADJUSTMENT of bank cash"
+          description: "Not accepted: a write-off posts its adjustment through an\
+            \ approval"
         note:
           type: string
           maxLength: 500
           minLength: 1
         resolution:
           type: string
+          description: EXTERNAL_FIX or FALSE_POSITIVE; WRITTEN_OFF and MATCHED_MANUALLY
+            need an approval request
           enum:
+          - AUTO_TIMING
+          - MATCHED_LATER
           - WRITTEN_OFF
           - EXTERNAL_FIX
           - FALSE_POSITIVE
+          - MATCHED_MANUALLY
       required:
       - note
       - resolution

@@ -23,6 +23,7 @@ class SecurityConfiguration {
   private static final String READ = Scope.LEDGER_READ.authority();
   private static final String POST = Scope.LEDGER_POST.authority();
   private static final String ADMIN = Scope.LEDGER_ADMIN.authority();
+  private static final String APPROVE = Scope.LEDGER_APPROVE.authority();
 
   @Bean
   SecurityFilterChain apiSecurity(
@@ -135,6 +136,19 @@ class SecurityConfiguration {
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.PUT, "/v1/ledgers/*/reconciliation-settings")
                 .hasAuthority(ADMIN)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/ledgers/*/approval-requests",
+                    "/v1/reconciliation-breaks/*/manual-match-requests")
+                .hasAuthority(ADMIN)
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/v1/approval-requests/*/approve",
+                    "/v1/approval-requests/*/reject")
+                .hasAuthority(APPROVE)
+                .requestMatchers(
+                    HttpMethod.GET, "/v1/ledgers/*/approval-requests", "/v1/approval-requests/*")
+                .hasAnyAuthority(ADMIN, APPROVE)
                 .requestMatchers("/v1/admin/**")
                 .hasAuthority(ADMIN)
                 .requestMatchers(HttpMethod.GET, "/v1/**")

@@ -1,0 +1,19 @@
+{
+  "type": "record",
+  "name": "ApprovalRequested",
+  "namespace": "com.ledgerline.events.v1",
+  "doc": "A maker proposed an action that takes effect only when a different API key approves it.",
+  "fields": [
+    {"name": "envelope", "type": "EventEnvelope"},
+    {"name": "approval_request_id", "type": "string"},
+    {"name": "ledger_id", "type": "string"},
+    {"name": "action", "type": "string", "doc": "ADJUSTMENT, WRITE_OFF or MANUAL_MATCH."},
+    {"name": "break_id", "type": ["null", "string"], "default": null, "doc": "The reconciliation break a WRITE_OFF or MANUAL_MATCH resolves."},
+    {"name": "candidate_id", "type": ["null", "string"], "default": null, "doc": "The stored candidate a MANUAL_MATCH matches."},
+    {"name": "reason", "type": "string"},
+    {"name": "requested_by", "type": "string"},
+    {"name": "expires_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "requested_at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "rule_set_version", "type": ["null", "string"], "default": null, "doc": "The reconciliation rule set version of a MANUAL_MATCH candidate."}
+  ]
+}

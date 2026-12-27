@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -53,6 +54,17 @@ public class MatchCandidateRepository {
         .param("version", ruleSetVersion)
         .param("now", Sql.ts(now))
         .update();
+  }
+
+  /** One stored candidate. */
+  public Optional<MatchCandidate> find(UUID candidateId) {
+    return jdbc.sql(
+            "SELECT id, break_id, rank, pass, subject_type, subject_ids, amount_minor,"
+                + " score::text AS score, rule_set_version, created_at"
+                + " FROM ledger.reconciliation_match_candidates WHERE id = :id")
+        .param("id", candidateId)
+        .query(MatchCandidateRepository::candidate)
+        .optional();
   }
 
   /** The candidates of a break, best first. */

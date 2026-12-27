@@ -1,6 +1,8 @@
 package com.ledgerline.outbox;
 
 import com.ledgerline.events.v1.AccountingPeriodClosed;
+import com.ledgerline.events.v1.ApprovalDecided;
+import com.ledgerline.events.v1.ApprovalRequested;
 import com.ledgerline.events.v1.FxConversionExecuted;
 import com.ledgerline.events.v1.InboundFileIngested;
 import com.ledgerline.events.v1.LedgerTransactionPosted;
@@ -40,7 +42,9 @@ public final class EventTypes {
           PayoutCanceled.class,
           InboundFileIngested.class,
           ReconciliationBreakOpened.class,
-          ReconciliationBreakResolved.class);
+          ReconciliationBreakResolved.class,
+          ApprovalRequested.class,
+          ApprovalDecided.class);
 
   private static final Map<String, Class<? extends SpecificRecord>> BY_NAME =
       ALL.stream().collect(Collectors.toUnmodifiableMap(Class::getSimpleName, Function.identity()));

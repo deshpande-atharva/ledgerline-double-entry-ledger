@@ -26,7 +26,7 @@ public class BreakRepository {
       "id, ledger_id, currency, file_kind, kind, file_id, line_id, subject_type, subject_id,"
           + " expected_minor, actual_minor, detail, status, resolution, resolution_note,"
           + " adjustment_transaction_id, opened_at, resolved_at, resolved_by_api_key_id,"
-          + " rule_set_version";
+          + " rule_set_version, approval_request_id";
 
   private final JdbcClient jdbc;
 
@@ -111,13 +111,16 @@ public class BreakRepository {
       Resolution resolution,
       String note,
       Optional<UUID> adjustmentTransactionId,
+      Optional<UUID> approvalRequestId,
       UUID principal,
       Instant at) {
     jdbc.sql(
             "UPDATE ledger.reconciliation_breaks SET status = 'RESOLVED', resolution = :resolution,"
                 + " resolution_note = :note, adjustment_transaction_id = :adjustment,"
+                + " approval_request_id = :approval,"
                 + " resolved_at = :at, resolved_by_api_key_id = :principal"
                 + " WHERE id = :id AND status = 'OPEN'")
+        .param("approval", approvalRequestId.orElse(null))
         .param("id", id)
         .param("resolution", resolution.name())
         .param("note", note)
@@ -210,6 +213,25 @@ public class BreakRepository {
         .list();
   }
 
+  /** Open breaks of {@code kind} opened in [{@code from}, {@code to}), oldest first. */
+  public List<ReconciliationBreak> openOfKindBetween(
+      Optional<UUID> ledgerId, String kind, Instant from, Instant to, int limit) {
+    return jdbc.sql(
+            "SELECT "
+                + COLUMNS
+                + " FROM ledger.reconciliation_breaks WHERE status = 'OPEN' AND kind = :kind"
+                + " AND opened_at >= :from AND opened_at < :to"
+                + " AND (CAST(:ledger AS uuid) IS NULL OR ledger_id = :ledger)"
+                + " ORDER BY opened_at, id LIMIT :limit")
+        .param("kind", kind)
+        .param("from", Sql.ts(from))
+        .param("to", Sql.ts(to))
+        .param("ledger", ledgerId.orElse(null))
+        .param("limit", limit)
+        .query(BreakRepository::map)
+        .list();
+  }
+
   /** A day's summary row: breaks opened and resolved per kind for a ledger and currency. */
   public record DayCount(String fileKind, String kind, long opened, long resolved, long open) {}
 
@@ -256,6 +278,7 @@ public class BreakRepository {
         Sql.instant(rs, "opened_at"),
         Sql.optionalInstant(rs, "resolved_at"),
         Sql.uuid(rs, "resolved_by_api_key_id"),
-        rs.getString("rule_set_version"));
+        rs.getString("rule_set_version"),
+        Sql.uuid(rs, "approval_request_id"));
   }
 }

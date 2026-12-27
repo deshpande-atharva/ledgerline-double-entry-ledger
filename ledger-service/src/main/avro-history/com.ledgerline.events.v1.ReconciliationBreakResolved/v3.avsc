@@ -1,0 +1,151 @@
+{
+  "type" : "record",
+  "name" : "ReconciliationBreakResolved",
+  "namespace" : "com.ledgerline.events.v1",
+  "doc" : "A reconciliation break was resolved, automatically (AUTO_TIMING, MATCHED_LATER), by an operator, or by an approved approval request (WRITTEN_OFF, MATCHED_MANUALLY).",
+  "fields" : [ {
+    "name" : "envelope",
+    "type" : {
+      "type" : "record",
+      "name" : "EventEnvelope",
+      "doc" : "Metadata carried by every Ledgerline event.",
+      "fields" : [ {
+        "name" : "event_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        },
+        "doc" : "Unique id of the event; consumers deduplicate by it."
+      }, {
+        "name" : "event_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "schema_version",
+        "type" : "int"
+      }, {
+        "name" : "occurred_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the business fact happened."
+      }, {
+        "name" : "recorded_at",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-micros"
+        },
+        "doc" : "When the event was written to the outbox."
+      }, {
+        "name" : "aggregate_type",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "aggregate_version",
+        "type" : "long",
+        "doc" : "Starts at 1 and increases by 1 per event of the aggregate, without gaps."
+      }, {
+        "name" : "ledger_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "correlation_id",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "producer",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      } ]
+    }
+  }, {
+    "name" : "break_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "ledger_id",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "currency",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "file_kind",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "kind",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "resolution",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "adjustment_transaction_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "doc" : "The ADJUSTMENT a WRITTEN_OFF break is linked to.",
+    "default" : null
+  }, {
+    "name" : "resolved_at",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-micros"
+    }
+  }, {
+    "name" : "resolved_by",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "rule_set_version",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    },
+    "doc" : "The version of the reconciliation rule set that opened the break; events recorded before versioning carry the first rule set.",
+    "default" : "recon-1"
+  }, {
+    "name" : "approval_request_id",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "doc" : "The executed approval request that wrote the break off or matched it manually.",
+    "default" : null
+  } ]
+}
