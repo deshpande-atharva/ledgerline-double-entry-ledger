@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,11 +61,17 @@ public final class BankStatementGenerator {
   }
 
   /**
-   * A generated statement in both formats, the JSON Lines labels and the closing balance. The two
-   * formats carry the same lines.
+   * A generated statement in both formats, the JSON Lines labels of planted discrepancies and of
+   * degraded references, and the closing balance. The two formats carry the same lines.
    */
   public record Statement(
-      String fileName, String csv, String camt053, String labels, int lines, long closingMinor) {
+      String fileName,
+      String csv,
+      String camt053,
+      String labels,
+      String degradations,
+      int lines,
+      long closingMinor) {
 
     public String content(StatementFormat format) {
       return switch (format) {
@@ -117,7 +124,32 @@ public final class BankStatementGenerator {
       SettlementTermsConfig terms,
       long seed,
       Map<BankDiscrepancy, Double> rates) {
+    return generate(
+        account, currency, date, openingMinor, deposits, paid, fee, terms, seed, rates, Map.of());
+  }
+
+  /**
+   * The statement for {@code date} as above, with the references of undisturbed deposits and
+   * payouts degraded at {@code degradation} rates. Merging applies to deposits only; a deposit
+   * drawn for merging is booked together with the next one so drawn, and a last unpaired one is
+   * booked unchanged.
+   */
+  public Statement generate(
+      String account,
+      String currency,
+      LocalDate date,
+      long openingMinor,
+      List<Deposit> deposits,
+      List<PaidPayout> paid,
+      AgreedFee fee,
+      SettlementTermsConfig terms,
+      long seed,
+      Map<BankDiscrepancy, Double> rates,
+      Map<ReferenceDegradation, Double> degradation) {
     Map<BankDiscrepancy, Double> checked = validated(rates);
+    Map<ReferenceDegradation, Double> degrade = ReferenceDegradation.validated(degradation);
+    List<String> degradations = new ArrayList<>();
+    Line mergeWaiting = null;
     List<Line> lines = new ArrayList<>();
     List<String> labels = new ArrayList<>();
     int[] sequence = {0};
@@ -141,7 +173,33 @@ public final class BankStatementGenerator {
       Line expected =
           new Line(date, reference(date, sequence), description, d.netMinor(), d.reference());
       if (planted.isEmpty()) {
-        lines.add(expected);
+        Optional<ReferenceDegradation> degraded =
+            ReferenceDegradation.decide(
+                d.reference(), seed, degrade, EnumSet.allOf(ReferenceDegradation.class));
+        if (degraded.isPresent() && degraded.get() == ReferenceDegradation.MERGED) {
+          if (mergeWaiting == null) {
+            mergeWaiting = expected;
+            continue;
+          }
+          long combined = Math.addExact(mergeWaiting.amount(), expected.amount());
+          if (combined == 0) {
+            lines.add(mergeWaiting);
+            lines.add(expected);
+          } else {
+            Random shape = ReferenceDegradation.random(d.reference(), seed);
+            String party = shape.nextBoolean() ? mergeWaiting.party() : "";
+            Line merged =
+                new Line(
+                    date, mergeWaiting.bankReference(), "PROCESSOR SETTLEMENT", combined, party);
+            lines.add(merged);
+            degradations.add(
+                degradationLabel(
+                    ReferenceDegradation.MERGED, date, merged, List.of(mergeWaiting, expected)));
+          }
+          mergeWaiting = null;
+          continue;
+        }
+        lines.add(degraded(expected, degraded, seed, date, degradations));
         continue;
       }
       List<Line> booked = new ArrayList<>();
@@ -191,6 +249,9 @@ public final class BankStatementGenerator {
       lines.addAll(booked);
       labels.add(label(planted.get(), date, d.reference(), d.netMinor(), booked));
     }
+    if (mergeWaiting != null) {
+      lines.add(mergeWaiting);
+    }
     List<PaidPayout> payouts =
         paid.stream().sorted(Comparator.comparing(p -> p.payoutId().toString())).toList();
     for (PaidPayout p : payouts) {
@@ -202,7 +263,16 @@ public final class BankStatementGenerator {
       Line expected =
           new Line(date, reference(date, sequence), "MERCHANT PAYOUT", -p.amountMinor(), party);
       if (planted.isEmpty()) {
-        lines.add(expected);
+        Optional<ReferenceDegradation> degraded =
+            ReferenceDegradation.decide(
+                party,
+                seed,
+                degrade,
+                EnumSet.of(
+                    ReferenceDegradation.DROPPED,
+                    ReferenceDegradation.TRUNCATED,
+                    ReferenceDegradation.TYPO));
+        lines.add(degraded(expected, degraded, seed, date, degradations));
         continue;
       }
       List<Line> booked = new ArrayList<>();
@@ -282,6 +352,8 @@ public final class BankStatementGenerator {
         .append('\n');
     StringBuilder labelFile = new StringBuilder();
     labels.forEach(l -> labelFile.append(l).append('\n'));
+    StringBuilder degradationFile = new StringBuilder();
+    degradations.forEach(l -> degradationFile.append(l).append('\n'));
     String camt =
         Camt053Writer.write(
             account,
@@ -299,8 +371,55 @@ public final class BankStatementGenerator {
         csv.toString(),
         camt,
         labelFile.toString(),
+        degradationFile.toString(),
         lines.size(),
         closing);
+  }
+
+  private Line degraded(
+      Line expected,
+      Optional<ReferenceDegradation> degradation,
+      long seed,
+      LocalDate date,
+      List<String> degradations) {
+    if (degradation.isEmpty()) {
+      return expected;
+    }
+    Random shape = ReferenceDegradation.random(expected.party(), seed);
+    String party =
+        switch (degradation.get()) {
+          case DROPPED -> "";
+          case TRUNCATED -> ReferenceDegradation.truncated(shape, expected.party());
+          case TYPO -> ReferenceDegradation.typo(shape, expected.party());
+          case MERGED -> throw new IllegalStateException("merging books two lines");
+        };
+    Line booked =
+        new Line(
+            expected.valueDate(),
+            expected.bankReference(),
+            expected.description(),
+            expected.amount(),
+            party);
+    degradations.add(degradationLabel(degradation.get(), date, booked, List.of(expected)));
+    return booked;
+  }
+
+  private String degradationLabel(
+      ReferenceDegradation degradation, LocalDate date, Line booked, List<Line> truth) {
+    ObjectNode label = json.createObjectNode();
+    label.put("synthetic", true);
+    label.put("degradation", degradation.name());
+    label.put("statement_date", date.toString());
+    label.put("bank_reference", booked.bankReference());
+    label.put("booked_counterparty_reference", booked.party());
+    label.put("amount_minor", booked.amount());
+    ArrayNode subjects = label.putArray("true");
+    for (Line line : truth) {
+      ObjectNode node = subjects.addObject();
+      node.put("counterparty_reference", line.party());
+      node.put("amount_minor", line.amount());
+    }
+    return json.writeValueAsString(label);
   }
 
   private static String reference(LocalDate date, int[] sequence) {

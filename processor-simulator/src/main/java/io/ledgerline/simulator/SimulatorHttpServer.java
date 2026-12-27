@@ -366,7 +366,8 @@ public class SimulatorHttpServer implements SmartLifecycle {
                     fee.path("descriptionPrefix").asString(""), fee.path("amountMinor").asLong(0)),
                 terms,
                 request.path("seed").asLong(0),
-                rates);
+                rates,
+                degradation(request));
     ObjectNode answer = json.createObjectNode();
     answer.put("lines", statement.lines());
     answer.put("closingMinor", statement.closingMinor());
@@ -378,7 +379,17 @@ public class SimulatorHttpServer implements SmartLifecycle {
     answer.put("labelsFileName", statement.fileName() + ".labels.jsonl");
     answer.put("statement", statement.content(format));
     answer.put("labels", statement.labels());
+    answer.put("degradationLabels", statement.degradations());
     return json.writeValueAsString(answer);
+  }
+
+  private static Map<ReferenceDegradation, Double> degradation(JsonNode request) {
+    Map<ReferenceDegradation, Double> rates = new EnumMap<>(ReferenceDegradation.class);
+    request
+        .path("degradation")
+        .properties()
+        .forEach(e -> rates.put(ReferenceDegradation.valueOf(e.getKey()), e.getValue().asDouble()));
+    return rates;
   }
 
   private String settlementReport(JsonNode request) {
@@ -405,7 +416,8 @@ public class SimulatorHttpServer implements SmartLifecycle {
                 date,
                 batchReference,
                 request.path("seed").asLong(0),
-                rates);
+                rates,
+                degradation(request));
     String baseName = "settlement-" + batchReference;
     ObjectNode answer = json.createObjectNode();
     answer.put("batchReference", report.batchReference());
@@ -414,12 +426,15 @@ public class SimulatorHttpServer implements SmartLifecycle {
     answer.put("labelsFileName", baseName + ".labels.jsonl");
     answer.put("report", report.csv());
     answer.put("labels", report.labels());
+    answer.put("degradationLabels", report.degradations());
     Path directory = properties.settlementReportDirectory();
     if (directory != null) {
       try {
         Files.createDirectories(directory);
         Files.writeString(directory.resolve(baseName + ".csv"), report.csv());
         Files.writeString(directory.resolve(baseName + ".labels.jsonl"), report.labels());
+        Files.writeString(
+            directory.resolve(baseName + ".degradations.jsonl"), report.degradations());
       } catch (IOException e) {
         throw new UncheckedIOException("cannot write the settlement report", e);
       }

@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,10 +36,17 @@ public final class SettlementReportGenerator {
       "record_type,settlement_date,batch_reference,processor_reference,merchant_reference,"
           + "authorization_reference,operation,gross_minor,fee_minor,net_minor,currency,captured_at";
 
+  /** The merchant reference a row whose reference was dropped carries. */
+  public static final String NOT_PROVIDED = "NOTPROVIDED";
+
   private static final List<String> OTHER_CURRENCIES = List.of("USD", "EUR", "GBP", "JPY");
 
-  /** A generated report: the CSV, the JSON Lines labels and the number of detail rows. */
-  public record Report(String batchReference, String csv, String labels, int rows) {
+  /**
+   * A generated report: the CSV, the JSON Lines labels of planted discrepancies and of degraded
+   * references, and the number of detail rows.
+   */
+  public record Report(
+      String batchReference, String csv, String labels, String degradations, int rows) {
 
     public byte[] csvBytes() {
       return csv.getBytes(StandardCharsets.UTF_8);
@@ -70,7 +78,24 @@ public final class SettlementReportGenerator {
       String batchReference,
       long seed,
       Map<Discrepancy, Double> rates) {
+    return generate(operations, terms, date, batchReference, seed, rates, Map.of());
+  }
+
+  /**
+   * The report as above, with the merchant references of undisturbed rows degraded at {@code
+   * degradation} rates. A dropped reference is written {@code NOTPROVIDED}; rows are never merged.
+   */
+  public Report generate(
+      List<SettledOperation> operations,
+      SettlementTermsConfig terms,
+      LocalDate date,
+      String batchReference,
+      long seed,
+      Map<Discrepancy, Double> rates,
+      Map<ReferenceDegradation, Double> degradation) {
     Map<Discrepancy, Double> checked = validated(rates);
+    Map<ReferenceDegradation, Double> degrade = ReferenceDegradation.validated(degradation);
+    List<String> degradations = new ArrayList<>();
     List<SettledOperation> candidates =
         operations.stream()
             .filter(op -> op.currency().equals(terms.currency()))
@@ -105,7 +130,29 @@ public final class SettlementReportGenerator {
       random.nextDouble();
       Optional<Discrepancy> planted = decide(op, seed, checked);
       if (planted.isEmpty()) {
-        rows.add(expected);
+        Optional<ReferenceDegradation> degraded =
+            ReferenceDegradation.decide(
+                op.merchantReference(),
+                seed,
+                degrade,
+                EnumSet.of(
+                    ReferenceDegradation.DROPPED,
+                    ReferenceDegradation.TRUNCATED,
+                    ReferenceDegradation.TYPO));
+        if (degraded.isEmpty()) {
+          rows.add(expected);
+          continue;
+        }
+        Random shape = ReferenceDegradation.random(op.merchantReference(), seed);
+        String booked =
+            switch (degraded.get()) {
+              case DROPPED -> NOT_PROVIDED;
+              case TRUNCATED -> ReferenceDegradation.truncated(shape, op.merchantReference());
+              case TYPO -> ReferenceDegradation.typo(shape, op.merchantReference());
+              case MERGED -> throw new IllegalStateException("report rows are never merged");
+            };
+        rows.add(withMerchantReference(expected, booked));
+        degradations.add(degradationLabel(degraded.get(), expected, booked, date));
         continue;
       }
       Row reported =
@@ -188,7 +235,14 @@ public final class SettlementReportGenerator {
         .append('\n');
     StringBuilder labelFile = new StringBuilder();
     labels.forEach(line -> labelFile.append(line).append('\n'));
-    return new Report(batchReference, csv.toString(), labelFile.toString(), rows.size());
+    StringBuilder degradationFile = new StringBuilder();
+    degradations.forEach(line -> degradationFile.append(line).append('\n'));
+    return new Report(
+        batchReference,
+        csv.toString(),
+        labelFile.toString(),
+        degradationFile.toString(),
+        rows.size());
   }
 
   private static Map<Discrepancy, Double> validated(Map<Discrepancy, Double> rates) {
@@ -232,6 +286,31 @@ public final class SettlementReportGenerator {
   private static String otherCurrency(Random random, String actual) {
     List<String> others = OTHER_CURRENCIES.stream().filter(c -> !c.equals(actual)).toList();
     return others.get(random.nextInt(others.size()));
+  }
+
+  private static Row withMerchantReference(Row r, String reference) {
+    return new Row(
+        r.settlementDate(),
+        r.processorReference(),
+        reference,
+        r.authorizationReference(),
+        r.operation(),
+        r.gross(),
+        r.fee(),
+        r.currency(),
+        r.capturedAt());
+  }
+
+  private String degradationLabel(
+      ReferenceDegradation degradation, Row expected, String booked, LocalDate reportDate) {
+    ObjectNode label = json.createObjectNode();
+    label.put("synthetic", true);
+    label.put("degradation", degradation.name());
+    label.put("report_date", reportDate.toString());
+    label.put("booked_merchant_reference", booked);
+    label.put("merchant_reference", expected.merchantReference());
+    label.set("expected", rowJson(expected));
+    return json.writeValueAsString(label);
   }
 
   private static Row withGross(Row r, long gross) {
