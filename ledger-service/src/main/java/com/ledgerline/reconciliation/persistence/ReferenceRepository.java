@@ -1,6 +1,8 @@
 package com.ledgerline.reconciliation.persistence;
 
+import com.ledgerline.reconciliation.domain.CandidateMatching;
 import com.ledgerline.reconciliation.domain.ExpectedItem;
+import com.ledgerline.reconciliation.domain.SubjectType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -207,6 +209,77 @@ public class ReferenceRepository {
                 rs.getString("currency"),
                 rs.getObject("payout_date", LocalDate.class)))
         .optional();
+  }
+
+  /**
+   * What an unmatched bank statement line may stand for: the ledger's closed batches in the
+   * currency that moved money and the PAID payouts, expected between {@code from} and {@code to},
+   * whose deposit or debit no line matched and that no line booked with another amount or in parts.
+   * A batch's amount is its net; a payout's is its debit.
+   */
+  public List<CandidateMatching.Subject> statementSubjects(
+      UUID ledgerId, String currency, LocalDate from, LocalDate to) {
+    return jdbc.sql(
+            "SELECT 'SETTLEMENT_BATCH' AS kind, b.id, g.code, b.net_minor AS amount,"
+                + " b.settlement_date AS expected_on FROM ledger.settlement_batches_view b"
+                + " JOIN ledger.processor_integrations_view g ON g.id = b.integration_id"
+                + " WHERE b.ledger_id = :ledger AND b.currency = :currency"
+                + " AND b.status = 'CLOSED' AND b.net_minor <> 0"
+                + " AND b.settlement_date BETWEEN :from AND :to"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.bank_statement_lines l"
+                + "                 WHERE l.matched_batch_id = b.id)"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.reconciliation_expectations x"
+                + "   JOIN ledger.reconciliation_breaks k ON k.id = x.break_id"
+                + "   WHERE x.subject_type = 'BATCH_DEPOSIT' AND x.subject_id = b.id"
+                + "   AND k.kind IN ('DEPOSIT_AMOUNT_MISMATCH', 'DEPOSIT_SPLIT'))"
+                + " UNION ALL"
+                + " SELECT 'PAYOUT', p.id, NULL, -p.amount_minor, p.payout_date"
+                + " FROM ledger.payouts_view p"
+                + " WHERE p.ledger_id = :ledger AND p.currency = :currency AND p.status = 'PAID'"
+                + " AND p.payout_date BETWEEN :from AND :to"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.bank_statement_lines l"
+                + "                 WHERE l.matched_payout_id = p.id)"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.reconciliation_expectations x"
+                + "   JOIN ledger.reconciliation_breaks k ON k.id = x.break_id"
+                + "   WHERE x.subject_type = 'PAYOUT_DEBIT' AND x.subject_id = p.id"
+                + "   AND k.kind = 'PAYOUT_AMOUNT_MISMATCH')"
+                + " ORDER BY 1, 5, 2")
+        .param("ledger", ledgerId)
+        .param("currency", currency)
+        .param("from", from)
+        .param("to", to)
+        .query((rs, row) ->
+            new CandidateMatching.Subject(
+                SubjectType.valueOf(rs.getString("kind")),
+                rs.getObject("id", UUID.class),
+                Sql.text(rs, "code"),
+                rs.getLong("amount"),
+                0,
+                rs.getObject("expected_on", LocalDate.class)))
+        .list();
+  }
+
+  /**
+   * The items of the ledger's closed batches of an integration and currency, settled between {@code
+   * from} and {@code to}, that no report line claims.
+   */
+  public List<ExpectedItem> unclaimedItems(
+      UUID ledgerId, String integrationCode, String currency, LocalDate from, LocalDate to) {
+    return jdbc.sql(
+            ITEM
+                + " JOIN ledger.processor_integrations_view g ON g.id = b.integration_id"
+                + " WHERE b.ledger_id = :ledger AND g.code = :code AND b.currency = :currency"
+                + " AND b.settlement_date BETWEEN :from AND :to"
+                + " AND NOT EXISTS (SELECT 1 FROM ledger.settlement_report_lines l"
+                + "                 WHERE l.matched_item_id = i.id)"
+                + " ORDER BY b.settlement_date, i.id")
+        .param("ledger", ledgerId)
+        .param("code", integrationCode)
+        .param("currency", currency)
+        .param("from", from)
+        .param("to", to)
+        .query(ReferenceRepository::item)
+        .list();
   }
 
   /** The posted balance of the ledger's bank cash account in a currency, debit-positive. */

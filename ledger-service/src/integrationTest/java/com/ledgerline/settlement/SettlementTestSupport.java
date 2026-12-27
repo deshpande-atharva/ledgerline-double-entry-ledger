@@ -75,6 +75,17 @@ public abstract class SettlementTestSupport extends PaymentsApiTest {
 
   protected Setup setUp(
       String integration, Simulator simulator, String currency, int bps, String fixed) {
+    return setUp(integration, simulator, currency, bps, fixed, 0);
+  }
+
+  /** A ledger with one merchant and one processor of {@code integration} at {@code priority}. */
+  protected Setup setUp(
+      String integration,
+      Simulator simulator,
+      String currency,
+      int bps,
+      String fixed,
+      int priority) {
     LedgerFixture ledger = createLedger(admin, currency);
     Response merchant =
         post(
@@ -86,13 +97,39 @@ public abstract class SettlementTestSupport extends PaymentsApiTest {
             """
                 .formatted(currency, currency));
     assertThat(merchant.status()).as(merchant.text()).isEqualTo(201);
+    UUID receivable =
+        addProcessor(ledger.ledgerId(), integration, simulator, currency, bps, fixed, priority);
+    return new Setup(
+        ledger.ledgerId(),
+        UUID.fromString(merchant.json().path("id").asString()),
+        receivable,
+        ledger.account("SETTLEMENT_CLEARING"),
+        ledger.account("PROCESSOR_FEE_EXPENSE"),
+        ledger.account("CUSTOMER_WALLETS"),
+        ledger.account("BANK_CASH"));
+  }
+
+  /**
+   * Registers {@code integration} on {@code simulator} with settlement terms and a fee schedule,
+   * and a processor of it in the ledger at {@code priority}; returns the processor's receivable
+   * account. New payments route to the lowest priority, so a processor added below the existing
+   * ones takes the ledger's next payments.
+   */
+  protected UUID addProcessor(
+      UUID ledgerId,
+      String integration,
+      Simulator simulator,
+      String currency,
+      int bps,
+      String fixed,
+      int priority) {
     integration(integration, simulator.url());
     Response processor =
         post(
-            "/v1/ledgers/" + ledger.ledgerId() + "/processors",
+            "/v1/ledgers/" + ledgerId + "/processors",
             admin,
-            "{\"integrationCode\":\"%s\",\"currency\":\"%s\",\"priority\":0,\"enabled\":true}"
-                .formatted(integration, currency));
+            "{\"integrationCode\":\"%s\",\"currency\":\"%s\",\"priority\":%d,\"enabled\":true}"
+                .formatted(integration, currency, priority));
     assertThat(processor.status()).as(processor.text()).isEqualTo(201);
     Response terms =
         put(
@@ -106,14 +143,7 @@ public abstract class SettlementTestSupport extends PaymentsApiTest {
             "{\"feeBps\":%d,\"feeFixed\":{\"amount\":\"%s\",\"currency\":\"%s\"},\"refundFeePolicy\":\"NONE\"}"
                 .formatted(bps, fixed, currency));
     assertThat(fees.status()).as(fees.text()).isEqualTo(200);
-    return new Setup(
-        ledger.ledgerId(),
-        UUID.fromString(merchant.json().path("id").asString()),
-        UUID.fromString(processor.json().path("receivableAccountId").asString()),
-        ledger.account("SETTLEMENT_CLEARING"),
-        ledger.account("PROCESSOR_FEE_EXPENSE"),
-        ledger.account("CUSTOMER_WALLETS"),
-        ledger.account("BANK_CASH"));
+    return UUID.fromString(processor.json().path("receivableAccountId").asString());
   }
 
   protected Response put(String path, String body) {

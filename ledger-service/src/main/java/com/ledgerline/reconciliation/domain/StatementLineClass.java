@@ -17,7 +17,8 @@ public enum StatementLineClass {
   UNEXPECTED_CREDIT,
   UNEXPECTED_DEBIT,
   UNEXPLAINED_FEE,
-  DUPLICATE_LINE;
+  DUPLICATE_LINE,
+  AMBIGUOUS_MATCH;
 
   public boolean posts() {
     return this == DEPOSIT_MATCHED || this == PAYOUT_MATCHED || this == FEE_MATCHED;

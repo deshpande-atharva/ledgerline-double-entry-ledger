@@ -4,8 +4,11 @@ import com.ledgerline.ledger.application.BankPostings;
 import com.ledgerline.ledger.domain.LedgerId;
 import com.ledgerline.ledger.domain.TransactionId;
 import com.ledgerline.reconciliation.domain.BreakKind;
+import com.ledgerline.reconciliation.domain.CandidateMatching;
+import com.ledgerline.reconciliation.domain.CandidateMatching.Rules;
 import com.ledgerline.reconciliation.domain.FileKind;
 import com.ledgerline.reconciliation.domain.ParsedFile.StatementLine;
+import com.ledgerline.reconciliation.domain.ReconciliationBreak;
 import com.ledgerline.reconciliation.domain.StatementLineClass;
 import com.ledgerline.reconciliation.domain.StatementReferences;
 import com.ledgerline.reconciliation.domain.StatementReferences.Deposit;
@@ -26,6 +29,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,6 +49,11 @@ import org.springframework.stereotype.Component;
  * post, one transaction per line, at processing time; every other line is a break and moves no
  * money. A bank reference seen before (in this or an earlier statement of the ledger) is a
  * duplicate.
+ *
+ * <p>Lines whose reference leads nowhere then go through the composite and many-to-one passes of
+ * {@link CandidateMatching}: one matched under mutual uniqueness posts exactly as an exact-key
+ * match; one with candidates that cannot be matched automatically is an AMBIGUOUS_MATCH break with
+ * its candidates stored, and moves no money.
  *
  * <p>After the lines, batch deposits and payout debits that were due and are still missing become
  * pending expectations, and those pending past the grace period become breaks. A deposit or payout
@@ -67,6 +76,7 @@ class BankStatementReconciler {
   private final BankPostings postings;
   private final ReconciliationProperties properties;
   private final ReconciliationMetrics metrics;
+  private final MatchCandidates candidates;
   private final Clock clock;
 
   BankStatementReconciler(
@@ -79,6 +89,7 @@ class BankStatementReconciler {
       BankPostings postings,
       ReconciliationProperties properties,
       ReconciliationMetrics metrics,
+      MatchCandidates candidates,
       Clock clock) {
     this.lines = lines;
     this.references = references;
@@ -89,6 +100,7 @@ class BankStatementReconciler {
     this.postings = postings;
     this.properties = properties;
     this.metrics = metrics;
+    this.candidates = candidates;
     this.clock = clock;
   }
 
@@ -132,6 +144,8 @@ class BankStatementReconciler {
       }
     }
     seen.clear();
+    List<Unkeyed> unkeyed = new ArrayList<>();
+    Set<UUID> claimed = new HashSet<>();
     for (Staged<StatementLine> s : staged) {
       StatementLine line = s.line();
       Outcome outcome =
@@ -139,13 +153,102 @@ class BankStatementReconciler {
                   || lines.bankReferenceSeen(ctx.ledgerId(), line.bankReference(), ctx.fileId())
               ? Outcome.of(StatementLineClass.DUPLICATE_LINE, "bank reference seen before")
               : classify(ctx, line, depositTotals, depositCounts);
+      if (outcome.cls() == StatementLineClass.UNEXPECTED_CREDIT
+          || outcome.cls() == StatementLineClass.UNEXPECTED_DEBIT) {
+        unkeyed.add(new Unkeyed(s, outcome));
+        continue;
+      }
+      outcome.batchId().ifPresent(claimed::add);
+      outcome.payoutId().ifPresent(claimed::add);
+      outcome.accounted().ifPresent(a -> claimed.add(a.subjectId()));
       record(ctx, s, outcome);
     }
+    matchUnkeyed(ctx, unkeyed, claimed);
     promoteMissing(
         ctx, Type.BATCH_DEPOSIT, BreakKind.MISSING_DEPOSIT, SubjectType.SETTLEMENT_BATCH);
     promoteMissing(ctx, Type.PAYOUT_DEBIT, BreakKind.MISSING_PAYOUT_DEBIT, SubjectType.PAYOUT);
     expectDue(ctx);
     checkCash(ctx);
+  }
+
+  /** A line whose reference led nowhere, with the classification the exact-key pass gave it. */
+  private record Unkeyed(Staged<StatementLine> staged, Outcome outcome) {}
+
+  /**
+   * The composite and many-to-one passes over the lines whose reference led nowhere. A line matched
+   * under mutual uniqueness is recorded exactly as an exact-key match; a line with candidates that
+   * cannot be matched automatically is AMBIGUOUS_MATCH with its candidates stored; a line without
+   * candidates keeps its exact-key classification.
+   */
+  private void matchUnkeyed(ReconcileContext ctx, List<Unkeyed> unkeyed, Set<UUID> claimed) {
+    if (unkeyed.isEmpty()) {
+      return;
+    }
+    Rules rules = candidates.rules(true);
+    int pad = rules.windowBusinessDays() + 2 * (rules.windowBusinessDays() / 5 + 1) + 2;
+    LocalDate from = unkeyed.getFirst().staged().line().valueDate();
+    LocalDate to = from;
+    List<CandidateMatching.Line> open = new ArrayList<>();
+    for (Unkeyed u : unkeyed) {
+      StatementLine line = u.staged().line();
+      from = line.valueDate().isBefore(from) ? line.valueDate() : from;
+      to = line.valueDate().isAfter(to) ? line.valueDate() : to;
+      String reference = line.counterpartyReference();
+      open.add(
+          new CandidateMatching.Line(
+              u.staged().id(),
+              line.lineNo(),
+              line.amountMinor(),
+              0,
+              line.valueDate(),
+              StatementReferences.kindHint(reference),
+              StatementReferences.integrationHint(reference)
+                  .filter(references::integrationExists)));
+    }
+    List<CandidateMatching.Subject> pool =
+        references
+            .statementSubjects(
+                ctx.ledgerId(), ctx.currency(), from.minusDays(pad), to.plusDays(pad))
+            .stream()
+            .filter(s -> !claimed.contains(s.id()))
+            .toList();
+    Map<UUID, CandidateMatching.Decision> decisions = new HashMap<>();
+    for (CandidateMatching.Decision d :
+        CandidateMatching.decide(
+            open, pool, candidates.contested(ctx.ledgerId(), ctx.currency()), rules)) {
+      decisions.put(d.line().id(), d);
+    }
+    for (Unkeyed u : unkeyed) {
+      CandidateMatching.Decision d = decisions.get(u.staged().id());
+      if (d.autoMatch().isPresent()) {
+        CandidateMatching.Subject subject = d.autoMatch().get();
+        OptionalLong expected = OptionalLong.of(subject.amountMinor());
+        Outcome matched =
+            subject.kind() == SubjectType.SETTLEMENT_BATCH
+                ? new Outcome(
+                    StatementLineClass.DEPOSIT_MATCHED,
+                    Optional.of(subject.id()),
+                    Optional.empty(),
+                    expected,
+                    "")
+                : new Outcome(
+                    StatementLineClass.PAYOUT_MATCHED,
+                    Optional.empty(),
+                    Optional.of(subject.id()),
+                    OptionalLong.of(-subject.amountMinor()),
+                    "");
+        record(ctx, u.staged(), matched);
+      } else if (d.ambiguous()) {
+        record(
+                ctx,
+                u.staged(),
+                Outcome.of(
+                    StatementLineClass.AMBIGUOUS_MATCH, MatchCandidates.summary(d.candidates())))
+            .ifPresent(b -> candidates.store(b.id(), d.candidates(), rules));
+      } else {
+        record(ctx, u.staged(), u.outcome());
+      }
+    }
   }
 
   private Outcome classify(
@@ -276,7 +379,8 @@ class BankStatementReconciler {
         detail);
   }
 
-  private void record(ReconcileContext ctx, Staged<StatementLine> s, Outcome outcome) {
+  private Optional<ReconciliationBreak> record(
+      ReconcileContext ctx, Staged<StatementLine> s, Outcome outcome) {
     StatementLine line = s.line();
     Optional<UUID> transaction = Optional.empty();
     boolean late = false;
@@ -346,25 +450,27 @@ class BankStatementReconciler {
     }
     lines.classifyStatementLine(
         s.id(), outcome.cls(), outcome.batchId(), outcome.payoutId(), transaction, late, now());
-    outcome
-        .cls()
-        .breakKind()
-        .flatMap(kind ->
-            breaks.open(
-                new NewBreak(
-                    ctx.ledgerId(),
-                    ctx.currency(),
-                    FileKind.BANK_STATEMENT,
-                    kind,
-                    Optional.of(ctx.fileId()),
-                    Optional.of(s.id()),
-                    SubjectType.STATEMENT_LINE,
-                    Optional.of(s.id()),
-                    outcome.expectedMinor(),
-                    OptionalLong.of(line.amountMinor()),
-                    Optional.of(outcome.detail().isEmpty() ? kind.name() : outcome.detail()),
-                    "BS:" + s.id())))
-        .ifPresent(b -> outcome.accounted().ifPresent(a -> account(ctx, a, b.id())));
+    Optional<ReconciliationBreak> opened =
+        outcome
+            .cls()
+            .breakKind()
+            .flatMap(kind ->
+                breaks.open(
+                    new NewBreak(
+                        ctx.ledgerId(),
+                        ctx.currency(),
+                        FileKind.BANK_STATEMENT,
+                        kind,
+                        Optional.of(ctx.fileId()),
+                        Optional.of(s.id()),
+                        SubjectType.STATEMENT_LINE,
+                        Optional.of(s.id()),
+                        outcome.expectedMinor(),
+                        OptionalLong.of(line.amountMinor()),
+                        Optional.of(outcome.detail().isEmpty() ? kind.name() : outcome.detail()),
+                        "BS:" + s.id())));
+    opened.ifPresent(b -> outcome.accounted().ifPresent(a -> account(ctx, a, b.id())));
+    return opened;
   }
 
   private void account(ReconcileContext ctx, Accounted a, UUID breakId) {

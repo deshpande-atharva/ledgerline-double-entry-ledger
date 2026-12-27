@@ -1,11 +1,14 @@
 package com.ledgerline.reconciliation.domain;
 
+import java.util.EnumSet;
+import java.util.Set;
+
 /** The kinds of reconciliation break, each belonging to one file kind. */
 public enum BreakKind {
   MISSING_IN_REPORT(FileKind.SETTLEMENT_REPORT),
   UNEXPECTED_IN_REPORT(FileKind.SETTLEMENT_REPORT),
   DUPLICATE_IN_REPORT(FileKind.SETTLEMENT_REPORT),
-  AMOUNT_MISMATCH(null),
+  AMOUNT_MISMATCH(FileKind.SETTLEMENT_REPORT, FileKind.PAYOUT_STATUS),
   FEE_MISMATCH(FileKind.SETTLEMENT_REPORT),
   CURRENCY_MISMATCH(FileKind.SETTLEMENT_REPORT),
   TIMING(FileKind.SETTLEMENT_REPORT),
@@ -23,19 +26,18 @@ public enum BreakKind {
   UNEXPECTED_DEBIT(FileKind.BANK_STATEMENT),
   UNEXPLAINED_FEE(FileKind.BANK_STATEMENT),
   DUPLICATE_LINE(FileKind.BANK_STATEMENT),
-  CASH_BALANCE_DIFFERENCE(FileKind.BANK_STATEMENT);
+  CASH_BALANCE_DIFFERENCE(FileKind.BANK_STATEMENT),
+  AMBIGUOUS_MATCH(FileKind.SETTLEMENT_REPORT, FileKind.BANK_STATEMENT);
 
-  private final FileKind fileKind;
+  private final Set<FileKind> fileKinds;
 
-  BreakKind(FileKind fileKind) {
-    this.fileKind = fileKind;
+  BreakKind(FileKind first, FileKind... more) {
+    this.fileKinds = EnumSet.of(first, more);
   }
 
   /** Whether a break of this kind can come from a file of {@code kind}. */
   public boolean belongsTo(FileKind kind) {
-    return fileKind == null
-        ? kind == FileKind.SETTLEMENT_REPORT || kind == FileKind.PAYOUT_STATUS
-        : fileKind == kind;
+    return fileKinds.contains(kind);
   }
 
   /** A difference between the bank's cash and the ledger's is reviewed with high urgency. */

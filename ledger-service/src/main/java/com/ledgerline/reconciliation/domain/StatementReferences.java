@@ -19,6 +19,7 @@ public final class StatementReferences {
   private static final DateTimeFormatter DAY = DateTimeFormatter.BASIC_ISO_DATE;
   private static final Pattern SETTLEMENT =
       Pattern.compile("^STL:([A-Za-z0-9._-]{1,48}):([0-9]{8})$");
+  private static final Pattern INTEGRATION_PREFIX = Pattern.compile("^STL:([A-Za-z0-9._-]{1,48}):");
   private static final Pattern PAYOUT =
       Pattern.compile("^PAYOUT:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$");
 
@@ -45,6 +46,23 @@ public final class StatementReferences {
     } catch (RuntimeException e) {
       return Optional.empty();
     }
+  }
+
+  /** The kind of subject a reference still names when its prefix survived degradation. */
+  public static Optional<SubjectType> kindHint(String reference) {
+    if (reference.startsWith("STL:")) {
+      return Optional.of(SubjectType.SETTLEMENT_BATCH);
+    }
+    if (reference.startsWith("PAYOUT:")) {
+      return Optional.of(SubjectType.PAYOUT);
+    }
+    return Optional.empty();
+  }
+
+  /** The integration code a deposit reference still names when it survived to its separator. */
+  public static Optional<String> integrationHint(String reference) {
+    Matcher m = INTEGRATION_PREFIX.matcher(reference);
+    return m.find() ? Optional.of(m.group(1)) : Optional.empty();
   }
 
   public static Optional<UUID> parsePayout(String reference) {

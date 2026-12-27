@@ -139,6 +139,11 @@ ledgerline:
     deposit-overdue-threshold: 3d
     payout-debit-overdue-threshold: 3d
     break-age-threshold: 7d
+    matching:
+      window-business-days: 2
+      max-subjects: 3
+      pool-limit: 12
+      max-candidates: 10
     poller:
       enabled: false
       directory: ${LEDGERLINE_INBOUND_FILE_DIRECTORY:inbound-files}

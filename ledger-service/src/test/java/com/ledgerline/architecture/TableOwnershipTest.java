@@ -90,7 +90,8 @@ class TableOwnershipTest {
           Map.entry("bank_statement_lines", "reconciliation"),
           Map.entry("reconciliation_breaks", "reconciliation"),
           Map.entry("reconciliation_expectations", "reconciliation"),
-          Map.entry("reconciliation_events", "reconciliation"));
+          Map.entry("reconciliation_events", "reconciliation"),
+          Map.entry("reconciliation_match_candidates", "reconciliation"));
 
   /**
    * Accepted exceptions, as file and table. There are none: every cross-module read uses a view.

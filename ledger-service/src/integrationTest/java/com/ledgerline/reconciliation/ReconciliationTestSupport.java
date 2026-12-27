@@ -10,8 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -165,6 +168,90 @@ public abstract class ReconciliationTestSupport extends PayoutTestSupport {
         .append(opening + credits - debits)
         .append('\n');
     return s.toString();
+  }
+
+  /**
+   * A ledger whose payments settle in one batch per integration, all on one date: {@code
+   * amounts.get(i)} holds the payment amounts of integration {@code i}, each captured for a
+   * merchant of its own. Fees are zero, so a batch's net is the sum of its payments. With {@code
+   * paid}, every merchant's payout is assembled, filed and marked PAID.
+   */
+  protected MultiBatchLedger multiBatchLedger(
+      String prefix, List<List<String>> amounts, boolean paid) {
+    Setup s = setUp(prefix + "-1", SIM_A, "USD", 0, "0", 20);
+    List<String> integrations = new ArrayList<>();
+    Map<String, List<UUID>> payments = new LinkedHashMap<>();
+    int merchant = 0;
+    for (int i = 0; i < amounts.size(); i++) {
+      String integration = prefix + "-" + (i + 1);
+      if (i > 0) {
+        addProcessor(s.ledgerId(), integration, SIM_A, "USD", 0, "0", 20 - i);
+      }
+      integrations.add(integration);
+      List<UUID> mine = new ArrayList<>();
+      for (String amount : amounts.get(i)) {
+        UUID m =
+            merchant == 0 ? s.merchantId() : merchant(s.ledgerId(), "M" + (merchant + 1), "USD");
+        merchant++;
+        dailySettings(m, 2, "1.00", "USD");
+        mine.add(capturedCard(m, amount, "USD"));
+      }
+      payments.put(integration, mine);
+    }
+    LocalDate date = null;
+    for (String integration : integrations) {
+      List<UUID> txns =
+          payments.get(integration).stream()
+              .map(ReconciliationTestSupport::captureTransaction)
+              .toList();
+      settle(integration, s.ledgerId(), "USD", txns);
+      date = settlementDateOf(txns);
+    }
+    if (paid) {
+      launchAssembly(s.ledgerId(), "USD", lastBusinessDay());
+      launchFile(s.ledgerId(), "USD", lastBusinessDay());
+      for (JsonNode payout : payouts(s.ledgerId(), "?status=SUBMITTED")) {
+        Response r = post("/v1/payouts/" + payoutId(payout) + "/paid", admin, null);
+        assertThat(r.status()).as(r.text()).isEqualTo(200);
+      }
+    }
+    return new MultiBatchLedger(s, integrations, payments, date);
+  }
+
+  /** A ledger of {@link #multiBatchLedger}: its integrations in order and their payments. */
+  protected record MultiBatchLedger(
+      Setup setup, List<String> integrations, Map<String, List<UUID>> payments, LocalDate date) {
+
+    public List<UUID> allPayments() {
+      return payments.values().stream().flatMap(List::stream).toList();
+    }
+  }
+
+  /** The deposits the simulator owes under zero fees for each integration of the ledger. */
+  protected List<BankStatementGenerator.Deposit> deposits(MultiBatchLedger ledger) {
+    List<BankStatementGenerator.Deposit> deposits = new ArrayList<>();
+    for (String integration : ledger.integrations()) {
+      deposits.addAll(
+          BankStatementGenerator.deposits(
+              integration,
+              operationsOf(SIM_A, ledger.payments().get(integration)),
+              simulatorTerms("USD", 0, 0)));
+    }
+    return deposits;
+  }
+
+  /** The ledger's PAID payouts as the bank paid them. */
+  protected List<BankStatementGenerator.PaidPayout> paidPayouts(UUID ledgerId) {
+    List<BankStatementGenerator.PaidPayout> paid = new ArrayList<>();
+    for (JsonNode p : payouts(ledgerId, "?status=PAID")) {
+      paid.add(
+          new BankStatementGenerator.PaidPayout(
+              payoutId(p),
+              new java.math.BigDecimal(p.path("amount").path("amount").asString())
+                  .movePointRight(2)
+                  .longValueExact()));
+    }
+    return paid;
   }
 
   protected static BankStatementGenerator.AgreedFee noFee() {

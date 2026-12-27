@@ -20,6 +20,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *     before it becomes a HIGH review item
  * @param breakAgeThreshold how long a break may stay open before it becomes a HIGH review item
  * @param bankFeeRules the bank fee lines that are expected and posted to bank fee expense
+ * @param matching the matching of lines whose reference leads nowhere
  * @param poller the inbound directory poller
  */
 @ConfigurationProperties("ledgerline.reconciliation")
@@ -30,6 +31,7 @@ public record ReconciliationProperties(
     @DefaultValue("3d") Duration payoutDebitOverdueThreshold,
     @DefaultValue("7d") Duration breakAgeThreshold,
     @DefaultValue List<FeeRule> bankFeeRules,
+    @DefaultValue Matching matching,
     @DefaultValue Poller poller) {
 
   public ReconciliationProperties {
@@ -53,6 +55,39 @@ public record ReconciliationProperties(
           && description.startsWith(descriptionPrefix)
           && amountMinor < 0
           && -amountMinor <= maxAmountMinor;
+    }
+  }
+
+  /**
+   * The composite and many-to-one passes. Changing a value changes classifications, so the values
+   * are recorded with every stored candidate.
+   *
+   * @param windowBusinessDays how many business days a line's date may lie from a subject's
+   *     expected date
+   * @param maxSubjects the most subjects one many-to-one candidate combines, 1 to 3; 1 turns the
+   *     many-to-one pass off
+   * @param poolLimit the most subjects, nearest in date, a many-to-one search combines
+   * @param maxCandidates the most candidates stored with one ambiguous line
+   */
+  public record Matching(
+      @DefaultValue("2") int windowBusinessDays,
+      @DefaultValue("3") int maxSubjects,
+      @DefaultValue("12") int poolLimit,
+      @DefaultValue("10") int maxCandidates) {
+
+    public Matching {
+      if (windowBusinessDays < 0 || windowBusinessDays > 10) {
+        throw new IllegalArgumentException("window-business-days must be between 0 and 10");
+      }
+      if (maxSubjects < 1 || maxSubjects > 3) {
+        throw new IllegalArgumentException("max-subjects must be between 1 and 3");
+      }
+      if (poolLimit < 1 || poolLimit > 40) {
+        throw new IllegalArgumentException("pool-limit must be between 1 and 40");
+      }
+      if (maxCandidates < 1 || maxCandidates > 100) {
+        throw new IllegalArgumentException("max-candidates must be between 1 and 100");
+      }
     }
   }
 
