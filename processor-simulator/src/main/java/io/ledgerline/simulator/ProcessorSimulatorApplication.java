@@ -1,5 +1,6 @@
 package io.ledgerline.simulator;
 
+import java.io.IOException;
 import java.util.Map;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.SpringBootConfiguration;
@@ -26,7 +27,11 @@ public class ProcessorSimulatorApplication {
     return JsonMapper.builder().build();
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws IOException {
+    if ("webhook-receiver".equals(System.getenv("SIMULATOR_ROLE"))) {
+      WebhookReceiver.main(args);
+      return;
+    }
     application(true).run(args);
   }
 

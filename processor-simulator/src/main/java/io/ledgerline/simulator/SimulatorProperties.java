@@ -1,5 +1,6 @@
 package io.ledgerline.simulator;
 
+import java.net.InetAddress;
 import java.nio.file.Path;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -20,6 +21,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *     also written; when absent they are only returned by the admin API
  * @param payoutStatusDirectory where generated payout status files and their label files are also
  *     written; when absent they are only returned by the admin API
+ * @param bindAddress address both ports listen on; loopback unless set, so a container sets the
+ *     wildcard address to be reachable from other containers
  */
 @ConfigurationProperties("simulator")
 public record SimulatorProperties(
@@ -31,7 +34,8 @@ public record SimulatorProperties(
     Duration lateArrivalDelay,
     Duration authorizationValidity,
     Path settlementReportDirectory,
-    Path payoutStatusDirectory) {
+    Path payoutStatusDirectory,
+    InetAddress bindAddress) {
 
   public SimulatorProperties {
     if (timeoutAfterDelay == null) {
@@ -39,6 +43,9 @@ public record SimulatorProperties(
     }
     if (lateArrivalDelay == null) {
       lateArrivalDelay = Duration.ofSeconds(60);
+    }
+    if (bindAddress == null) {
+      bindAddress = InetAddress.getLoopbackAddress();
     }
     if (authorizationValidity == null) {
       authorizationValidity = Duration.ofDays(7);

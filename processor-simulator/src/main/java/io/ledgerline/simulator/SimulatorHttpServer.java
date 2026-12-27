@@ -5,7 +5,6 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -139,7 +138,7 @@ public class SimulatorHttpServer implements SmartLifecycle {
   private HttpServer bind(int port) {
     try {
       HttpServer server =
-          HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 64);
+          HttpServer.create(new InetSocketAddress(properties.bindAddress(), port), 64);
       server.setExecutor(executor);
       return server;
     } catch (IOException e) {

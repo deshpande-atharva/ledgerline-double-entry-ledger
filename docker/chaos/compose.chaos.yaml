@@ -1,0 +1,143 @@
+# Fault-injection topology. Used only together with the base file:
+#   docker compose -p ledgerline-chaos -f docker/compose.yaml -f docker/chaos/compose.chaos.yaml \
+#     --env-file docker/chaos/chaos.env --profile chaos up -d
+# Secrets (database passwords, webhook encryption key, callback secrets, application JSON) are
+# supplied as process environment variables by the caller and are never written to disk here.
+
+services:
+  postgres:
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_library=basic_archive
+      - -c
+      - basic_archive.archive_directory=/wal-archive
+      - -c
+      - archive_timeout=${CHAOS_ARCHIVE_TIMEOUT:-10s}
+    volumes:
+      - wal-archive:/wal-archive
+      - base-backups:/base-backups
+    depends_on:
+      archive-permissions:
+        condition: service_completed_successfully
+    mem_limit: 768m
+
+  archive-permissions:
+    image: postgres:18.7
+    user: root
+    entrypoint: ["sh", "-c", "chown postgres:postgres /wal-archive /base-backups"]
+    volumes:
+      - wal-archive:/wal-archive
+      - base-backups:/base-backups
+    profiles: ["chaos"]
+
+  kafka:
+    environment:
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,PROXIED://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-9092},PROXIED://toxiproxy:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,PROXIED:PLAINTEXT,CONTROLLER:PLAINTEXT
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0@sha256:9378ed52a28bc50edc1350f936f518f31fa95f0d15917d6eb40b8e376d1a214e
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./chaos/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:${TOXIPROXY_API_HOST_PORT:-58474}:8474"
+    mem_limit: 128m
+    profiles: ["chaos"]
+
+  simulator-a: &simulator
+    image: ledgerline/processor-simulator:chaos
+    build:
+      context: ..
+      dockerfile: processor-simulator/Dockerfile
+    environment:
+      SIMULATOR_BIND_ADDRESS: 0.0.0.0
+      SIMULATOR_SEED: "11"
+      SIMULATOR_SCENARIO_SELECTION: "true"
+      SIMULATOR_TIMEOUT_AFTER_DELAY: 6s
+    ports:
+      - "127.0.0.1:${SIMULATOR_A_ADMIN_HOST_PORT:-58091}:8091"
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 320m
+    profiles: ["chaos"]
+
+  simulator-b:
+    <<: *simulator
+    environment:
+      SIMULATOR_BIND_ADDRESS: 0.0.0.0
+      SIMULATOR_SEED: "23"
+      SIMULATOR_SCENARIO_SELECTION: "true"
+      SIMULATOR_TIMEOUT_AFTER_DELAY: 6s
+    ports:
+      - "127.0.0.1:${SIMULATOR_B_ADMIN_HOST_PORT:-58093}:8091"
+
+  webhook-receiver:
+    image: ledgerline/processor-simulator:chaos
+    environment:
+      SIMULATOR_ROLE: webhook-receiver
+      WEBHOOK_RECEIVER_PORT: "9000"
+    ports:
+      - "127.0.0.1:${WEBHOOK_RECEIVER_HOST_PORT:-59000}:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/received > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 192m
+    profiles: ["chaos"]
+
+  app-1: &app
+    image: ledgerline/ledger-service:chaos
+    build:
+      context: ..
+      dockerfile: ledger-service/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_started
+    environment: &app-environment
+      LEDGERLINE_DB_HOST: toxiproxy
+      POSTGRES_HOST_PORT: "15432"
+      LEDGERLINE_APP_PASSWORD: ${LEDGERLINE_APP_PASSWORD:?set LEDGERLINE_APP_PASSWORD}
+      LEDGERLINE_OWNER_PASSWORD: ${LEDGERLINE_OWNER_PASSWORD:?set LEDGERLINE_OWNER_PASSWORD}
+      LEDGERLINE_KAFKA_BOOTSTRAP: toxiproxy:29092
+      LEDGERLINE_SCHEMA_REGISTRY_URL: http://toxiproxy:18081
+      LEDGERLINE_PAYOUT_FILE_DIRECTORY: /tmp/payout-files
+      LEDGERLINE_INBOUND_FILE_DIRECTORY: /tmp/inbound-files
+      SPRING_APPLICATION_JSON: ${CHAOS_APPLICATION_JSON:?set CHAOS_APPLICATION_JSON}
+      LEDGERLINE_BOOTSTRAPAPIKEY_ENABLED: "true"
+      LEDGERLINE_BOOTSTRAPAPIKEY_NAME: chaos-app-1
+      LEDGERLINE_BOOTSTRAPAPIKEY_SCOPES: ledger:read,ledger:post,ledger:admin,ledger:approve
+    ports:
+      - "127.0.0.1:${APP_1_HOST_PORT:-58080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 768m
+    profiles: ["chaos"]
+
+  app-2:
+    <<: *app
+    environment:
+      <<: *app-environment
+      LEDGERLINE_BOOTSTRAPAPIKEY_NAME: chaos-app-2
+    ports:
+      - "127.0.0.1:${APP_2_HOST_PORT:-58082}:8080"
+    profiles: ["chaos-ha"]
+
+volumes:
+  wal-archive:
+  base-backups:

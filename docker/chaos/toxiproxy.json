@@ -1,0 +1,8 @@
+[
+  {"name": "postgres", "listen": "0.0.0.0:15432", "upstream": "postgres:5432", "enabled": true},
+  {"name": "kafka", "listen": "0.0.0.0:29092", "upstream": "kafka:29092", "enabled": true},
+  {"name": "schema-registry", "listen": "0.0.0.0:18081", "upstream": "schema-registry:8081", "enabled": true},
+  {"name": "simulator-a", "listen": "0.0.0.0:18090", "upstream": "simulator-a:8090", "enabled": true},
+  {"name": "simulator-b", "listen": "0.0.0.0:18092", "upstream": "simulator-b:8090", "enabled": true},
+  {"name": "webhook-receiver", "listen": "0.0.0.0:19000", "upstream": "webhook-receiver:9000", "enabled": true}
+]
