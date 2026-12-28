@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -62,6 +63,7 @@ public final class Workload {
   private final List<Operation> operations = Collections.synchronizedList(new ArrayList<>());
   private final ConcurrentLinkedQueue<CapturedPayment> captured = new ConcurrentLinkedQueue<>();
   private Fixture fixture;
+  private volatile Mix mix = Mix.DEFAULT;
 
   /** The ledger and resources one workload runs against. */
   public record Fixture(
@@ -74,6 +76,51 @@ public final class Workload {
 
   /** A captured card payment that later operations may refund. */
   public record CapturedPayment(String paymentId, long capturedMinor) {}
+
+  /** Relative weights of the operation kinds a step chooses from. */
+  public record Mix(
+      int postings,
+      int automaticCardPayments,
+      int manualCardPayments,
+      int walletPayments,
+      int refunds,
+      int fxConversions,
+      int holds) {
+
+    public static final Mix DEFAULT = new Mix(15, 25, 15, 10, 15, 8, 12);
+
+    public Mix {
+      if (postings < 0
+          || automaticCardPayments < 0
+          || manualCardPayments < 0
+          || walletPayments < 0
+          || refunds < 0
+          || fxConversions < 0
+          || holds < 0) {
+        throw new IllegalArgumentException("weights must not be negative");
+      }
+      if (postings
+              + automaticCardPayments
+              + manualCardPayments
+              + walletPayments
+              + refunds
+              + fxConversions
+              + holds
+          == 0) {
+        throw new IllegalArgumentException("at least one weight must be positive");
+      }
+    }
+
+    int total() {
+      return postings
+          + automaticCardPayments
+          + manualCardPayments
+          + walletPayments
+          + refunds
+          + fxConversions
+          + holds;
+    }
+  }
 
   /** What one settlement, payout and reconciliation cycle did. */
   public record CycleResult(
@@ -95,6 +142,12 @@ public final class Workload {
 
   public Fixture fixture() {
     return fixture;
+  }
+
+  /** Sets the operation mix for later steps; {@link Mix#DEFAULT} until changed. */
+  public Workload withMix(Mix newMix) {
+    this.mix = newMix;
+    return this;
   }
 
   /**
@@ -296,6 +349,55 @@ public final class Workload {
   }
 
   /**
+   * Starts operations at {@code perSecond} for {@code duration}, on at most {@code threads}
+   * threads. Each operation has a start slot; when all threads are busy, slots are taken late
+   * rather than skipped.
+   *
+   * @return the number of operations run
+   */
+  public int runAtRate(double perSecond, Duration duration, int threads) {
+    if (perSecond <= 0) {
+      throw new IllegalArgumentException("rate must be positive");
+    }
+    long intervalNanos = (long) (1_000_000_000L / perSecond);
+    long start = System.nanoTime();
+    long end = start + duration.toNanos();
+    AtomicLong slots = new AtomicLong();
+    AtomicInteger done = new AtomicInteger();
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      List<Future<?>> futures = new ArrayList<>();
+      for (int t = 0; t < threads; t++) {
+        long s = random.nextLong();
+        futures.add(
+            pool.submit(() -> {
+              Random r = new Random(s);
+              while (true) {
+                long slot = start + slots.getAndIncrement() * intervalNanos;
+                if (slot >= end) {
+                  return;
+                }
+                long wait = slot - System.nanoTime();
+                if (wait > 0) {
+                  ChaosEnvironment.sleep(Duration.ofNanos(wait));
+                }
+                step(new Random(r.nextLong()));
+                done.incrementAndGet();
+              }
+            }));
+      }
+      for (Future<?> f : futures) {
+        f.get();
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException("workload failed", e);
+    } finally {
+      pool.shutdownNow();
+    }
+    return done.get();
+  }
+
+  /**
    * Re-sends every operation whose outcome is unknown, with its original key, until all are
    * definite or the timeout passes.
    *
@@ -321,18 +423,20 @@ public final class Workload {
   }
 
   private void step(Random r) {
-    int pick = r.nextInt(100);
-    if (pick < 15) {
+    Mix m = mix;
+    int pick = r.nextInt(m.total());
+    int bound = m.postings();
+    if (pick < bound) {
       posting(r);
-    } else if (pick < 40) {
+    } else if (pick < (bound += m.automaticCardPayments())) {
       cardPayment(r, "AUTOMATIC");
-    } else if (pick < 55) {
+    } else if (pick < (bound += m.manualCardPayments())) {
       cardPayment(r, "MANUAL");
-    } else if (pick < 65) {
+    } else if (pick < (bound += m.walletPayments())) {
       walletPayment(r);
-    } else if (pick < 80) {
+    } else if (pick < (bound += m.refunds())) {
       refund(r);
-    } else if (pick < 88) {
+    } else if (pick < bound + m.fxConversions()) {
       fx(r);
     } else {
       hold(r);

@@ -174,6 +174,7 @@ public final class CorrectnessOracle {
 
   private void verifier(OracleReport report) {
     List<String> failures = new ArrayList<>();
+    Map<String, Integer> reviewItems = new TreeMap<>();
     for (String ledgerId : ledgers()) {
       Response run = client.post("/v1/ledgers/" + ledgerId + "/verification-runs", null);
       if (run.status() != 201
@@ -181,7 +182,14 @@ public final class CorrectnessOracle {
           || !run.path("violations").isEmpty()) {
         failures.add(ledgerId + " -> " + run.status() + " " + truncate(run.raw()));
       }
+      run.path("warnings")
+          .forEach(w ->
+              reviewItems.merge(
+                  w.path("severity").asString() + " " + w.path("check").asString(),
+                  1,
+                  Integer::sum));
     }
+    report.fact("reviewItems", reviewItems);
     report.check(
         "verifier: zero violations",
         failures.isEmpty(),

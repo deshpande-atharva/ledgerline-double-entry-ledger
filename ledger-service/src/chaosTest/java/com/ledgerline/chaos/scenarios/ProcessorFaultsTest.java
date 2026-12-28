@@ -7,7 +7,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Processor faults under load, on the primary simulator: outage, latency above the read timeout,
- * responses cut after the processor applied the request, and black-holed responses.
+ * responses cut after the processor applied the request, black-holed responses, and a slow link
+ * that delivers responses in small, delayed fragments.
  */
 class ProcessorFaultsTest extends ChaosScenario {
 
@@ -65,5 +66,26 @@ class ProcessorFaultsTest extends ChaosScenario {
                     Map.of("timeout", 0)),
             toxiproxy::reset);
     assertRecovered(verifyAndObserve("5d-processor-black-holed-responses", run));
+  }
+
+  @Test
+  void slowFragmentedLink() {
+    FaultRun run =
+        runWithFault(
+            505,
+            6,
+            Duration.ofSeconds(25),
+            () -> {
+              toxiproxy.add(
+                  Toxiproxy.SIMULATOR_A, "narrow", "bandwidth", "downstream", Map.of("rate", 1));
+              toxiproxy.add(
+                  Toxiproxy.SIMULATOR_A,
+                  "fragments",
+                  "slicer",
+                  "downstream",
+                  Map.of("average_size", 8, "size_variation", 4, "delay", 50_000));
+            },
+            toxiproxy::reset);
+    assertRecovered(verifyAndObserve("5e-processor-slow-fragmented-link", run));
   }
 }
