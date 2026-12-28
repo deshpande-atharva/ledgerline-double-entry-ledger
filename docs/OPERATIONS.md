@@ -591,3 +591,138 @@ and verifies at most `max-ledgers-per-tick` ledgers (default 50) per tick, least
 first, never-verified ledgers before all others. With N ledgers, every ledger is verified at least
 once every ceil(N / max-ledgers-per-tick) ticks; raise the setting or shorten the interval when
 that is too long.
+
+## Failure recovery
+
+What happens, and what to check, when a component fails. Each case below was exercised against the
+Compose topology by the fault-injection suite (see TESTING_STRATEGY, "Fault injection and
+recovery"); the recovery times quoted there are from one local host and are not service levels.
+
+### Application process killed
+
+Nothing needs to be repaired by hand. On restart:
+
+- Payments with a processor request in flight (attempt `PENDING`) are found by crash recovery and
+  resolved by inquiry or same-key resend to the same processor; clients that retry with their
+  idempotency key receive the resolved outcome. A processor callback may resolve the operation
+  first; the verifier counts an applied callback as confirmation.
+- Unpublished outbox rows are published by whichever instance holds relay leadership; rows a dead
+  relay had sent but not marked are sent again (consumers deduplicate by event id).
+- Webhook deliveries whose lease expired are claimed again; a receiver can get a delivery twice and
+  must deduplicate by event id.
+- A settlement, payout or inbound file job that was running shows `STARTED` until the next launch
+  or restart of the same batch, date or file, which marks it `FAILED` and resumes it (see "Failed
+  settlement job" step 5).
+- An approval whose execution was cut off stays `PROPOSED`; approving again with the same
+  idempotency key executes it once.
+
+Check afterwards: `ledger_invariant_violations` stays 0, the outbox backlog drains, and no payment
+stays in flight past the escalation threshold.
+
+### Database unavailable or restarted
+
+The application keeps running. Requests wait for a connection up to the pool timeout and then fail
+with 500 `INTERNAL_ERROR` (503 `TRANSIENT_FAILURE` only when lock timeouts exhaust the posting
+retries); clients retry with the same idempotency key, which is safe because nothing committed. In the fault scenarios most requests
+blocked until PostgreSQL returned and then succeeded. After a restart, in-flight payments are
+resolved as above (an attempt interrupted by the lost connection becomes `UNKNOWN` and is resolved
+by inquiry or callback). Check `pg_stat_archiver.failed_count` after any restart of the primary
+(see "Disaster recovery").
+
+### Processor unreachable, slow or not answering
+
+Requests that were not sent fail definitely (`NOT_SENT`); requests that may have reached the
+processor become `UNKNOWN` and are resolved later by inquiry, same-key resend or callback, never by
+sending to another processor. While the circuit breaker is open, new payments route to the next
+processor by priority, or answer 503 `NO_PROCESSOR_AVAILABLE` when none is left. Watch
+`ledger_review_items{severity="MEDIUM"}` and `{severity="HIGH"}` for payments that stay in flight.
+
+### Broker, Schema Registry or webhook receiver unavailable
+
+See "Broker outage", "Relay failover" and "Receiver outage". Domain transactions keep committing;
+events wait in the outbox and are published in order once the broker and registry are reachable.
+
+### Job stuck as running
+
+See "Failed settlement job" (settlement), "Failed payout job" (payouts) and the failed-job alert
+under "Reconciliation alerts". A job execution never needs to be edited in the `batch` schema.
+
+## Disaster recovery
+
+PostgreSQL is restored from a base backup plus archived WAL (ADR-0045). Everything else (Kafka
+topics, the merchant activity projection, webhook receivers, processors) is either rebuilt from the
+restored database or reconciled against it, never the other way round.
+
+### Backups and archiving
+
+- Run the primary with `archive_mode=on`, `archive_library=basic_archive`,
+  `basic_archive.archive_directory=<archive>` and an `archive_timeout` equal to the data loss you
+  accept when the primary is lost. The fault-injection topology uses 10 s
+  (`docker/chaos/compose.chaos.yaml`).
+- Take base backups online, as the database superuser:
+  `pg_basebackup -D <backup-dir> -Ft -z -X stream -c fast`. Each one holds `base.tar.gz`,
+  `pg_wal.tar.gz` and `backup_manifest`.
+- Alert when `pg_stat_archiver.failed_count` increases or `last_archived_time` is older than a few
+  multiples of `archive_timeout`. Archiving stops, without stopping the database, when the archive
+  directory already holds a different file of the same name, for example an archive left from an
+  earlier cluster; give every cluster its own archive directory.
+
+### Restore to an instant
+
+1. Stop writes to the damaged database (stop the application instances) and pick the target
+   instant T, in UTC.
+2. On a fresh server with the same PostgreSQL major version: unpack `base.tar.gz` into the data
+   directory and `pg_wal.tar.gz` into its `pg_wal`; append to `postgresql.auto.conf`
+   `restore_command = 'cp <archive>/%f %p'`, `recovery_target_time = '<T>'` and
+   `recovery_target_action = 'promote'`; create `recovery.signal`; start with
+   `archive_mode=off` until the restored server has its own archive.
+3. Wait until `SELECT pg_is_in_recovery()` returns `f`.
+4. Start one application instance against it with the relay, the consumers, the webhook dispatcher
+   and every scheduled job disabled (`ledgerline.events.relay.enabled`,
+   `ledgerline.events.consumers.enabled`, `ledgerline.webhooks.dispatcher.enabled`,
+   `ledgerline.payments.jobs.enabled`, the expiry, verification and scheduler flags all `false`).
+   Run `POST /v1/ledgers/{id}/verification-runs` and a `VERIFY` balance rebuild for every ledger;
+   both must be clean.
+5. Settle the downstream divergence below before enabling the relay, consumers and jobs again.
+
+To recover as much as possible after losing the primary, leave out `recovery_target_time`: every
+archived segment is replayed. Writes in the last, unarchived segment are lost.
+
+### Downstream divergence after a restore
+
+A restore to T returns PostgreSQL to T; it does not return anything that left PostgreSQL after T.
+
+- **Kafka.** Topics still hold events published after T, and the consumer groups' committed
+  offsets are past them. After the restore the relay publishes new events whose aggregate versions
+  may repeat versions already in the topic from the lost history. Before enabling consumers, decide
+  per consumer: reset its group offset to the first offset after T (the restored database's latest
+  published event per partition marks it), or rebuild its read model from the database.
+- **Merchant activity projection.** It lives in the same database and is restored consistently
+  with the ledger; `GET /v1/admin/projections/merchant-activity/health` reports it healthy. A
+  projection rebuilt from the topic afterwards would replay events from after T and diverge; the
+  health check reports such rows as mismatches (`version`, `status`, amounts). Rebuild only after
+  the topic offsets are settled, or from events up to T.
+- **Webhooks.** Deliveries received by merchants after T cannot be recalled. Their delivery rows are
+  gone from the restored database, so the same business facts, if they happen again, get new event
+  ids. Tell affected merchants which event ids after T to disregard; the receiver log or the
+  pre-restore database lists them.
+- **Processors.** Operations a processor applied after T (captures, refunds, voids) are unknown to
+  the restored ledger. Recover them from the processor's settlement reports and the bank statement
+  through reconciliation: they appear as unexpected report lines or unmatched statement lines and
+  are resolved with approved adjustments, never by replaying requests from memory.
+
+### Recovery observations
+
+From the drill (`PointInTimeRestoreDrillTest`), one run on one local Docker Desktop host; not a
+service level:
+
+| Measure | Observed |
+|---|---|
+| Base backup of a small database (5 MB compressed) | 3 s |
+| Restore to T: fresh server started to promoted | 5.5 s |
+| Restore to T: restore start to application healthy and verifier and balance rebuild clean (RTO) | 37.0 s |
+| State at T against the restored state (transactions, entries, outbox rows, payments, refunds) | identical |
+| Facts after T outside the restored database | 240 Kafka events, 85 received webhook deliveries, 25 processor captures |
+| Primary killed during writes, full replay: acknowledged postings lost | 31 of 649 |
+| Primary killed during writes: newest recovered commit before the kill (RPO) | 0.8 s |
+| Full replay: fresh server started to promoted | 4.2 s |
