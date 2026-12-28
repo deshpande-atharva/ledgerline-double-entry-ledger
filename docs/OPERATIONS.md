@@ -713,16 +713,23 @@ A restore to T returns PostgreSQL to T; it does not return anything that left Po
 
 ### Recovery observations
 
-From the drill (`PointInTimeRestoreDrillTest`), one run on one local Docker Desktop host; not a
-service level:
+From the drill (`PointInTimeRestoreDrillTest`), three runs on one local Docker Desktop host on
+2026-12-27 and 2026-12-28; not a service level:
 
-| Measure | Observed |
-|---|---|
-| Base backup of a small database (5 MB compressed) | 3 s |
-| Restore to T: fresh server started to promoted | 5.5 s |
-| Restore to T: restore start to application healthy and verifier and balance rebuild clean (RTO) | 37.0 s |
-| State at T against the restored state (transactions, entries, outbox rows, payments, refunds) | identical |
-| Facts after T outside the restored database | 240 Kafka events, 85 received webhook deliveries, 25 processor captures |
-| Primary killed during writes, full replay: acknowledged postings lost | 31 of 649 |
-| Primary killed during writes: newest recovered commit before the kill (RPO) | 0.8 s |
-| Full replay: fresh server started to promoted | 4.2 s |
+| Measure | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Base backup of a small database (5 MB compressed) | 3 s | 2 s | 2 s |
+| Restore to T: fresh server started to promoted | 5.5 s | 6.0 s | 4.3 s |
+| Restore to T: restore start to application healthy and verifier and balance rebuild clean (RTO) | 37.0 s | 32.3 s | 21.8 s |
+| State at T against the restored state (transactions, entries, outbox rows, payments, refunds) | identical | identical | identical |
+| Facts after T outside the restored database: Kafka events, received webhook deliveries, processor captures | 240, 85, 25 | 240, 85, 25 | 240, 85, 25 |
+| Primary killed during writes, full replay: acknowledged postings lost | 31 of 649 | 247 of 775 | 74 of 1,330 |
+| Primary killed during writes: newest recovered commit before the kill (RPO) | 0.8 s | 5.3 s | 1.2 s |
+| Full replay: fresh server started to promoted | 4.2 s | 4.8 s | 2.4 s |
+
+When the primary is lost together with its own WAL, everything after the last archived segment is
+lost. The RPO therefore depends on where the loss falls in the `archive_timeout` window (10 s
+here), which is why it varied between 0.8 s and 5.3 s. Lowering `archive_timeout` bounds the loss
+more tightly at the cost of more, mostly empty, segments. Streaming WAL continuously
+(`pg_receivewal` or a standby) shrinks the window to the streaming lag, and synchronous replication
+removes it.

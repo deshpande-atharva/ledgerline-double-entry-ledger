@@ -392,18 +392,26 @@ test instead of the build.
 `docker/chaos/compose.chaos.yaml`) and runs every scenario against it (ADR-0043). One scenario
 class can be run alone with `--tests '*ApplicationCrashTest*'`, one scenario with
 `--tests '*ApplicationCrashTest.killSettlementJobMidChunk'`. The task fails at once, with the
-reason, when Docker has less than 6 GiB of memory or 4 CPUs; it is never skipped. It needs about
-4 GiB of container memory while it runs and takes about an hour for the full set.
+reason, when Docker has less than 6 GiB of memory or 4 CPUs; it is never skipped. Its containers
+are limited to about 4 GiB of memory in total (4.8 GiB while the second application instance
+runs); about 1.3 GiB was in use in a local run. The full set took 34 and 40 minutes in two local
+runs.
 
 Every path from the application to a dependency goes through a Toxiproxy proxy, so a scenario can
-add latency, reset connections, black-hole responses or cut the path. Process faults are real:
+add latency, narrow the bandwidth, fragment responses, reset connections, black-hole responses or
+cut the path. Processor callbacks travel from the simulators to the application directly, so a
+scenario that must keep a processor request in flight also delays the simulator's callbacks
+through its admin API. Process faults are real:
 `docker kill --signal=KILL`, graceful stops and restarts with the same volumes. Secrets for a run
 are generated in memory and never written to disk.
 
 A seeded workload driver (`workload/Workload`) issues postings, card payments with automatic and
 manual capture, wallet payments, partial refunds, FX conversions and holds with capture and
 release, each with a fixed idempotency key, and retries an operation until its answer is definite.
-It also drives a settlement, payout and reconciliation cycle from the simulators' files.
+The mix of operation kinds is configurable (`Workload.Mix`), and the driver runs a fixed number
+of operations, runs until a condition holds, or starts operations at a fixed rate for a duration
+on a bounded number of threads. It also drives a settlement, payout and reconciliation cycle from
+the simulators' files.
 
 | Scenario | Fault |
 |---|---|
@@ -411,7 +419,7 @@ It also drives a settlement, payout and reconciliation cycle from the simulators
 | 2 | PostgreSQL latency of 6 s, beyond the 5 s lock timeout |
 | 3 | PostgreSQL SIGKILL under load, restarted on the same volume |
 | 4a-4g | Application SIGKILL during postings; between the processor call and recording its outcome; mid-chunk in a settlement job; mid-file in a reconciliation job; after a webhook was answered but before the result was recorded; while the outbox relay publishes a backlog; during approval execution |
-| 5a-5d | Processor unreachable; slower than the client timeout; connection reset after processing; responses black-holed while requests arrive |
+| 5a-5e | Processor unreachable; slower than the client timeout; connection reset after processing; responses black-holed while requests arrive; a slow link that delivers responses at 1 KB/s in small, delayed fragments |
 | 6a-6d | Kafka graceful restart; Kafka SIGKILL; partition between application and broker; Schema Registry unreachable |
 | 7a-7b | Webhook receiver black-holed; slow receiver |
 | 8 | Two application instances; the relay leader is killed |
