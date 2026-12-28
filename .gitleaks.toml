@@ -25,6 +25,9 @@ regexes = [
   '''^pay_7856b520-eef7-43d0-a092-8bbf0e1f407d_refund_bd8dd24e-a5f3-4f0e-9bf7-e000a504eb17_1$''',
   '''^pay_3f631382-48d8-4c2e-b323-232477e8467a_refund_c57c3e3e-c659-4dff-905c-d994ce046e17_1$''',
   '''^pay_fd14ff27-69ac-4090-b96c-afaeceb22fbf_cancel_1$''',
+  '''^pay_2e01c05a-a2b1-47d9-a07f-2b1cc93190b0_refund_03c79ed8-b3b7-4ce1-abf2-c7b85817eaa5_1$''',
+  '''^pay_98354ef7-e0b6-4742-a3be-e793cac3e089_refund_7326a40b-d9a8-43ef-aba9-2d52a1574dc9_1$''',
+  '''^pay_73faeb00-ceb2-4b44-8768-4bdfbdf65d93_cancel_1$''',
 ]
 
 [[allowlists]]
@@ -35,6 +38,7 @@ regexes = [
   '''^c34bf383-7088-452e-b5c6-2dae0f676bcb$''',
   '''^ffabc6f6-ba0b-407c-9093-e25b5ae25d15$''',
   '''^2bebd5c7-5656-4a75-813c-7629b8539741$''',
+  '''^8c245dca-32d0-4e90-b717-507c52aac663$''',
 ]
 
 [[allowlists]]
@@ -44,7 +48,8 @@ regexes = [
 ]
 
 [[allowlists]]
-description = "Bank statement line id (line_id and subject_id of a reconciliation break) recorded in an upgrade fixture: an identifier, not a secret"
+description = "Bank statement line ids (line_id, subject_id or break key of a reconciliation break) recorded in upgrade fixtures: identifiers, not secrets"
 regexes = [
   '''^cd202e49-4395-4299-b384-7ea8ca12ffbe$''',
+  '''^c795eeec-e3f8-44b5-a3aa-1363521fb35d$''',
 ]
