@@ -43,8 +43,8 @@ This is a direction, not a description of what exists. The proof itself is plann
   the money movements a proof has to account for; they are not the proof.
 - **Planned:** a cutoff model with typed, owned, aging reconciling items; feed continuity and
   count and gross controls; beneficial owners with titling evidence; a daily ownership proof; a
-  standardized export; an independent verifier; bitemporal as-of queries (see
-  [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md#planned-requirements)).
+  standardized export; an independent verifier; bitemporal as-of queries (see the
+  [roadmap](#roadmap) and [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md#planned-requirements)).
 
 ## Status
 
@@ -147,6 +147,32 @@ engineering; rate feeds and FX revaluation; merchant-managed webhook endpoints (
 with admin keys for now); human identities for approvals (approvers are API keys); BAI2 and NACHA
 files; replicated PostgreSQL and Kafka; cloud deployment; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+
+## Roadmap
+
+In order; nothing below is built yet.
+
+1. **Cutoff and reconciling-item proof** (FR-40 to FR-44): typed, owned, aging reconciling items;
+   break taxonomy with owners; feed continuity and count and gross controls; bank, processor,
+   ledger and projection views compared at a cutoff. Also: database connectivity failures answered
+   as 503 with `Retry-After`; an audit record for every adjustment-threshold change; a job-level
+   test for a duplicate settlement item; the fault-free fault-injection baseline reconciling with
+   zero breaks, and the correctness oracle failing on any unexplained cash residual.
+2. **Ownership proof** (FR-45 to FR-49): beneficial owners and custodial accounts with titling
+   evidence, a daily ownership proof, a standardized export, an independent verifier with a
+   recovery-from-export drill, and bitemporal as-of queries; the oracle checks the ownership proof.
+3. **Performance**: outbox cost, lock strategies, latency percentiles and repeated runs;
+   reconciliation accuracy at thousands of lines with a matching-window trade-off; proof
+   computation cost at scale.
+4. **Readiness audit** of every public claim against tests and measurements.
+5. **ACH and funding** (FR-50): returns, reversals and reinitiation on banking-day clocks, ACH-debit
+   funding, provisional and final balances, human approvers.
+6. **Operations console**: break queue, proof view and lineage investigation.
+7. **Observability**, then **cloud deployment** on Azure with Terraform and CI (including the
+   documented TypeScript webhook verifier, which no test runs today). There is no CI and no cloud
+   deployment today.
+8. An optional read-only assistant over operational data, recommended to drop.
+9. Final audit and engineering report.
 
 ## What Ledgerline does not claim
 

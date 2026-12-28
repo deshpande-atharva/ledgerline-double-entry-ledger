@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- A roadmap in the README, in order, from the cutoff and reconciling-item proof to the final audit.
 - `DocumentationClaimsTest`: the README and docs/ may state a claim the project must never make
   (regulatory compliance, exactly-once delivery, Nacha conformance, production readiness) only in a
   section on what is not claimed; the build fails otherwise.
