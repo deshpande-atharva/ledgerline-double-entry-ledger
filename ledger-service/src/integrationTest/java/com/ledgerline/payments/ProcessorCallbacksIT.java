@@ -32,6 +32,7 @@ import tools.jackson.databind.JsonNode;
 class ProcessorCallbacksIT extends CallbacksApiTest {
 
   private static final Duration AWAIT = Duration.ofSeconds(15);
+  private static final Duration OUTSIDE_SKEW = Duration.ofSeconds(360);
 
   @Autowired MeterRegistry meters;
   @Autowired VerificationService verification;
@@ -204,8 +205,8 @@ class ProcessorCallbacksIT extends CallbacksApiTest {
     Instant now = Instant.now();
 
     Response wrongSecret = postCallback("SIM-A", "not-the-shared-secret-at-all", now, body);
-    Response stale = postCallback("SIM-A", SIM_A_CALLBACK_SECRET, now.minusSeconds(301), body);
-    Response future = postCallback("SIM-A", SIM_A_CALLBACK_SECRET, now.plusSeconds(301), body);
+    Response stale = postCallback("SIM-A", SIM_A_CALLBACK_SECRET, now.minus(OUTSIDE_SKEW), body);
+    Response future = postCallback("SIM-A", SIM_A_CALLBACK_SECRET, now.plus(OUTSIDE_SKEW), body);
     Response otherProcessor = postCallback("SIM-A", SIM_B_CALLBACK_SECRET, now, body);
     Response unknownCode = postCallback("SIM-Z", SIM_A_CALLBACK_SECRET, now, body);
     Response unsigned =

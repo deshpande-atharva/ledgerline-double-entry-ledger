@@ -3,8 +3,10 @@ package com.ledgerline.payments.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ledgerline.payments.application.CallbackSignature.Verdict;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 
 class CallbackSignatureTest {
@@ -73,6 +75,39 @@ class CallbackSignatureTest {
             CallbackSignature.verify(
                 SECRET, ts(edge), BODY, CallbackSignature.sign(SECRET, ts(edge), BODY), NOW, SKEW))
         .isEqualTo(Verdict.VALID);
+  }
+
+  @Test
+  void theSkewBoundaryIsExactAgainstAFixedClock() {
+    Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+
+    assertThat(verdictAt(clock, NOW.minusSeconds(301))).isEqualTo(Verdict.STALE_TIMESTAMP);
+    assertThat(verdictAt(clock, NOW.minusSeconds(300))).isEqualTo(Verdict.VALID);
+    assertThat(verdictAt(clock, NOW.minusSeconds(299))).isEqualTo(Verdict.VALID);
+    assertThat(verdictAt(clock, NOW.plusSeconds(299))).isEqualTo(Verdict.VALID);
+    assertThat(verdictAt(clock, NOW.plusSeconds(300))).isEqualTo(Verdict.VALID);
+    assertThat(verdictAt(clock, NOW.plusSeconds(301))).isEqualTo(Verdict.STALE_TIMESTAMP);
+  }
+
+  @Test
+  void aClockBetweenWholeSecondsMeasuresTheSkewFromTheExactInstant() {
+    Clock clock = Clock.fixed(NOW.plusMillis(500), ZoneOffset.UTC);
+
+    assertThat(verdictAt(clock, NOW.plusSeconds(300))).isEqualTo(Verdict.VALID);
+    assertThat(verdictAt(clock, NOW.plusSeconds(301))).isEqualTo(Verdict.STALE_TIMESTAMP);
+    assertThat(verdictAt(clock, NOW.minusSeconds(299))).isEqualTo(Verdict.VALID);
+    assertThat(verdictAt(clock, NOW.minusSeconds(300))).isEqualTo(Verdict.STALE_TIMESTAMP);
+  }
+
+  private static Verdict verdictAt(Clock clock, Instant signedAt) {
+    String timestamp = ts(signedAt);
+    return CallbackSignature.verify(
+        SECRET,
+        timestamp,
+        BODY,
+        CallbackSignature.sign(SECRET, timestamp, BODY),
+        clock.instant(),
+        SKEW);
   }
 
   @Test

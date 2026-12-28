@@ -30,8 +30,13 @@ abstract class CallbacksApiTest extends PaymentsApiTest {
                 delayMillis));
   }
 
+  /**
+   * Posts a signed callback. The timestamp header carries whole epoch seconds, so {@code signedAt}
+   * is rounded from its millisecond value to the nearest second rather than truncated: the header
+   * lies within half a second of the requested instant in either direction.
+   */
   protected Response postCallback(String code, String secret, Instant signedAt, String body) {
-    String timestamp = Long.toString(signedAt.getEpochSecond());
+    String timestamp = Long.toString(Math.floorDiv(signedAt.toEpochMilli() + 500, 1000));
     return call(
         HttpMethod.POST,
         "/v1/processor-callbacks/" + code,
