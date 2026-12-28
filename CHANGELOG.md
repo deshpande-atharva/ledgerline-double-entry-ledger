@@ -10,6 +10,13 @@ All notable changes to this project are documented in this file. The format is b
 - `DocumentationClaimsTest`: the README and docs/ may state a claim the project must never make
   (regulatory compliance, exactly-once delivery, Nacha conformance, production readiness) only in a
   section on what is not claimed; the build fails otherwise.
+- Planned requirements FR-40 to FR-50 (cutoff model, reconciling items, feed continuity and count
+  and gross controls, break taxonomy, multi-way views, beneficial owners and titling evidence, daily
+  ownership proof, standardized export, independent verifier, bitemporal as-of queries, ACH
+  returns and reversals) and planned invariants INV-53 to INV-59; none is built yet.
+- ADR-0046 to ADR-0050: proof over asserted state, the cutoff and reconciling-item model,
+  beneficial ownership and titling evidence, independent verifier isolation, and regulatory
+  positioning (accepted as direction, implementation pending).
 - Fault injection against the running system: hardened multi-stage images of `ledger-service` and
   `processor-simulator` (pinned base digests, non-root, layered, container-aware heap, health
   check), a Compose topology (`docker/chaos/compose.chaos.yaml`) with Toxiproxy in front of every

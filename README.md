@@ -30,7 +30,7 @@ daily cutoff, the goal is to show that the balances of the beneficial owners of 
 plus reconciling items that are named, owned and aging, equal the control balances reported by
 the bank and the processor; that every other difference is a typed break; and that an
 independent party can rebuild every owner's balance from a standardized export and its control
-totals.
+totals ([ADR-0046](docs/adr/0046-proof-over-asserted-state.md)).
 
 This is a direction, not a description of what exists. The proof itself is planned, not built:
 

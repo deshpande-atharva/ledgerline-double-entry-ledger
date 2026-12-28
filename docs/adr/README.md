@@ -51,3 +51,8 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0043](0043-fault-injection-and-correctness-oracle.md) | Fault injection against the running topology with one correctness oracle | Accepted |
 | [0044](0044-container-image-hardening.md) | Hardened, reproducible container images | Accepted |
 | [0045](0045-backup-and-point-in-time-recovery.md) | Base backups with continuous WAL archiving for point-in-time recovery | Accepted |
+| [0046](0046-proof-over-asserted-state.md) | Proof over asserted state | Accepted (direction); implementation pending |
+| [0047](0047-cutoff-and-reconciling-items.md) | Cutoff and reconciling-item model | Accepted (direction); implementation pending |
+| [0048](0048-beneficial-ownership-and-titling-evidence.md) | Beneficial-ownership model and titling evidence | Accepted (direction); implementation pending |
+| [0049](0049-independent-verifier-isolation.md) | Independent verifier isolation | Accepted (direction); implementation pending |
+| [0050](0050-regulatory-positioning.md) | Regulatory positioning: proposed versus current requirements | Accepted (direction); implementation pending |
