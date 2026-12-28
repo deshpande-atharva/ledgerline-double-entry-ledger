@@ -1633,14 +1633,66 @@ names and, for the verifier gauge, ledger ids; never account ids, keys or tokens
 The `ledger_posting_*` and `ledger_idempotency_*` metrics cover every idempotent operation, not
 only transaction posting; their names are kept for continuity.
 
+## Deployment view
+
+Two runnable images are built from the repository root, each from a multi-stage Dockerfile
+(ADR-0044): `ledger-service` (`ledger-service/Dockerfile`) and `processor-simulator`
+(`processor-simulator/Dockerfile`, which also runs as the test webhook receiver when
+`SIMULATOR_ROLE=webhook-receiver`). Both run on a digest-pinned Temurin 21 JRE as uid 10001, with
+a container-aware heap, a health check and all configuration from the environment.
+
+`docker/compose.yaml` alone starts PostgreSQL, Kafka and the Schema Registry for local development
+with the application run from Gradle. With `docker/chaos/compose.chaos.yaml` on top (profile
+`chaos`), the whole system runs from the images, and every connection from the application to a
+dependency passes through Toxiproxy so that faults can be injected per path:
+
+```mermaid
+flowchart LR
+  subgraph clients[Test JVM]
+    W[Workload driver and oracle]
+  end
+  subgraph topo[Compose project ledgerline-chaos]
+    A1[ledger-service app-1]
+    A2[ledger-service app-2, profile chaos-ha]
+    T[Toxiproxy]
+    PG[(PostgreSQL 18, WAL archiving)]
+    K[Kafka 4, KRaft]
+    SR[Schema Registry]
+    SA[simulator-a]
+    SB[simulator-b]
+    R[webhook receiver]
+    WA[(wal-archive volume)]
+    BB[(base-backups volume)]
+  end
+  W -->|HTTP API| A1
+  W -->|superuser SQL, admin APIs, docker kill| topo
+  A1 & A2 --> T
+  T --> PG
+  T --> K
+  T --> SR
+  T --> SA
+  T --> SB
+  T --> R
+  SA & SB -->|signed callbacks| A1
+  PG --> WA
+  PG --> BB
+```
+
+PostgreSQL archives WAL with `basic_archive` to its own volume, and base backups go to another
+volume (ADR-0045). The backup drill starts a separate PostgreSQL container from those volumes and,
+for verification, an application instance (`app-restore`, profile `chaos-restore`) with its relay,
+consumers, dispatcher and jobs disabled. PostgreSQL and Kafka are single nodes; there is no
+replica or broker cluster. The fault-injection approach is described in ADR-0043 and
+[TESTING_STRATEGY](TESTING_STRATEGY.md#fault-injection-and-recovery); recovery procedures are in
+[OPERATIONS](OPERATIONS.md#failure-recovery).
+
 ## Planned evolution
 
 Not built. This section records the direction approved in
 [ADR-0017](adr/0017-scope-expansion-to-payments-infrastructure.md); each part is designed and
-documented in detail when its phase is implemented.
+documented in detail when it is implemented.
 
-- **Reconciliation follow-ups**: maker-checker approval of break resolutions and write-offs, and
-  real bank formats (camt.053, BAI2) beyond the synthetic ones.
+- **Further bank formats**: BAI2 and NACHA, beyond the synthetic formats and the camt.053 subset.
 - **Operations and cloud** (P11 to P15): merchant platform and treasury, an operations console,
   observability, an Azure deployment with Terraform and CI/CD, and an optional read-only assistant.
 
@@ -1656,7 +1708,9 @@ activity projection), signed merchant webhooks with encrypted secrets, retries a
 protection, settlement batches with a business calendar and processor fees on Spring Batch,
 merchant payouts with deterministic instruction files and payout webhooks, file ingestion and
 reconciliation of settlement reports, payout status files and bank statements with bank cash
-recognition and a break register, the `/v1`
+recognition and a break register, a camt.053.001.08 subset, matching of degraded references with
+an ambiguity queue, maker-checker approvals, container images with a fault-injection topology and a
+backup and point-in-time restore drill, the `/v1`
 API, API-key security, idempotent operations with bounded retry, the invariant verifier, metrics,
 connection timeout defaults, the startup check of the runtime database role, and the Actuator
 `health` (overall status only), `info` and `prometheus` endpoints. The other modules in

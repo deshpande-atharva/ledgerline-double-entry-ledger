@@ -102,13 +102,25 @@ The ledger core and its posting API are implemented and tested. Implemented:
   is measured against the simulators' labelled discrepancies;
 - matching when references degrade: lines are matched automatically only when line and subject
   choose each other uniquely, and every other plausible case waits in an ambiguity queue with its
-  stored candidates; maker-checker approvals, executed by a second API key, for adjustments of
-  bank cash, clearing, in-transit and merchant payable accounts, break write-offs and manual
-  matches.
+  stored candidates; maker-checker approvals, executed by a second API key, for break
+  write-offs, manual matches (one statement line may match several settlement batches or payouts
+  that sum to it) and every manual adjustment except those that touch no protected account and
+  stay within the ledger's threshold;
+- hardened container images of the ledger service and the processor simulator, and a fault
+  injection suite that runs the whole system in Docker behind Toxiproxy, kills, restarts, slows
+  and partitions each dependency and the application, and checks recovery with one correctness
+  oracle; the oracle's self-test corrupts a database and requires every check to fail;
+- a backup and point-in-time restore drill (WAL archiving, `pg_basebackup`, restore into a fresh
+  server verified by the application) and a disaster-recovery runbook in
+  [docs/OPERATIONS.md](docs/OPERATIONS.md#disaster-recovery);
+- a narrated failure demo that runs on Linux, macOS and Windows ([docs/DEMO.md](docs/DEMO.md)).
+  Recovery times reported by these suites are observations from one local machine, not
+  benchmarks.
 
-Not built yet: rate feeds and
+Not built yet: performance engineering; rate feeds and
 FX revaluation; merchant-managed webhook endpoints (they are managed with admin keys for now);
-human identities for approvals (approvers are API keys); BAI2 and NACHA files; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
+human identities for approvals (approvers are API keys); BAI2 and NACHA files; replicated
+PostgreSQL and Kafka; cloud deployment; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Technology
@@ -145,7 +157,14 @@ The reasons for these choices are recorded in [docs/adr](docs/adr).
 ./gradlew :ledger-service:kafkaTest          # only the event tests (Kafka, Schema Registry)
 ./gradlew spotlessApply    # format sources
 ./gradlew :ledger-service:concurrencyStudy   # multi-threaded posting workloads (minutes)
+./gradlew --max-workers=1 :ledger-service:chaosTest   # fault injection in Docker (needs 6 GiB, 4 CPUs)
+./gradlew --max-workers=1 :ledger-service:chaosDemo   # narrated failure demo, see docs/DEMO.md
 ```
+
+`chaosTest` is not part of `check`. It builds the images, starts the topology in
+`docker/chaos/compose.chaos.yaml` under the Compose project `ledgerline-chaos`, and removes it with
+its volumes afterwards. A single scenario runs with, for example,
+`--tests '*ApplicationCrashTest.killRelayMidBatch'`.
 
 The committed OpenAPI description, [docs/api/openapi.yaml](docs/api/openapi.yaml), is checked
 against the running application by an integration test. After an intended API change, regenerate

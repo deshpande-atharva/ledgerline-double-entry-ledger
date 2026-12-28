@@ -7,6 +7,30 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Fault injection against the running system: hardened multi-stage images of `ledger-service` and
+  `processor-simulator` (pinned base digests, non-root, layered, container-aware heap, health
+  check), a Compose topology (`docker/chaos/compose.chaos.yaml`) with Toxiproxy in front of every
+  dependency, and a `chaosTest` suite that kills, restarts, slows and partitions PostgreSQL, Kafka,
+  the Schema Registry, the processors, the webhook receiver and the application itself, then
+  checks recovery with a single correctness oracle (verifier, balance rebuild, trial balance,
+  duplicate effects, processor agreement, outbox and consumer completeness, projection health,
+  webhook delivery, batch jobs). The oracle has a self-test that corrupts a database and requires
+  every check to fail.
+- Backup and point-in-time restore drill: WAL archiving and `pg_basebackup`, restore to an instant
+  into a fresh server, an application instance verified against the restored database, data lost
+  after losing the primary measured, and a disaster-recovery runbook in OPERATIONS.md.
+- `./gradlew :ledger-service:chaosDemo`: a narrated, cross-platform failure demo
+  ([docs/DEMO.md](docs/DEMO.md)).
+- Every manual adjustment needs an executed approval unless it touches no protected account and
+  its debits per currency stay within the ledger's threshold (migration V35, append-only
+  thresholds written only by the database owner; 0 when none is recorded). Enforced by the posting
+  engine, a deferred database check and the verifier.
+- A bank statement line can be matched manually to several settlement batches or payouts that sum
+  to it, through an approval (migration V36); each batch or payout is matched at most once across
+  all lines.
+- The simulator lists its authorizations (`GET /admin/authorizations`) and can run as a webhook
+  receiver for tests (`SIMULATOR_ROLE=webhook-receiver`).
+
 - ISO 20022 camt.053.001.08 bank statements (a documented subset) are ingested as a second
   `BANK_STATEMENT` format beside the project's own format. Files are read with a hardened
   streaming XML parser (no DTDs, no external entities or schemas) and validated against
@@ -34,6 +58,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The payment verifier counts an applied processor callback as confirmation of an authorization
+  or capture whose request outcome was unknown, so a payment resolved by callback after a crash is
+  no longer reported as unconfirmed.
+- Business calendars reject time zones that the database does not list (for example offset ids
+  such as `+06:00`) with `422 INVALID_CALENDAR` instead of failing with 500.
+- A settlement, payout or inbound file job left running by a process that was killed is marked
+  failed and resumed by the next launch or restart of the same batch, date or file, instead of
+  blocking it as already running. Restarting such an execution by id is no longer refused.
 - `WRITTEN_OFF` breaks and protected adjustments can no longer be resolved or posted directly;
   they answer `422 RESOLUTION_REQUIRES_APPROVAL` and `422 ADJUSTMENT_REQUIRES_APPROVAL` and go
   through an approval request. `ReconciliationBreakResolved` gains an optional
