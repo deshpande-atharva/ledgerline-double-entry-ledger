@@ -48,3 +48,6 @@ change their status; a changed decision gets a new record that supersedes the ol
 | [0040](0040-camt053-subset.md) | camt.053.001.08 subset with Ledgerline's own subset schema | Accepted |
 | [0041](0041-degraded-reference-matching.md) | Matching degraded references under mutual uniqueness, with an ambiguity queue | Accepted |
 | [0042](0042-maker-checker-approvals.md) | Maker-checker approvals for protected adjustments, write-offs and manual matches | Accepted |
+| [0043](0043-fault-injection-and-correctness-oracle.md) | Fault injection against the running topology with one correctness oracle | Accepted |
+| [0044](0044-container-image-hardening.md) | Hardened, reproducible container images | Accepted |
+| [0045](0045-backup-and-point-in-time-recovery.md) | Base backups with continuous WAL archiving for point-in-time recovery | Accepted |

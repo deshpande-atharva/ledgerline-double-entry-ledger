@@ -167,6 +167,54 @@ testing {
 
 val integrationTestSources = sourceSets.named("integrationTest")
 
+testing {
+    suites {
+        register<JvmTestSuite>("chaosTest") {
+            useJUnitJupiter()
+            dependencies {
+                implementation(project())
+                implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
+                implementation(libs.spring.boot.starter.test)
+                implementation(project(":processor-simulator"))
+                runtimeOnly(libs.junit.platform.launcher)
+            }
+            targets.all {
+                testTask.configure {
+                    description =
+                        "Runs the fault-injection scenarios and the restore drill against the chaos" +
+                            " Compose profile; needs Docker. Not part of check."
+                    useJUnitPlatform { includeTags("chaos") }
+                    timeout = Duration.ofHours(4)
+                    systemProperty("junit.jupiter.execution.timeout.default", "40m")
+                    systemProperty("ledgerline.repository.root", rootProject.projectDir.absolutePath)
+                    systemProperty("ledgerline.compose.file", composeFile)
+                    maxParallelForks = 1
+                    outputs.upToDateWhen { false }
+                }
+            }
+        }
+    }
+}
+
+configurations.named("chaosTestImplementation") {
+    extendsFrom(configurations.implementation.get())
+}
+configurations.named("chaosTestRuntimeOnly") {
+    extendsFrom(configurations.runtimeOnly.get())
+}
+
+tasks.register<JavaExec>("chaosDemo") {
+    group = "verification"
+    description =
+        "Brings up the chaos Compose profile, drives a short workload, injects a sequence of faults," +
+            " waits for convergence, prints the correctness summary and tears the environment down."
+    classpath = sourceSets["chaosTest"].runtimeClasspath
+    mainClass = "com.ledgerline.chaos.demo.ChaosDemo"
+    workingDir = rootProject.projectDir
+    systemProperty("ledgerline.repository.root", rootProject.projectDir.absolutePath)
+    systemProperty("ledgerline.compose.file", composeFile)
+}
+
 tasks.register<Test>("concurrencyStudy") {
     description = "Runs the concurrency study workloads against a PostgreSQL container."
     group = "verification"

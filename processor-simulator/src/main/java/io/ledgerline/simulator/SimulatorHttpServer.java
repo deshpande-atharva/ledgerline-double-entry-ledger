@@ -43,15 +43,15 @@ import tools.jackson.databind.node.ObjectNode;
  * /admin/keys/{idempotencyKey}}, {@code GET|PUT /admin/callbacks}, {@code POST
  * /admin/callbacks/script}, {@code POST /admin/callbacks/release} and {@code GET|PUT
  * /admin/authorization-validity} (body {@code {"millis": n}}), {@code PUT /admin/settlement-terms},
- * {@code GET /admin/settled-operations}, {@code POST /admin/settlement-reports} and {@code POST
- * /admin/payout-files} (body {@code {"file": "<payout instruction file>", "seed": n, "rates":
- * {...}}}), which answers with the simulated bank's payout status file and its labels, and {@code
- * POST /admin/bank-statements} (body {@code {"account", "currency", "date", "openingMinor",
- * "integrationCode", "paidPayouts": [{"payoutId", "amountMinor"}], "fee": {"descriptionPrefix",
- * "amountMinor"}, "seed", "rates", "format"}}), which answers with the bank statement of that date
- * in the requested format ({@code LLBANKSTMT-1}, the default, or {@code camt.053.001.08}),
- * crediting this simulator's deposits under its settlement terms and debiting the given paid
- * payouts, and its labels.
+ * {@code GET /admin/settled-operations}, {@code GET /admin/authorizations}, {@code POST
+ * /admin/settlement-reports} and {@code POST /admin/payout-files} (body {@code {"file": "<payout
+ * instruction file>", "seed": n, "rates": {...}}}), which answers with the simulated bank's payout
+ * status file and its labels, and {@code POST /admin/bank-statements} (body {@code {"account",
+ * "currency", "date", "openingMinor", "integrationCode", "paidPayouts": [{"payoutId",
+ * "amountMinor"}], "fee": {"descriptionPrefix", "amountMinor"}, "seed", "rates", "format"}}), which
+ * answers with the bank statement of that date in the requested format ({@code LLBANKSTMT-1}, the
+ * default, or {@code camt.053.001.08}), crediting this simulator's deposits under its settlement
+ * terms and debiting the given paid payouts, and its labels.
  */
 @Component
 public class SimulatorHttpServer implements SmartLifecycle {
@@ -238,6 +238,9 @@ public class SimulatorHttpServer implements SmartLifecycle {
                 terms.path("feeFixedMinor").asLong(-1),
                 terms.path("chargeRefunds").asBoolean(false)));
         return "{}";
+      }
+      case "GET /admin/authorizations" -> {
+        return json.writeValueAsString(engine.authorizations());
       }
       case "GET /admin/settled-operations" -> {
         return json.writeValueAsString(engine.settledOperations());

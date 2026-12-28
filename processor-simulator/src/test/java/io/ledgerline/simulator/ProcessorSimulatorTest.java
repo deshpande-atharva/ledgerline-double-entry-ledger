@@ -759,4 +759,36 @@ class ProcessorSimulatorTest {
     assertThat(admin(sim, "POST", "/admin/payout-files", JSON.writeValueAsString(request)).status())
         .isEqualTo(400);
   }
+
+  @Test
+  void authorizationsAreListedWithTheirKeyAndCurrentState() throws Exception {
+    Simulator sim = start();
+    String capturedKey = "a-" + key();
+    String fencedKey = "b-" + key();
+    String reference =
+        post(sim, "/authorizations", capturedKey, authorization(10_000, "tok"))
+            .body()
+            .path("reference")
+            .asString();
+    post(sim, "/captures", key(), capture(reference, 8_000));
+    post(sim, "/refunds", key(), capture(reference, 1_000));
+    post(sim, "/authorizations", fencedKey, authorization(500, "tok"));
+    post(sim, "/cancels", fencedKey, "{}");
+
+    Answer listed = admin(sim, "GET", "/admin/authorizations", null);
+
+    assertThat(listed.status()).isEqualTo(200);
+    assertThat(sim.engine().authorizations())
+        .extracting(
+            AuthorizationState::idempotencyKey,
+            AuthorizationState::state,
+            AuthorizationState::amountMinor,
+            AuthorizationState::capturedMinor,
+            AuthorizationState::refundedMinor)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(capturedKey, "CAPTURED", 10_000L, 8_000L, 1_000L),
+            org.assertj.core.groups.Tuple.tuple(fencedKey, "VOIDED", 500L, 0L, 0L));
+    assertThat(listed.body().size()).isEqualTo(2);
+    assertThat(listed.body().get(0).path("reference").asString()).isEqualTo(reference);
+  }
 }

@@ -131,6 +131,31 @@
 - The role initialisation script runs only when the PostgreSQL data volume is first created.
   Changing role definitions requires `docker compose ... down -v`, which deletes local data.
 
+## Fault injection and recovery
+
+- Every recovery time in the fault-injection reports, BENCHMARKS.md and OPERATIONS.md comes from
+  one local Docker Desktop host (Windows, 8 CPUs, 11.7 GiB for containers). They are observations,
+  not benchmarks or service levels.
+- PostgreSQL and Kafka are single nodes in every environment. There is no replica, failover or
+  partition-tolerant broker cluster; scenarios cover restarts and network faults of those single
+  nodes, not node replacement.
+- Toxiproxy runs as a Compose service rather than through its Testcontainers module, because the
+  application under test runs in Compose too (ADR-0043).
+- Fault timing is seeded but runs on real threads against real timeouts, so the state a fault
+  interrupts varies between runs. A scenario proves recovery from the state it reached.
+- During PostgreSQL faults, client requests mostly blocked until the fault cleared and then
+  succeeded, instead of failing; few operations observed an error. The scenarios therefore prove
+  convergence after the fault more than client-visible failure handling during it.
+- A request that cannot get a database connection answers 500 `INTERNAL_ERROR`, not 503 with
+  `Retry-After`; clients cannot tell an outage from a defect by the status alone.
+- The fault-injection topology disables the settlement and payout schedulers and drives those jobs
+  through the API, so the scenarios control when they run.
+- Payouts are assembled only for payout dates up to today in UTC. When the settlement date of a
+  workload run is later than today (a run on a weekend), the cycle assembles no payouts and the
+  payout and bank-status steps are not exercised in that run.
+- WAL archiving writes to a local Docker volume and base backups to another volume on the same
+  host. There is no off-host copy, retention policy or encryption of backups.
+
 ## Webhooks
 
 - Delivery is at least once. A worker that stops after the receiver answered but before the result

@@ -129,6 +129,18 @@ services:
     mem_limit: 768m
     profiles: ["chaos"]
 
+  app-restore:
+    <<: *app
+    environment:
+      <<: *app-environment
+      LEDGERLINE_DB_HOST: ledgerline-chaos-restore
+      POSTGRES_HOST_PORT: "5432"
+      SPRING_APPLICATION_JSON: ${CHAOS_RESTORE_APPLICATION_JSON:?set CHAOS_RESTORE_APPLICATION_JSON}
+      LEDGERLINE_BOOTSTRAPAPIKEY_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${APP_RESTORE_HOST_PORT:-58084}:8080"
+    profiles: ["chaos-restore"]
+
   app-2:
     <<: *app
     environment:

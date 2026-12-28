@@ -4,6 +4,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -333,6 +335,37 @@ public class ProcessorEngine {
             body.path("amountMinor").asLong(),
             body.path("currency").asString(""),
             Instant.now().truncatedTo(ChronoUnit.MICROS)));
+  }
+
+  /**
+   * Every authorization created since the last reset with the idempotency key it was created under
+   * and its current state, ordered by key.
+   */
+  public List<AuthorizationState> authorizations() {
+    List<AuthorizationState> states = new ArrayList<>();
+    recorded.forEach((key, r) -> {
+      if (r.operation() != Operation.AUTHORIZE || r.status() != 200) {
+        return;
+      }
+      String reference = json.readTree(r.body()).path("reference").asString("");
+      Authorization a = authorizations.get(reference);
+      if (a == null) {
+        return;
+      }
+      synchronized (a) {
+        states.add(
+            new AuthorizationState(
+                key,
+                reference,
+                a.state,
+                a.amountMinor,
+                a.capturedMinor,
+                a.refundedMinor,
+                a.currency));
+      }
+    });
+    states.sort(Comparator.comparing(AuthorizationState::idempotencyKey));
+    return states;
   }
 
   /** Captures and refunds applied since the last reset, in the order they were applied. */

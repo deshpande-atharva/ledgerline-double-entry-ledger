@@ -21,6 +21,8 @@
 | `check` | all | Formatting check, `test`, then `integrationTest`. |
 | `concurrencyStudy` | `src/integrationTest`, tag `study` | Multi-threaded posting workloads A, B and C (several minutes); excluded from `integrationTest` and `check`. |
 | `:processor-simulator:test` | `processor-simulator/src/test` | The simulator's own tests: idempotent replay, fault modes, inquiry. Part of `check`. |
+| `chaosTest` | `src/chaosTest`, tag `chaos` | Fault injection against the Compose topology built from the release images, the correctness oracle and its self-test, and the backup and point-in-time restore drill. Not part of `check`; required before publishing. See "Fault injection and recovery". |
+| `chaosDemo` | `src/chaosTest` | The narrated failure demo ([DEMO.md](DEMO.md)). |
 
 Payment integration tests start two processor simulator instances in the test JVM, each on random
 ports, and reset their faults and counters before every test. The simulator is a test dependency
@@ -61,7 +63,7 @@ with "Timeout has been exceeded" after one minute.
 | Contract | The processor adapter's mapping of every HTTP response class, timeout and connection failure to an outcome class; webhook bodies against their published JSON Schemas. | WireMock; networknt json-schema-validator | `HttpProcessorClientContractTest`; `WebhookPayloadsTest`, `WebhookContract` in the webhook ITs |
 | Architecture | Module boundaries and dependency rules. | ArchUnit | Ledger layering, money purity, no cycles; `api`, `security` and `verification` boundaries; payments layering, adapter isolation and no dependency of the ledger on payments; integration-test conventions |
 | Concurrency | Contention on hot accounts, duplicate idempotent submissions, racing captures, racing period close. | JUnit with executors and latches against real PostgreSQL | Smoke tests; 50 concurrent identical idempotent requests; verification during concurrent postings; concurrency study (32 threads x 500 postings, high and low contention, overdraft race); FX conversions racing spends and opposite-direction conversions; forced deadlock and lock-timeout retries; capture racing cancel on one payment; concurrent creates with one key; wallet payments racing spends; resolver racing a client retry |
-| Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Processor simulator fault modes; later Toxiproxy | Processor errors before and after processing, timeouts after processing, dropped connections, refused connections, malformed answers; a test-only hook that aborts a request between the processor call and recording its outcome. Database and broker faults planned |
+| Failure injection | Connection drops, latency, process kills between commit and publish, duplicate and reordered delivery. | Processor simulator fault modes; Toxiproxy; `docker kill` | In-JVM: processor errors before and after processing, timeouts after processing, dropped connections, refused connections, malformed answers; a test-only hook that aborts a request between the processor call and recording its outcome. Against the running topology (`chaosTest`): PostgreSQL resets, latency and SIGKILL; application SIGKILL at seven points; processor outage, latency, reset and black-holed responses; Kafka restart, crash and partition; Schema Registry outage; slow and black-holed webhook receiver; relay leader failover; point-in-time restore |
 | Load and performance | Posting throughput and latency under contention; validation of the locking strategy. | k6 | Smoke scenario `load/k6/posting-smoke.js` (constant arrival rate, unique keys plus replays); no benchmarks yet |
 | End-to-end UI | Breaks investigation workflows. | Playwright | Planned |
 
@@ -382,6 +384,65 @@ test instead of the build.
   them through the API, maps the resulting classes and breaks to the simulator's label vocabulary
   and requires every subject to be classified exactly as labelled. It writes the confusion matrices
   to `build/reports/reconciliation-accuracy.md`.
+
+## Fault injection and recovery
+
+`./gradlew --max-workers=1 :ledger-service:chaosTest` builds the `ledger-service` and
+`processor-simulator` images, starts the Compose topology (`docker/compose.yaml` plus
+`docker/chaos/compose.chaos.yaml`) and runs every scenario against it (ADR-0043). One scenario
+class can be run alone with `--tests '*ApplicationCrashTest*'`, one scenario with
+`--tests '*ApplicationCrashTest.killSettlementJobMidChunk'`. The task fails at once, with the
+reason, when Docker has less than 6 GiB of memory or 4 CPUs; it is never skipped. It needs about
+4 GiB of container memory while it runs and takes about an hour for the full set.
+
+Every path from the application to a dependency goes through a Toxiproxy proxy, so a scenario can
+add latency, reset connections, black-hole responses or cut the path. Process faults are real:
+`docker kill --signal=KILL`, graceful stops and restarts with the same volumes. Secrets for a run
+are generated in memory and never written to disk.
+
+A seeded workload driver (`workload/Workload`) issues postings, card payments with automatic and
+manual capture, wallet payments, partial refunds, FX conversions and holds with capture and
+release, each with a fixed idempotency key, and retries an operation until its answer is definite.
+It also drives a settlement, payout and reconciliation cycle from the simulators' files.
+
+| Scenario | Fault |
+|---|---|
+| 1 | PostgreSQL connections reset (`reset_peer`) during postings and payments |
+| 2 | PostgreSQL latency of 6 s, beyond the 5 s lock timeout |
+| 3 | PostgreSQL SIGKILL under load, restarted on the same volume |
+| 4a-4g | Application SIGKILL during postings; between the processor call and recording its outcome; mid-chunk in a settlement job; mid-file in a reconciliation job; after a webhook was answered but before the result was recorded; while the outbox relay publishes a backlog; during approval execution |
+| 5a-5d | Processor unreachable; slower than the client timeout; connection reset after processing; responses black-holed while requests arrive |
+| 6a-6d | Kafka graceful restart; Kafka SIGKILL; partition between application and broker; Schema Registry unreachable |
+| 7a-7b | Webhook receiver black-holed; slow receiver |
+| 8 | Two application instances; the relay leader is killed |
+| Drill | Base backup plus WAL archive; restore to an instant T, and restore after losing the primary |
+
+After each scenario the correctness oracle (`oracle/CorrectnessOracle`) waits, within a bound, until
+nothing is in flight (payments, refunds, processor attempts, outbox backlog, consumer lag, open
+webhook deliveries, running batch jobs) and then checks:
+
+- the verifier reports no violations on every ledger, the balance rebuild reports no drift, and
+  the trial balance is zero per currency;
+- no duplicate ledger effect: one payment, transaction, refund, conversion or hold per accepted
+  client operation, and one capture or refund posting per processor operation;
+- the processors agree with the ledger: the operations each simulator settled are exactly the ones
+  Ledgerline confirmed, per-payment amounts agree, failed payments hold no live authorization, and
+  fenced keys were never applied;
+- every published outbox event is in Kafka (duplicates in the topic are allowed), nothing was
+  dead-lettered, and each consumer applied each event once;
+- the projection health check is clean;
+- every succeeded webhook delivery was received at least once, the receiver saw nothing the
+  database does not know, and no endpoint has two deliveries of one event;
+- no batch job execution is left running.
+
+It writes a JSON and a text report per scenario to `ledger-service/build/chaos-reports`, with the
+recovery observations (time to healthy after a restart, outbox backlog, retries, quiescence time).
+Scenario code asserts only that its fault reached the intended point; recovery is judged by the
+oracle alone. `OracleSelfTest` corrupts a quiesced database through the superuser (balance drift,
+an altered entry, a duplicated payment, a captured amount the processor disagrees with, an outbox
+event missing from Kafka, a consumed outbox row deleted, a delivery the receiver never saw, a job
+left running) and requires each corresponding check to fail. Any oracle failure is treated as a
+defect: its root cause is fixed and covered by a test in the regular suites.
 
 ## Mutation checks
 
