@@ -67,10 +67,16 @@ public final class ChaosEnvironment {
         restoreApplicationJson(Base64.getEncoder().encodeToString(key)));
   }
 
-  /** The topology shared by every scenario of this JVM, started on first use. */
+  /**
+   * The topology shared by every scenario of this JVM, started on first use and removed with its
+   * volumes when the JVM exits.
+   */
   public static synchronized ChaosEnvironment shared() {
     if (shared == null) {
-      shared = new ChaosEnvironment(repositoryRoot());
+      ChaosEnvironment environment = new ChaosEnvironment(repositoryRoot());
+      Runtime.getRuntime()
+          .addShutdownHook(new Thread(environment::destroy, "chaos-topology-removal"));
+      shared = environment;
     }
     if (shared.dirty) {
       shared.destroy();
