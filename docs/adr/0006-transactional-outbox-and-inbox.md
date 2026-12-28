@@ -47,7 +47,7 @@ Option 2.
 
 Failure-injection tests that kill the relay and the consumer between commit and publish or
 acknowledgement, duplicate and reorder deliveries, and then verify that every committed change is
-published at least once and every event is applied exactly once.
+published at least once and every event's effect is applied at most once (INV-09).
 
 ## Revisit when
 

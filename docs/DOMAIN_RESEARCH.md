@@ -573,6 +573,16 @@ a reversal of the payout and releases its items, keeping the original payout as 
 payout pays them, normally after the destination is fixed. Cancelling before the file is sent works
 the same way.
 
+Terminology: a **return** is the receiving bank sending a payment back (for ACH, a return carries
+a return reason code). An ACH **reversal** is something else: a correction the originator sends,
+within a short window and only for a few permitted reasons. The two are never interchangeable.
+Ledgerline's `PAYOUT_REVERSAL` is a ledger term: the reversing journal entry that undoes a `PAYOUT`
+posting, used both for a bank return and for a cancellation before submission. It does not model
+an ACH reversal. The return reasons are a small synthetic set (`ACCOUNT_CLOSED`,
+`INVALID_DESTINATION`, `DESTINATION_FROZEN`, `OTHER`), not ACH return codes, and there is no
+banking-day return window; ACH returns, reversals and reinitiation are planned (see
+[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md#what-ledgerline-does-not-claim)).
+
 ## Value date and booking order
 
 - **Booking (posting) time** is when the ledger records the transaction. It defines the order of

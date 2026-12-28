@@ -281,6 +281,29 @@
 - Integration tests require a reachable Docker daemon.
 - Gradle may download a Java 21 toolchain on first build if none is installed locally.
 
+## What Ledgerline does not claim
+
+- **Regulatory compliance.** No compliance with any regulation or standard is claimed. The FDIC's
+  custodial-account recordkeeping rule (89 FR 80135, proposed 12 CFR Part 375) is a proposal, not
+  a final rule, and the 2024 joint statement on bank-fintech arrangements created no new
+  requirements. Nothing built implements a regulatory requirement.
+- **Ownership from account titles.** "FBO" titling indicates an agency relationship; it does not
+  prove ownership. Ledgerline has no beneficial-owner model yet.
+- **Exactly-once delivery.** Events and webhooks are delivered at least once; only the business
+  effect of a consumer happens once.
+- **Nacha conformance.** Payout instructions and status files are synthetic formats. Returns use a
+  small synthetic reason set, not ACH return codes, with no banking-day return window; ACH
+  reversals and reinitiation are not modelled. `PAYOUT_REVERSAL` is a ledger reversing entry, not
+  an ACH reversal.
+- **Completeness from balanced books.** Balanced books (every transaction sums to zero, the trial
+  balance is zero) do not prove that every external movement was recorded or that each was
+  classified correctly. Completeness depends on item-level matching and on feed controls; today
+  the controls are per file (trailer counts and totals, opening plus lines equals closing,
+  duplicate files by content hash). Statement-period continuity across files and count and gross
+  controls across sides are not checked.
+- **Production use.** Ledgerline has not processed real money; every figure in this repository
+  comes from synthetic data on one local machine.
+
 ## Scope
 
 See the non-goals in [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md): no real bank or card

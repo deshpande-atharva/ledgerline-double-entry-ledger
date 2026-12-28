@@ -15,6 +15,20 @@ The ledger records every movement as balanced double-entry transactions, derives
 those entries, settles at end of day, and reconciles its view against external reports so that
 every difference is explained.
 
+### Direction: proof over asserted state
+
+The product direction is proof over asserted state. At an explicit daily cutoff, Ledgerline is to
+show that the balances of the beneficial owners of pooled funds, plus reconciling items that are
+named, owned and aging, equal the control balances of the bank and the processor; every other
+difference is a typed break; and an independent party can rebuild every owner's balance from a
+standardized export and its control totals.
+
+This direction is planned, not built; its requirements will be recorded under
+[Planned requirements](#planned-requirements) with their status and target phase. What is
+built today (FR-01 to FR-39 where marked implemented) is the ledger, settlement, payouts and
+reconciliation that such a proof stands on. Payment orchestration (FR-20 to FR-28) is built and
+is supporting functionality: it creates the money movements a proof has to account for.
+
 ## Scope classes
 
 | Class | Meaning |

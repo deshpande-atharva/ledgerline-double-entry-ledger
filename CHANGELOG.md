@@ -58,6 +58,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The README and product requirements state the product direction, proof over asserted state, as
+  a direction: what is built, what supports it and what is planned are listed separately.
+- README and known limitations gain a section on what Ledgerline does not claim (regulatory
+  compliance, ownership from account titles, exactly-once delivery, Nacha or ISO 20022
+  conformance, completeness from balanced books, production use).
+- Payout documentation distinguishes a bank return from an ACH reversal: `PAYOUT_REVERSAL` is the
+  ledger's reversing entry, not an ACH reversal.
+- ADR-0006 states that each event's effect is applied at most once, as INV-09 does.
 - The payment verifier counts an applied processor callback as confirmation of an authorization
   or capture whose request outcome was unknown, so a payment resolved by callback after a crash is
   no longer reported as unconfirmed.

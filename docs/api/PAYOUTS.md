@@ -73,6 +73,10 @@ CREATED -> CANCELED
 
 Repeating an outcome that already happened returns the payout unchanged with 200.
 
+`RETURNED` means the bank sent the payout back. `PAYOUT_REVERSAL` is the ledger's reversing entry
+for a returned or canceled payout; it is not an ACH reversal, and the return reasons are not ACH
+return codes.
+
 Jobs run from a scheduler (`ledgerline.payouts.scheduler.*`) or from `POST /v1/payout-jobs`
 (`{"job":"ASSEMBLY"|"FILE","ledgerId":...,"currency":...,"payoutDate":...}`, scope
 `ledger:admin`). Payout dates after today are refused (422 `INVALID_PAYOUT_JOB`); a second launch

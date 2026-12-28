@@ -23,6 +23,29 @@ Ledgerline is designed to address this by:
 See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) for the full scope and
 [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for the design.
 
+## Direction: proof over asserted state
+
+The direction of Ledgerline is to prove where money is instead of asserting it. At an explicit
+daily cutoff, the goal is to show that the balances of the beneficial owners of pooled funds,
+plus reconciling items that are named, owned and aging, equal the control balances reported by
+the bank and the processor; that every other difference is a typed break; and that an
+independent party can rebuild every owner's balance from a standardized export and its control
+totals.
+
+This is a direction, not a description of what exists. The proof itself is planned, not built:
+
+- **Built and tested:** the double-entry ledger with database-enforced invariants, the invariant
+  verifier and balance rebuild, settlement, payouts, file ingestion and reconciliation with a break
+  register, maker-checker approvals, fault injection with a correctness oracle, and a
+  point-in-time restore drill (see Status below).
+- **Built, supporting the direction:** payment orchestration (payment intents over simulated
+  processors, uncertain outcomes, refunds, callbacks, expiry), events and webhooks. They produce
+  the money movements a proof has to account for; they are not the proof.
+- **Planned:** a cutoff model with typed, owned, aging reconciling items; feed continuity and
+  count and gross controls; beneficial owners with titling evidence; a daily ownership proof; a
+  standardized export; an independent verifier; bitemporal as-of queries (see
+  [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md#planned-requirements)).
+
 ## Status
 
 The ledger core and its posting API are implemented and tested. Implemented:
@@ -88,7 +111,9 @@ The ledger core and its posting API are implemented and tested. Implemented:
 - merchant payouts: payout settings with synthetic destination tokens, payable items that become
   eligible once their settlement batch is closed (card) or after a hold (wallet), restartable batch
   jobs that create at most one active payout per source transaction and write deterministic
-  instruction files, returns and cancellations that release items for a later payout, payout
+  instruction files, bank returns and cancellations that release items for a later payout (both
+  are recorded with the ledger's reversing entry `PAYOUT_REVERSAL`; a return is the bank sending a
+  payout back, which is not an ACH reversal), payout
   events and webhooks ([docs/api/PAYOUTS.md](docs/api/PAYOUTS.md)); the simulator's bank answers
   instruction files with labelled outcomes;
 - file ingestion and reconciliation: processor settlement reports, bank payout status files and
@@ -117,11 +142,31 @@ The ledger core and its posting API are implemented and tested. Implemented:
   Recovery times reported by these suites are observations from one local machine, not
   benchmarks.
 
-Not built yet: performance engineering; rate feeds and
-FX revaluation; merchant-managed webhook endpoints (they are managed with admin keys for now);
-human identities for approvals (approvers are API keys); BAI2 and NACHA files; replicated
-PostgreSQL and Kafka; cloud deployment; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
+Not built yet: the cutoff and ownership proof described under Direction; performance
+engineering; rate feeds and FX revaluation; merchant-managed webhook endpoints (they are managed
+with admin keys for now); human identities for approvals (approvers are API keys); BAI2 and NACHA
+files; replicated PostgreSQL and Kafka; cloud deployment; and the UI. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+
+## What Ledgerline does not claim
+
+- **No regulatory compliance.** Ledgerline is an engineering project. It claims no compliance with
+  any regulation or standard. The FDIC's custodial-account recordkeeping rule (89 FR 80135,
+  proposed 12 CFR Part 375) is a proposal, not a final rule; the planned ownership proof is
+  designed with the shape of that proposal in mind and does not implement any requirement.
+- **"FBO" proves nothing on its own.** A "for the benefit of" account title indicates an agency
+  relationship; it does not prove who owns the funds. Pooled or omnibus accounts describe
+  commingling, not ownership.
+- **No exactly-once delivery.** Events and webhooks are delivered at least once; consumers make
+  business effects happen once by deduplicating in the same database transaction as the effect.
+- **No Nacha conformance and no ISO 20022 conformance.** Payout files and status files are
+  synthetic formats of this project; bank statements are synthetic or a documented camt.053
+  subset validated against this project's own subset schema.
+- **No production use.** Ledgerline has not processed real money. Recovery times, throughput and
+  accuracy figures in this repository are observations from one local machine with synthetic data,
+  not benchmarks.
+- **No industry figures.** Ledgerline does not quote vendor accuracy figures, industry break rates
+  or loss figures from industry incidents.
 
 ## Technology
 
