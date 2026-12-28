@@ -108,6 +108,21 @@ public final class Workload {
     }
   }
 
+  /** The processor idempotency keys among {@code keys} that some simulator has processed. */
+  public List<String> processedByAProcessor(List<String> keys) {
+    List<String> processed = new ArrayList<>();
+    for (String key : keys) {
+      for (HttpJson simulator : simulators.values()) {
+        Response r = simulator.get("/admin/keys/" + key);
+        if (r.ok() && r.path("processed").asLong() > 0) {
+          processed.add(key);
+          break;
+        }
+      }
+    }
+    return processed;
+  }
+
   private void configureCallbacks(String code, long delayMillis) {
     simulators
         .get(code)

@@ -144,7 +144,12 @@ public final class ChaosDemo {
       payments.add(
           CompletableFuture.supplyAsync(() -> w.cardPayment(new Random(seed), "AUTOMATIC"), pool));
       ChaosEnvironment.sleep(Duration.ofMillis(300));
-      inFlight = db.count("SELECT count(*) FROM ledger.payment_attempts WHERE outcome = 'PENDING'");
+      inFlight =
+          w.processedByAProcessor(
+                  db.strings(
+                      "SELECT processor_idempotency_key FROM ledger.payment_attempts"
+                          + " WHERE outcome = 'PENDING'"))
+              .size();
     }
     if (inFlight == 0) {
       pool.shutdownNow();
@@ -160,7 +165,7 @@ public final class ChaosDemo {
     }
     say(
         inFlight
-            + " processor requests sent and not yet answered ("
+            + " processor requests applied by the processor and not yet recorded by the ledger ("
             + started
             + " payments started); killing now");
     env.kill(ChaosEnvironment.APP_1);

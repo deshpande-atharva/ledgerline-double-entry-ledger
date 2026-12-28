@@ -42,8 +42,8 @@ The exit code is 0 only if the oracle passed. Reports are written to
 4. **Fault 2, crash between the processor call and recording its outcome.** Processor responses
    are delayed by 2 s, and the processors' callbacks by 8 s. Callbacks do not pass through
    Toxiproxy, so without that delay they would record the outcome first. Payments are started
-   until at least three processor requests have been sent and not yet answered. Then the ledger
-   service is killed with SIGKILL and restarted. Crash recovery marks the interrupted attempts
+   until the processors have applied at least three requests whose outcome the ledger has not
+   yet recorded. Then the ledger service is killed with SIGKILL and restarted. Crash recovery marks the interrupted attempts
    UNKNOWN, and the resolver asks the processor what happened. The client retries each request
    with its original idempotency key.
 5. **Fault 3, broker crash.** The Kafka broker is killed with SIGKILL under traffic and
@@ -60,38 +60,38 @@ The exit code is 0 only if the oracle passed. Reports are written to
 
 This is the output of one local run on 2026-12-28 (UTC), on a Windows 11 host with Docker
 Desktop (11.7 GiB memory, 8 CPUs available to Docker). It is lightly trimmed: the Gradle task
-lines and the schema-registration lines are omitted. Counts and timings vary from run to run.
+lines, the schema-registration lines and the harness log lines (`[chaos ...]`) are omitted. Counts and timings vary from run to run.
 The workload is seeded, but thread scheduling and fault timing are not deterministic. The
 timings are observations from one machine, not benchmarks.
 
 ```text
-[demo 00:02:33] Checking Docker resources
-[demo 00:02:34] Starting the topology: PostgreSQL, Kafka, Schema Registry, Toxiproxy, two processor simulators, a webhook receiver and the ledger service (the first run builds the images)
-[demo 00:04:20] Ledger 0b2a0e98-3dbc-45da-a49b-5c6401d09b3b created with two processors, a merchant and a webhook endpoint
-[demo 00:04:20] Warm-up: 40 mixed operations (postings, card and wallet payments, refunds, FX, holds)
-[demo 00:04:27] Fault 1: processor SIM-A stops answering (requests arrive, responses never return), 20 s
-[demo 00:04:47] 169 operations ran during the fault; SIM-A answers again
-[demo 00:04:47] Waiting 12 s for the processor circuit breakers to let calls through again
-[demo 00:04:59] Fault 2: SIGKILL of the ledger service between processor call and recording the result
-[demo 00:05:02] 3 processor requests sent and not yet answered (9 payments started); killing now
-[demo 00:05:27] Ledger service restarted and healthy after 22814 ms
-[demo 00:05:27] Fault 3: SIGKILL of the Kafka broker under traffic, restarted after 10 s
-[demo 00:06:04] 211 operations committed while the broker was down; 743 events waiting in the outbox; broker healthy after 22514 ms
-[demo 00:06:04] Re-sending every operation still without a definite answer, with its original key
-[demo 00:06:04] Operations still unresolved: 0
-[demo 00:06:04] Closing the trade day, then settlement, reports, payouts and bank files
-[demo 00:08:04] Settlement date 2026-12-28, settlement jobs (HTTP status) {SIM-A=201, SIM-B=201}, notes [payout assembly 2026-12-28 -> 201 COMPLETED, payout file -> 201 COMPLETED]
-[demo 00:08:04] Correctness oracle: waits for quiescence, then cross-checks ledger, processors, Kafka, projection and webhooks
-[demo 00:08:08] Summary
+[demo 02:07:59] Checking Docker resources
+[demo 02:08:03] Starting the topology: PostgreSQL, Kafka, Schema Registry, Toxiproxy, two processor simulators, a webhook receiver and the ledger service (the first run builds the images)
+[demo 02:10:02] Ledger 3b2848e5-18e9-451c-9740-90888b6ef410 created with two processors, a merchant and a webhook endpoint
+[demo 02:10:02] Warm-up: 40 mixed operations (postings, card and wallet payments, refunds, FX, holds)
+[demo 02:10:09] Fault 1: processor SIM-A stops answering (requests arrive, responses never return), 20 s
+[demo 02:10:30] 167 operations ran during the fault; SIM-A answers again
+[demo 02:10:30] Waiting 12 s for the processor circuit breakers to let calls through again
+[demo 02:10:42] Fault 2: SIGKILL of the ledger service between processor call and recording the result
+[demo 02:10:46] 3 processor requests applied by the processor and not yet recorded by the ledger (8 payments started); killing now
+[demo 02:11:19] Ledger service restarted and healthy after 30606 ms
+[demo 02:11:19] Fault 3: SIGKILL of the Kafka broker under traffic, restarted after 10 s
+[demo 02:12:12] 65 operations committed while the broker was down; 217 events waiting in the outbox; broker healthy after 35288 ms
+[demo 02:12:12] Re-sending every operation still without a definite answer, with its original key
+[demo 02:12:12] Operations still unresolved: 0
+[demo 02:12:12] Closing the trade day, then settlement, reports, payouts and bank files
+[demo 02:14:11] Settlement date 2026-12-28, settlement jobs (HTTP status) {SIM-A=201, SIM-B=201}, notes [payout assembly 2026-12-28 -> 201 COMPLETED, payout file -> 201 COMPLETED]
+[demo 02:14:11] Correctness oracle: waits for quiescence, then cross-checks ledger, processors, Kafka, projection and webhooks
+[demo 02:14:17] Summary
     faults injected: 3 [Fault 1, Fault 2, Fault 3]
-    client operations: {FUNDING={201=1}, FX={201=38}, HOLD={201=55}, HOLD_CAPTURE={200=38}, HOLD_RELEASE={200=17}, PAYMENT_CANCEL={201=9}, PAYMENT_CAPTURE={201=49}, PAYMENT_CARD_AUTOMATIC={201=119, 202=3}, PAYMENT_CARD_MANUAL={201=61}, PAYMENT_WALLET={201=43}, POSTING={201=48}, REFUND={201=62}}
+    client operations: {FUNDING={201=1}, FX={201=28}, HOLD={201=40}, HOLD_CAPTURE={200=29}, HOLD_RELEASE={200=11}, PAYMENT_CANCEL={201=2}, PAYMENT_CAPTURE={201=28}, PAYMENT_CARD_AUTOMATIC={201=77, 202=1}, PAYMENT_CARD_MANUAL={201=35}, PAYMENT_WALLET={201=27}, POSTING={201=30}, REFUND={201=42}}
     operations retried by the client: 3
     operations left unresolved: 0
-    payments by status: [{status=AUTHORIZED, n=4}, {status=CANCELED, n=9}, {status=CAPTURED, n=151}, {status=FAILED, n=17}, {status=PARTIALLY_REFUNDED, n=45}]
-    refunds by status: [{status=FAILED, n=17}, {status=SUCCEEDED, n=45}]
-    settlement batches: [{status=CLOSED, n=2, items=198}]
+    payments by status: [{status=AUTHORIZED, n=3}, {status=CANCELED, n=2}, {status=CAPTURED, n=91}, {status=FAILED, n=19}, {status=PARTIALLY_REFUNDED, n=25}]
+    refunds by status: [{status=FAILED, n=17}, {status=SUCCEEDED, n=25}]
+    settlement batches: [{status=CLOSED, n=2, items=114}]
     inbound files: [{kind=BANK_STATEMENT, status=RECONCILED, n=1}, {kind=PAYOUT_STATUS, status=RECONCILED, n=1}, {kind=SETTLEMENT_REPORT, status=RECONCILED, n=2}]
-    settlement report lines: [{classification=MATCHED, n=198}]
+    settlement report lines: [{classification=MATCHED, n=114}]
     reconciliation breaks: [{kind=CASH_BALANCE_DIFFERENCE, status=OPEN, n=1}]
     PASS quiesced: quiet after 0 s
     PASS client operations definite: every operation has a definite outcome
@@ -99,31 +99,32 @@ timings are observations from one machine, not benchmarks.
     PASS balance rebuild VERIFY: zero drift: no differences
     PASS trial balance zero per currency: posted and pending entries net to zero in every currency
     PASS no duplicate ledger effect: one effect per operation and per idempotency key
-    PASS processors agree with the ledger: 166 authorizations, 153 captures, 45 refunds match
-    PASS outbox: every event published and in Kafka: 1603 events, 5 published more than once (allowed)
+    PASS processors agree with the ledger: 94 authorizations, 89 captures, 25 refunds match
+    PASS outbox: every event published and in Kafka: 994 events, 0 published more than once (allowed)
     PASS consumers applied each event once: duplicate projection rows 0, inbox rows without an outbox event 0, dead-lettered 0
     PASS projection health: healthy
-    PASS webhooks: one delivery per endpoint and event, every success received: 512 succeeded deliveries all received; 0 received more than once (at-least-once)
+    PASS webhooks: one delivery per endpoint and event, every success received: 294 succeeded deliveries all received; 0 received more than once (at-least-once)
     PASS no batch job left running: none
-[demo 00:08:08] Oracle PASSED: duplicate effects 0, verifier violations 0, balance drift 0. Reports in D:\Ledgerline\ledger-service\build\chaos-reports
-[demo 00:08:08] Removing the topology and its volumes
+[demo 02:14:17] Oracle PASSED: duplicate effects 0, verifier violations 0, balance drift 0. Reports in D:\Ledgerline\ledger-service\build\chaos-reports
+[demo 02:14:17] Removing the topology and its volumes
 ```
 
 ## Reading the summary
 
-- **`202` for three automatic card payments.** These are the payments whose processor call was
-  in flight when the service was killed. The client's connection broke, so it retried with the
+- **`202` for an automatic card payment.** This is a payment whose processor call was in flight
+  when the service was killed. The client's connection broke, so it retried with the
   same idempotency key. The replay returned the payment's current state, which was still being
-  resolved, as `202 Accepted`. The oracle checks the final state of each of these payments
-  against the processor.
+  resolved, as `202 Accepted`. The oracle then waits until no payment is in flight and checks
+  each payment's final state against the processor.
 - **`FAILED` payments and refunds.** These are definite failures, for example a call that no
   processor admitted while circuit breakers were open after fault 1. The summary does not break
   them down by cause. The oracle checks each of them against the processors' records: the
   processor must not still hold an authorization for it, and its captured and refunded amounts
   must equal the ledger's.
-- **`5 published more than once`.** The relay publishes at least once. A kill or broker crash
-  between the send and marking the row published causes a resend. Consumers deduplicate by
-  event id, and the next line shows that no projection row was applied twice.
+- **`0 published more than once`.** The relay publishes at least once. A kill or broker crash
+  between the send and marking the row published causes a resend. In this run none happened.
+  Another run of the same demo reported 5. Consumers deduplicate by event id, and the next line
+  shows that no projection row was applied twice.
 - **One `CASH_BALANCE_DIFFERENCE` break.** This break is expected. The simulated bank statement
   opens at zero and carries only SIM-A's settlement deposit. The ledger's bank cash account,
   however, also holds the funding transfer made at the start of the run. The difference is

@@ -63,14 +63,13 @@ class ApplicationCrashTest extends ChaosScenario {
           CompletableFuture.supplyAsync(
               () -> w.cardPayment(new Random(s), s % 2 == 0 ? "AUTOMATIC" : "MANUAL"), pool));
     }
+    String pending =
+        "SELECT processor_idempotency_key FROM ledger.payment_attempts WHERE outcome = 'PENDING'";
     awaitTrue(
-        "processor calls in flight",
-        () ->
-            db.count("SELECT count(*) FROM ledger.payment_attempts WHERE outcome = 'PENDING'") >= 6,
+        "processor calls applied by the processor and not yet recorded",
+        () -> w.processedByAProcessor(db.strings(pending)).size() >= 3,
         Duration.ofSeconds(30));
-    List<String> inFlight =
-        db.strings(
-            "SELECT processor_idempotency_key FROM ledger.payment_attempts WHERE outcome = 'PENDING'");
+    List<String> inFlight = db.strings(pending);
     env.kill(ChaosEnvironment.APP_1);
     payments.forEach(CompletableFuture::join);
     pool.shutdownNow();
