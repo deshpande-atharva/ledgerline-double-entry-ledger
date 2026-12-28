@@ -13,8 +13,8 @@ Payload version: `2026-12-01`, carried in every body as `api_version`.
 - **At least once.** A webhook can arrive more than once: after a timeout, after a non-2xx answer,
   or when a Ledgerline worker stops after your endpoint answered but before the result was recorded.
   A repeated request carries the same body, byte for byte, and the same event id. Deduplicate by
-  the body's `id` (also sent as the `Ledgerline-Event-Id` header). Ledgerline never claims
-  exactly-once delivery.
+  the body's `id` (also sent as the `Ledgerline-Event-Id` header); a receiver that does not
+  deduplicate will process some events twice.
 - **No ordering guarantee.** Webhooks for one payment can arrive in any order, for example a
   `payment.captured` retried after a `payment.partially_refunded` was delivered. Every payment and
   refund body carries `aggregate_version`, which increases with every change of the payment. Keep

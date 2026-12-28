@@ -99,8 +99,8 @@ written with the fact, and a relay copies it to the broker afterwards. The resul
 - **Per-aggregate order, not global order.** Events of one payment are in timeline order on one
   partition; events of different aggregates have no defined order relative to each other.
 - **Effectively-once business effects.** At-least-once delivery plus idempotent consumers whose
-  side effects and deduplication record commit in one database transaction. This is not
-  end-to-end exactly-once delivery: a consumer whose effect is outside its database (an email, a
+  side effects and deduplication record commit in one database transaction. Delivery itself
+  stays at least once end to end: a consumer whose effect is outside its database (an email, a
   webhook) cannot make it atomic with its inbox and must make the external call idempotent
   instead.
 - **Eventual consistency of read models.** A projection lags its source; it is correct once it

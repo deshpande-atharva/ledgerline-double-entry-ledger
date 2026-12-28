@@ -9,9 +9,9 @@ Merchants need to learn about payment and refund changes without polling. Webhoo
 consumer of the event backbone that talks to systems Ledgerline does not control: receivers are
 slow, fail, disappear, answer twice or not at all. Delivery must survive crashes, never hold a
 database transaction or row lock across an HTTP call, never create a second delivery when the topic
-is replayed, and never send a body that differs between attempts. Exactly-once delivery to a remote
-HTTP server is impossible; the target is at-least-once delivery with a stable event id that
-receivers deduplicate by.
+is replayed, and never send a body that differs between attempts. A sender cannot know whether a
+remote HTTP server processed a request whose answer was lost, so the target is at-least-once
+delivery with a stable event id that receivers deduplicate by.
 
 ## Options
 

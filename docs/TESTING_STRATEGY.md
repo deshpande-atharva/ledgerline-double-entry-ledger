@@ -477,6 +477,19 @@ never committed.
 `OpenApiSpecIT` fetches `/v3/api-docs.yaml` from the running application and requires it to equal
 the committed `docs/api/openapi.yaml`.
 
+## Documentation claims: phrases the project does not claim
+
+`DocumentationClaimsTest` (unit tests) scans `README.md` and every Markdown file under `docs/`. It
+fails when a forbidden phrase appears outside a section whose heading says what the project does
+not claim ("does not claim" or "do not claim"; subsections inherit it). Text is matched
+case-insensitively across line breaks, and headings inside fenced code blocks are ignored. The
+phrases are: "exactly-once delivery", "end-to-end exactly-once", "compliant with", "complies
+with", "fully compliant", "FDIC requires" and "FDIC rule requires", "Nacha-conformant" and
+"Nacha-compliant", "production-ready" and "used in production". The test also requires the
+README and KNOWN_LIMITATIONS to contain such a section, and checks the scanner itself on sample
+text. The list is kept short on purpose: adding a phrase is a documentation change reviewed like
+any other.
+
 ## What the foundation tests prove today
 
 - The database server is PostgreSQL 18 and matches the pinned image.

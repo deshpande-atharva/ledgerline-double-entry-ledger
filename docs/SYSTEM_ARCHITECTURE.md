@@ -906,7 +906,7 @@ calculation: the ledger stays authoritative, and an event outage delays only con
 
 Delivery semantics: **effectively-once business effects**, meaning at-least-once delivery plus
 idempotent consumers whose side effects and deduplication record commit in one database
-transaction. End-to-end exactly-once delivery is not claimed.
+transaction. Delivery itself stays at least once end to end.
 
 ### Events and topics
 

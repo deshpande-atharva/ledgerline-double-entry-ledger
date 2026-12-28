@@ -125,6 +125,11 @@ testing {
                     inputs.dir(webhookSchemas).withPropertyName("webhookSchemas")
                     inputs.file(webhookSchemas.resolveSibling("WEBHOOKS.md"))
                         .withPropertyName("webhookGuide")
+                    systemProperty("ledgerline.repository.root", rootProject.projectDir.absolutePath)
+                    inputs.file(rootProject.layout.projectDirectory.file("README.md"))
+                        .withPropertyName("readme")
+                    inputs.dir(rootProject.layout.projectDirectory.dir("docs"))
+                        .withPropertyName("publicDocs")
                 }
             }
         }

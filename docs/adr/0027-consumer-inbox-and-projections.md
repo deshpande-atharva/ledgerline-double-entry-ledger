@@ -12,7 +12,7 @@ correct regardless, and must be rebuildable from the topics.
 
 Definition used throughout: **effectively-once business effects** means at-least-once delivery
 plus idempotent consumers whose side effects and deduplication record commit in one database
-transaction. End-to-end exactly-once delivery is not claimed.
+transaction. Delivery itself stays at least once end to end.
 
 ## Decision
 

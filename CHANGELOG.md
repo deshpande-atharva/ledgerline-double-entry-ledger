@@ -7,6 +7,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `DocumentationClaimsTest`: the README and docs/ may state a claim the project must never make
+  (regulatory compliance, exactly-once delivery, Nacha conformance, production readiness) only in a
+  section on what is not claimed; the build fails otherwise.
 - Fault injection against the running system: hardened multi-stage images of `ledger-service` and
   `processor-simulator` (pinned base digests, non-root, layered, container-aware heap, health
   check), a Compose topology (`docker/chaos/compose.chaos.yaml`) with Toxiproxy in front of every
